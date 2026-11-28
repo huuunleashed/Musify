@@ -29,7 +29,8 @@ browser ──► Rust (MUSIFY_PORT, default 4000) ──► native routes
 | `SEARCH_CACHE_TTL` | `600` | Seconds searches, radios and suggestion leads are kept. |
 | `AUDIO_CACHE_MAX_MB` | `4096` | Audio kept on disk; the least recently played tracks go first. |
 | `YTDLP_PATH` | first `yt-dlp` on `PATH` | The yt-dlp binary. **Needed**: without it most tracks stop after their first minute. |
-| `YTDLP_COOKIES`, `YTDLP_PROXY`, `YTDLP_PLAYER_CLIENTS`, `POT_PROVIDER_URL` | unset | Passed to yt-dlp when YouTube starts refusing the server. |
+| `YTDLP_COOKIES`, `YTDLP_PROXY`, `YTDLP_PLAYER_CLIENTS`, `POT_PROVIDER_URL` | unset | Passed to yt-dlp when YouTube starts refusing the server. The container sets `YTDLP_PLAYER_CLIENTS=visionos`: with Deno installed yt-dlp picks the TV client, whose addresses refuse about half of all ranged requests past the start of a file (measured), which breaks the whole-file continuation. |
+| `HTTPS_PROXY`, `NO_PROXY` | unset | Honoured by every reqwest client here and by rustypipe (system proxies are on by default; keep it that way, never call `no_proxy()`). The container points them at Cloudflare WARP when `MUSIFY_WARP=1`, so resolving and downloading a track share one address. |
 | `MUSIFY_TRUSTED_PROXIES` | `0` | Proxies in front of the server. Rate limits take the client address from that many entries from the end of `X-Forwarded-For`; at 0 the header is ignored. |
 | `CORS_ORIGIN` | unset | Extra origins allowed with credentials, comma-separated. Localhost and the Capacitor schemes are always allowed. |
 

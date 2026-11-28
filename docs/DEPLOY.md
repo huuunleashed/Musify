@@ -50,7 +50,7 @@ How the live service is set up (project `musify`, service `musify`, environment
 
 | Setting | Value | Why |
 | --- | --- | --- |
-| Source | GitHub `huuunleashed/Musify`, branch `main` | Redeploys on push. |
+| Source | GitHub `huuunleashed/Musify`, branch `main` | Redeploys on push once Railway's GitHub app can see the repository (below); until then, `railway redeploy --service musify --from-source --yes` deploys the latest commit. |
 | Watch paths | `apps/server/**`, `apps/web/**`, `backend/**`, `deploy/**`, `Dockerfile`, `.dockerignore`, `package.json`, `package-lock.json` | A docs-only push does not rebuild. |
 | Builder | `Dockerfile` | |
 | Region | Singapore (`asia-southeast1-eqsg3a`), one replica | Closest to Vietnam. A volume allows only one replica. |
@@ -66,6 +66,7 @@ Service variables:
 | `ADMIN_PASSWORD` | The admin account's password. Set by the owner; sign in as `admin`. |
 | `ADMIN_SESSION_SECRET` | A long random string. Without it every restart signs everyone out. |
 | `RAILWAY_RUN_UID` | `0`. Railway mounts the volume as root and the image runs as user 1000 otherwise. |
+| `MUSIFY_WARP` | `1`. YouTube refuses Railway's own address; this sends the server's YouTube traffic through Cloudflare WARP (see below). |
 | `CORS_ORIGIN` | Only when the Pages site is not `https://huuunleashed.github.io`. |
 
 Setting a password without it showing on screen or in a shell history (PowerShell):
@@ -84,6 +85,7 @@ folder (in Git Bash, prefix commands that take a `/path` argument with
 railway init --name musify
 railway add --service musify
 railway variable set RAILWAY_RUN_UID=0 --service musify --skip-deploys
+railway variable set MUSIFY_WARP=1 --service musify --skip-deploys
 openssl rand -hex 32 | railway variable set ADMIN_SESSION_SECRET --stdin --service musify --skip-deploys
 # Region, health check, sleep, watch paths: one patch (service id from `railway service list --json`).
 railway environment edit --json <<'JSON'
@@ -98,6 +100,17 @@ JSON
 railway domain --service musify
 ```
 
+Pushes deploy only through a deployment trigger, and Railway creates one only for a
+repository its GitHub app can see. Give the Railway app access to the repository
+(GitHub **Settings → Applications → Railway → Configure → Repository access**),
+then either connect the repository in the service's settings on the Railway
+dashboard, or create the trigger, waiting for GitHub's checks to pass:
+
+```sh
+railway api 'mutation($i: DeploymentTriggerCreateInput!) { deploymentTriggerCreate(input: $i) { id } }' \
+  --variables '{"i":{"projectId":"<project-id>","environmentId":"<environment-id>","serviceId":"<service-id>","provider":"github","repository":"<owner>/Musify","branch":"main","checkSuites":true}}'
+```
+
 Then set `ADMIN_PASSWORD` as above and point the Pages site at the new address.
 
 Check it: `<address>/api/health` answers `{"ok":true,"status":"healthy","server":"rust",…}`
@@ -107,8 +120,19 @@ and the address itself opens the app.
 
 `deploy/start.sh` starts Express on `127.0.0.1:4001` and the Rust server on
 `0.0.0.0:$PORT` (7860 when the host sets no `PORT`), and stops the container if
-either one exits, so the host restarts it whole. Everything the servers write goes
-under `/data`:
+either one exits, so the host restarts it whole.
+
+With `MUSIFY_WARP=1` it first brings up Cloudflare WARP: `wgcf` registers an
+anonymous WARP device on the first start (accepting Cloudflare's WARP terms; the
+registration is kept in `/data/warp` and reused) and `wireproxy` runs that
+WireGuard tunnel in user space as an HTTP proxy on `127.0.0.1:40080`. The Rust
+server gets `HTTPS_PROXY` and yt-dlp gets `--proxy` pointing at it, so a track is
+resolved and downloaded from the same WARP address; Express and the connection
+between the two servers stay direct. If WARP cannot start, the server runs without
+it and says so in the log. Both tools are pinned by version and checksum in the
+`Dockerfile`.
+
+Everything the servers write goes under `/data`:
 
 | Path | Holds |
 | --- | --- |
@@ -116,6 +140,7 @@ under `/data`:
 | `/data/avatars` | Profile pictures. |
 | `/data/server` | The Rust server's caches, audio included (`AUDIO_CACHE_MAX_MB`, default 1024 here). |
 | `/data/cache`, `/data/deno` | yt-dlp's and Deno's caches. |
+| `/data/warp` | The WARP registration and the generated WireGuard and proxy settings. |
 
 ## Settings
 
@@ -131,7 +156,9 @@ Environment variables on the service. The image's defaults are in the `Dockerfil
 | `AUDIO_CACHE_MAX_MB` | `1024` | Audio kept on disk. |
 | `MUSIFY_TRUSTED_PROXIES` | `1` | Proxies in front of the Rust server whose `X-Forwarded-For` entries are believed. |
 | `TRUST_PROXY` | `2` | The same for Express, which sits behind the Rust server too. |
-| `YTDLP_COOKIES`, `YTDLP_PROXY`, `YTDLP_PLAYER_CLIENTS`, `POT_PROVIDER_URL` | unset | Passed to yt-dlp when YouTube refuses the server. |
+| `MUSIFY_WARP` | unset | `1` routes the server's outbound HTTPS and yt-dlp through Cloudflare WARP. |
+| `YTDLP_PLAYER_CLIENTS` | `visionos` | The YouTube client yt-dlp asks as. With Deno present yt-dlp would choose the TV client, whose addresses refuse about half of all requests past the start of a file. |
+| `YTDLP_COOKIES`, `YTDLP_PROXY`, `POT_PROVIDER_URL` | unset | Passed to yt-dlp when YouTube refuses the server. `YTDLP_PROXY` is set for you when WARP is on. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | unset | Email for password reset. Without them, no reset email can be sent. |
 
 ## Run the image yourself
@@ -156,10 +183,11 @@ Then open <http://localhost:7860>. With the volume, accounts survive a restart.
   <workspace> --json` shows where the money goes.
 - **Sleep.** After a quiet spell the service sleeps; the next visitor waits while
   it starts. Rooms live in memory and end when it sleeps or restarts.
-- **YouTube refuses Railway's address.** Seen on 2026-11-28 from Singapore: both
-  the quick start and yt-dlp get "Sign in to confirm you're not a bot", so the live
-  server has music data but no audio. A PC at home (or one behind Cloudflare WARP)
-  is not refused. The ways around it: `YTDLP_COOKIES` (a cookies file from a
+- **YouTube refuses Railway's own address.** Seen on 2026-11-28 from Singapore:
+  both the quick start and yt-dlp get "Sign in to confirm you're not a bot". WARP
+  (`MUSIFY_WARP=1`) is the way around it today; YouTube could start refusing WARP
+  too. If songs stop playing on the server but play locally, check the log for
+  "not a bot". Other ways around it: `YTDLP_COOKIES` (a cookies file from a
   throwaway account), `YTDLP_PROXY` (an address YouTube accepts) or
   `POT_PROVIDER_URL`.
 - **Third-party cookies.** On the Pages site, staying signed in after a reload needs

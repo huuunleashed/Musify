@@ -32,21 +32,34 @@ start_warp() {
     if [ ! -f wgcf-account.toml ]; then wgcf register --accept-tos >/dev/null; fi
     wgcf generate >/dev/null
   ) || return 1
+  # The endpoint's name also resolves to IPv6, which hosts such as Railway cannot
+  # reach; dial its IPv4 address. A smaller MTU helps on networks that drop large
+  # tunnelled packets.
+  sed -i \
+    -e "s/^Endpoint = .*/Endpoint = ${MUSIFY_WARP_ENDPOINT:-162.159.192.1:2408}/" \
+    -e "s/^MTU = .*/MTU = ${MUSIFY_WARP_MTU:-1280}/" \
+    "$dir/wgcf-profile.conf"
   cat >"$dir/wireproxy.conf" <<EOF
 WGConfig = $dir/wgcf-profile.conf
 
 [http]
 BindAddress = 127.0.0.1:40080
 EOF
-  wireproxy --silent --config "$dir/wireproxy.conf" --info 127.0.0.1:40081 &
+  local quiet="--silent"
+  if [ "${MUSIFY_WARP_DEBUG:-}" = "1" ]; then quiet=""; fi
+  wireproxy $quiet --config "$dir/wireproxy.conf" --info 127.0.0.1:40081 &
   warp_pid=$!
-  for _ in $(seq 1 50); do
-    if curl -fs -o /dev/null http://127.0.0.1:40081/readyz; then
+  # Only a request that comes back through the tunnel proves it works.
+  local trace=""
+  for _ in $(seq 1 3); do
+    if trace=$(curl -fsS -m 10 -x http://127.0.0.1:40080 https://www.cloudflare.com/cdn-cgi/trace 2>&1); then
+      echo "WARP: $(printf '%s\n' "$trace" | grep -E '^(warp|colo)=' | tr '\n' ' ')" >&2
       warp_proxy="http://127.0.0.1:40080"
       return 0
     fi
-    sleep 0.2
+    sleep 2
   done
+  echo "WARP: no answer through the tunnel (${trace:-nothing})." >&2
   kill "$warp_pid" 2>/dev/null || true
   warp_pid=""
   return 1
