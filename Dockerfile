@@ -33,6 +33,21 @@ RUN curl -fsSL -o /usr/local/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/release
   && curl -fsSL -o /tmp/deno.zip https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip \
   && unzip -q /tmp/deno.zip -d /usr/local/bin \
   && rm /tmp/deno.zip
+# Cloudflare WARP as a local proxy, for hosts whose own address YouTube refuses
+# (MUSIFY_WARP=1, see deploy/start.sh). wgcf registers an anonymous WARP device;
+# wireproxy runs WireGuard in user space, so the container needs no privileges.
+# Pinned and checked: these handle all of the server's outbound traffic.
+ARG WGCF_VERSION=2.3.1
+ARG WGCF_SHA256=4fb7a136aa470ece11d17949c7db07b040ec9c604742dc8680bcf1889f85d0c8
+ARG WIREPROXY_VERSION=1.1.3
+ARG WIREPROXY_SHA256=e88c1d090740373fc606c1bafd81d9a5eadc642cce5667616e20e9d7a444f51c
+RUN curl -fsSL -o /usr/local/bin/wgcf "https://github.com/ViRb3/wgcf/releases/download/v${WGCF_VERSION}/wgcf_${WGCF_VERSION}_linux_amd64" \
+  && echo "${WGCF_SHA256}  /usr/local/bin/wgcf" | sha256sum -c - \
+  && chmod +x /usr/local/bin/wgcf \
+  && curl -fsSL -o /tmp/wireproxy.tar.gz "https://github.com/pufferffish/wireproxy/releases/download/v${WIREPROXY_VERSION}/wireproxy_linux_amd64.tar.gz" \
+  && echo "${WIREPROXY_SHA256}  /tmp/wireproxy.tar.gz" | sha256sum -c - \
+  && tar -xzf /tmp/wireproxy.tar.gz -C /usr/local/bin wireproxy \
+  && rm /tmp/wireproxy.tar.gz
 
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -58,6 +73,9 @@ ENV NODE_ENV=production \
     ADMIN_DATA_DIR=/data/accounts \
     AVATARS_DIR=/data/avatars \
     YTDLP_PATH=/usr/local/bin/yt-dlp \
+    # With Deno present yt-dlp prefers the TV client, whose addresses refuse about
+    # half of all requests past the start of a file; visionOS ones do not.
+    YTDLP_PLAYER_CLIENTS=visionos \
     XDG_CACHE_HOME=/data/cache \
     DENO_DIR=/data/deno \
     # The GitHub Pages site. Override with the host's own variables.
