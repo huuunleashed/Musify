@@ -1,78 +1,114 @@
-# Deploying Musify for free
-
-Two free services, both fed by GitHub Actions on every push to `main`:
+# Deploying Musify
 
 | Piece | Host | Address |
 | --- | --- | --- |
-| Web app | GitHub Pages | `https://<github-user>.github.io/Musify/` |
-| Server (Rust, Express, yt-dlp) and a second copy of the web app | Hugging Face Docker Space | `https://<hf-user>-<space>.hf.space` |
+| Web app | GitHub Pages (free) | <https://huuunleashed.github.io/Musify/> |
+| Server (Rust, Express, yt-dlp) and a second copy of the web app | Railway, Hobby plan (billed by use) | <https://musify-production-2d2d094d.up.railway.app> |
 
-The Pages site talks to the Space across sites. The Space also serves the whole app
-at its own address, which is the better address for browsers that block third-party
+Both deploy themselves from `main`: GitHub Actions publishes the web app, and Railway
+rebuilds the server when a push touches what the image is built from.
+
+The Pages site talks to the server across sites. The server's own address also serves
+the whole app, which is the better address for browsers that block third-party
 cookies (see [Limits](#limits)).
+
+## Why Railway
+
+Checked in November 2026:
+
+- **Hugging Face** Docker Spaces need a paid plan now; free accounts get static
+  Spaces only.
+- **Render** and **Koyeb** free instances have 512 MB and 0.1 CPU. The image fits
+  in the memory (380 MB at peak), but at 0.1 CPU yt-dlp needs about 60 s to resolve
+  a song and the server gives it 25 s, so every song stops after its first minute.
+  Measured with `docker run --cpus=0.1 --memory=512m`.
+- **Railway** gives the container real CPU and a disk. It bills by use; the service
+  sleeps when nobody is using it, which keeps the bill small.
 
 ## 1. The web app on GitHub Pages
 
-1. In the repository: **Settings → Pages → Build and deployment → Source: GitHub
-   Actions**.
-2. Once the server is up (step 2), add a repository variable: **Settings → Secrets
-   and variables → Actions → Variables → New variable**, name `SERVER_ORIGIN`, value
-   the Space's address, for example `https://huuunleashed-musify.hf.space`. No
-   trailing slash, no `/api`.
-3. Run **Actions → Web app on GitHub Pages → Run workflow**, or push to `main`.
+1. **Settings → Pages → Build and deployment → Source: GitHub Actions.**
+2. A repository variable, **Settings → Secrets and variables → Actions → Variables**:
+   `SERVER_ORIGIN` = the server's address, with no trailing slash and no `/api`.
+
+   ```sh
+   gh variable set SERVER_ORIGIN --body "https://<your-service>.up.railway.app"
+   ```
+
+3. **Actions → Web app on GitHub Pages → Run workflow**, or push to `main`.
 
 The workflow (`.github/workflows/pages.yml`) builds with `VITE_BASE=/<repository>/`
 so every path sits under the repository's name, and `VITE_SERVER_ORIGIN` from the
 variable. It copies `index.html` to `404.html` so a reload on any page of the app
-still opens the app.
+still opens the app. The address is baked into the build: after changing
+`SERVER_ORIGIN`, run the workflow again.
 
-Without `SERVER_ORIGIN` the site still deploys, but nothing loads: it looks for the
-API on GitHub Pages itself.
+## 2. The server on Railway
 
-## 2. The server on Hugging Face
+How the live service is set up (project `musify`, service `musify`, environment
+`production`):
 
-1. Create a Hugging Face account, then **New Space**: any name (`musify` below),
-   **SDK: Docker**, template **Blank**, hardware **CPU basic (free)**, public.
-2. In the Space's **Settings → Variables and secrets**, add these **secrets**:
+| Setting | Value | Why |
+| --- | --- | --- |
+| Source | GitHub `huuunleashed/Musify`, branch `main` | Redeploys on push. |
+| Watch paths | `apps/server/**`, `apps/web/**`, `backend/**`, `deploy/**`, `Dockerfile`, `.dockerignore`, `package.json`, `package-lock.json` | A docs-only push does not rebuild. |
+| Builder | `Dockerfile` | |
+| Region | Singapore (`asia-southeast1-eqsg3a`), one replica | Closest to Vietnam. A volume allows only one replica. |
+| Health check | `/api/health`, 300 s | A new deployment takes over only once the server answers. |
+| Sleep when idle | On | Costs almost nothing while unused; the first visit after a quiet spell waits a few seconds while it starts. |
+| Volume | 5 GB, mounted at `/data`, in the same region | Accounts, pictures and the audio cache survive restarts. |
+| Domain | the generated `*.up.railway.app` address | |
 
-   | Secret | Value |
-   | --- | --- |
-   | `ADMIN_PASSWORD` | The admin account's password. Sign in as `admin`. |
-   | `ADMIN_SESSION_SECRET` | A long random string, for example the output of `openssl rand -hex 32`. Without it every restart signs everyone out. |
+Service variables:
 
-   And, only if your Pages site is not `https://huuunleashed.github.io`, this
-   **variable**:
+| Variable | Value |
+| --- | --- |
+| `ADMIN_PASSWORD` | The admin account's password. Set by the owner; sign in as `admin`. |
+| `ADMIN_SESSION_SECRET` | A long random string. Without it every restart signs everyone out. |
+| `RAILWAY_RUN_UID` | `0`. Railway mounts the volume as root and the image runs as user 1000 otherwise. |
+| `CORS_ORIGIN` | Only when the Pages site is not `https://huuunleashed.github.io`. |
 
-   | Variable | Value |
-   | --- | --- |
-   | `CORS_ORIGIN` | Your Pages origin, for example `https://<github-user>.github.io`. Comma-separated for more than one. |
+Setting a password without it showing on screen or in a shell history (PowerShell):
 
-3. Create a Hugging Face **access token** (**Settings → Access Tokens**): fine-grained,
-   with write access to that Space only.
-4. In the GitHub repository, store the token and the Space's name:
+```powershell
+$p = Read-Host "Musify admin password" -AsSecureString; [Net.NetworkCredential]::new('', $p).Password | railway variable set ADMIN_PASSWORD --stdin --service musify
+```
 
-   ```sh
-   gh secret set HF_TOKEN            # paste the token when asked
-   gh variable set HF_SPACE --body "<hf-user>/musify"
-   ```
+### Setting it up from scratch
 
-5. Run **Actions → Server on Hugging Face → Run workflow**, or push to `main`.
+With the [Railway CLI](https://docs.railway.com/cli), signed in, from the repository
+folder (in Git Bash, prefix commands that take a `/path` argument with
+`MSYS_NO_PATHCONV=1`):
 
-The workflow (`.github/workflows/space.yml`) uploads only what the image is built
-from (`Dockerfile`, `apps`, `backend`, `deploy`, the package files) and puts
-`deploy/space-README.md` in place as the Space's README, which tells Hugging Face to
-build the `Dockerfile` and route port 7860. A build takes ten minutes or more: the Rust
-server is compiled in release mode.
+```sh
+railway init --name musify
+railway add --service musify
+railway variable set RAILWAY_RUN_UID=0 --service musify --skip-deploys
+openssl rand -hex 32 | railway variable set ADMIN_SESSION_SECRET --stdin --service musify --skip-deploys
+# Region, health check, sleep, watch paths: one patch (service id from `railway service list --json`).
+railway environment edit --json <<'JSON'
+{"services":{"<service-id>":{"build":{"builder":"DOCKERFILE","watchPatterns":["apps/server/**","apps/web/**","backend/**","deploy/**","Dockerfile",".dockerignore","package.json","package-lock.json"]},"deploy":{"healthcheckPath":"/api/health","healthcheckTimeout":300,"sleepApplication":true,"multiRegionConfig":{"us-west2":null,"asia-southeast1-eqsg3a":{"numReplicas":1}}}}}}
+JSON
+# The volume's region is fixed when it is made, so make it in the service's region.
+railway api 'mutation($i: VolumeCreateInput!) { volumeCreate(input: $i) { id } }' \
+  --variables '{"i":{"projectId":"<project-id>","environmentId":"<environment-id>","serviceId":"<service-id>","mountPath":"/data","region":"asia-southeast1-eqsg3a"}}'
+railway environment edit --json <<'JSON'
+{"services":{"<service-id>":{"source":{"repo":"<owner>/Musify","branch":"main"}}}}
+JSON
+railway domain --service musify
+```
 
-Check it: `https://<hf-user>-musify.hf.space/api/health` should answer
-`{"ok":true,"status":"healthy","server":"rust",…}`, and the Space's own address
-should open the app.
+Then set `ADMIN_PASSWORD` as above and point the Pages site at the new address.
+
+Check it: `<address>/api/health` answers `{"ok":true,"status":"healthy","server":"rust",…}`
+and the address itself opens the app.
 
 ## What runs in the container
 
 `deploy/start.sh` starts Express on `127.0.0.1:4001` and the Rust server on
-`0.0.0.0:7860`, and stops the container if either one exits, so the host restarts it
-whole. Everything the servers write goes under `/data`:
+`0.0.0.0:$PORT` (7860 when the host sets no `PORT`), and stops the container if
+either one exits, so the host restarts it whole. Everything the servers write goes
+under `/data`:
 
 | Path | Holds |
 | --- | --- |
@@ -83,11 +119,11 @@ whole. Everything the servers write goes under `/data`:
 
 ## Settings
 
-Set as variables (or secrets, for anything private) on the Space. The image's
-defaults are in the `Dockerfile`.
+Environment variables on the service. The image's defaults are in the `Dockerfile`.
 
 | Name | Default | Meaning |
 | --- | --- | --- |
+| `PORT` | `7860` | Public port. Railway sets it. |
 | `ADMIN_PASSWORD` | unset | The admin account's password. Required to sign in as admin. |
 | `ADMIN_USERNAME` | `admin` | The admin account's name. |
 | `ADMIN_SESSION_SECRET` | random per start | Signs sessions. Set it. |
@@ -100,8 +136,7 @@ defaults are in the `Dockerfile`.
 
 ## Run the image yourself
 
-The image is not tied to Hugging Face. Any host that runs a container and routes
-one port works:
+Any host that runs a container and routes one port works:
 
 ```sh
 docker build -t musify .
@@ -116,25 +151,28 @@ Then open <http://localhost:7860>. With the volume, accounts survive a restart.
 
 ## Limits
 
-- **No lasting disk on the free tier.** A Space restarts on every deploy and after it
-  has slept (free Spaces sleep after two days without visits). Accounts, pictures and
-  announcements are lost then; the library is safe, because it lives on each device.
-  Hugging Face's paid persistent storage mounts at `/data` and fixes this.
-- **YouTube may refuse cloud addresses.** If songs stop playing on the Space but play
-  locally, YouTube is blocking the host's address. `YTDLP_COOKIES` (a cookies file
-  from a throwaway account), `YTDLP_PROXY` or `POT_PROVIDER_URL` are the ways around
-  it.
+- **Cost.** Railway's Hobby plan includes $5 of use a month; this service adds a
+  little on top of whatever else the workspace runs. `railway usage --workspace
+  <workspace> --json` shows where the money goes.
+- **Sleep.** After a quiet spell the service sleeps; the next visitor waits while
+  it starts. Rooms live in memory and end when it sleeps or restarts.
+- **YouTube refuses Railway's address.** Seen on 2026-11-28 from Singapore: both
+  the quick start and yt-dlp get "Sign in to confirm you're not a bot", so the live
+  server has music data but no audio. A PC at home (or one behind Cloudflare WARP)
+  is not refused. The ways around it: `YTDLP_COOKIES` (a cookies file from a
+  throwaway account), `YTDLP_PROXY` (an address YouTube accepts) or
+  `POT_PROVIDER_URL`.
 - **Third-party cookies.** On the Pages site, staying signed in after a reload needs
-  the server's cookie, which is a third-party cookie there. Browsers that block those
-  sign you out on reload. The Space's own address is first-party and does not have
-  this problem.
+  the server's cookie, which is a third-party cookie there. Browsers that block
+  those sign you out on reload. The server's own address is first-party and does not
+  have this problem.
 - **Proxy hops are assumed.** The rate limits trust one proxy in front of the
-  container. If Hugging Face adds hops, every visitor shares one limit; raise
+  container. If the host adds hops, every visitor shares one limit; raise
   `MUSIFY_TRUSTED_PROXIES` and `TRUST_PROXY` to match.
 - **Read the host's terms.** A server that streams YouTube audio may not be welcome
   everywhere. This is a personal project; keep it small.
 
 ## Forks
 
-Change three things: `CORS_ORIGIN` (Space variable or the `Dockerfile` default), the
-links in `deploy/space-README.md`, and the "Try it" link in `README.md`.
+Change `CORS_ORIGIN` (service variable or the `Dockerfile` default), the
+`SERVER_ORIGIN` repository variable, and the "Try it" link in `README.md`.

@@ -105,12 +105,13 @@ Open <http://localhost:3100>. Sign in as `admin` with the password from
 | `npm run build` | Production build of the web app into `apps/web/dist`. |
 | `node apps/server/scripts/smoke.mjs` | End-to-end check through the Rust server, with all three processes running. |
 
-## Deploy it for free
+## Deploy it
 
-The web app is published to **GitHub Pages** and the server runs in a free
-**Hugging Face Docker Space**, both by GitHub Actions on every push to `main`. The
-Space also serves the whole app at its own address. Step-by-step setup, settings and
-known limits are in [docs/DEPLOY.md](docs/DEPLOY.md).
+The web app is published to **GitHub Pages** for free by GitHub Actions, and the
+server runs on **Railway**, which rebuilds it from `main`. Railway bills by use; the
+service sleeps when nobody is listening, so it costs little. The server also serves
+the whole app at its own address. Setup, settings, why not a free host, and known
+limits are in [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Contributing
 

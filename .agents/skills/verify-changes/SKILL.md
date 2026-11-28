@@ -160,8 +160,8 @@ VITE_BASE=/Musify/ VITE_SERVER_ORIGIN=http://localhost:4000 npm run build
 and read `apps/web/dist/index.html` and `manifest.webmanifest`: every URL must
 start with `/Musify/`. New code that calls the server goes through `lib/server.ts`;
 a bare `/api` path works locally and breaks only on Pages. After a deploy, check
-`<space address>/api/health` and open both the Pages site and the Space's own
-address.
+the server's `/api/health` and open both the Pages site and the server's own
+address (both are in `docs/DEPLOY.md`). Railway's logs: `railway logs --service musify`.
 
 ## Notes on the owner's machine (Windows)
 

@@ -32,8 +32,8 @@ in the same change.
 | `apps/web/src/glass` | Liquid Glass engine (framework-agnostic core plus a React wrapper). |
 | `apps/server` | Rust server (axum). The front door: answers what it owns, forwards the rest to Express. |
 | `backend` | Express server for accounts, admin and rooms, until they move to Rust. Owned routes are marked in `docs/api-contract.md`. |
-| `deploy`, `Dockerfile` | The container for a Hugging Face Space (or any host). |
-| `.github/workflows` | Checks, the Pages deployment, the Space deployment. |
+| `deploy`, `Dockerfile` | The server's container, deployed on Railway (any container host works). |
+| `.github/workflows` | Checks and the Pages deployment. Railway deploys the server from `main` itself. |
 | `docs` | `STATUS.md`, `ARCHITECTURE.md`, `DEPLOY.md`, `api-contract.md`. |
 | `.agents/skills` | Task playbooks. |
 | `supabase` | Schema for Express's optional Supabase mode, which the web app does not support yet. |
@@ -79,7 +79,7 @@ From the owner. Follow it unless the owner says otherwise.
 - **Nothing in a dev build reaches someone else's service.** Local runs use the local
   store and local servers.
 - **Secrets stay out of the repository.** `.env` files are ignored; deployment
-  secrets live in the GitHub and Hugging Face settings (`docs/DEPLOY.md`).
+  secrets live in the GitHub and Railway settings (`docs/DEPLOY.md`).
 
 ## Engineering conventions
 

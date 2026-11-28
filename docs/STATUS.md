@@ -30,7 +30,7 @@ The owner's brief for the rewrite, still the yardstick for every change:
 | Admin area, announcements, Wrap-Up | Done | `features/{admin,notices,wrapup}`, Express |
 | Appearance: schemes, accents, wallpapers, looks, Chill mode | Done | `design`, `features/settings` |
 | Liquid Glass | Refraction in Chromium, frost elsewhere | `glass` |
-| Deployment | Pages + Hugging Face Space workflows written | `.github/workflows`, `Dockerfile`, `docs/DEPLOY.md` |
+| Deployment | Live: web app on GitHub Pages, server on Railway | `.github/workflows/pages.yml`, `Dockerfile`, `deploy/`, `docs/DEPLOY.md` |
 | Android and desktop shells | Removed; to be rebuilt on `apps/web` | — |
 
 Tests: 293 in the web app, 167 in Rust, 6 in Express. The smoke test checks 25
@@ -58,6 +58,10 @@ Each of these was made on purpose. Change one only with a reason, and record it 
   can also run against Supabase (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
   `supabase/schema.sql`), but the web app cannot sign in through Supabase Auth, so
   that mode is unsupported.
+- **The server runs on Railway** (Hobby plan, billed by use, sleeps when idle,
+  Singapore, a volume at `/data`). Hugging Face made Docker Spaces paid, and the
+  free 0.1-CPU tiers (Render, Koyeb) cut every song off after a minute because
+  yt-dlp needs about 60 s there. Details in `DEPLOY.md`.
 - **Cross-site deployment.** The web app reads the server's address from
   `VITE_SERVER_ORIGIN` at build time and sends credentials only then. The device
   cookie is `SameSite=None; Secure; Partitioned`. CORS allows localhost, the
@@ -120,8 +124,9 @@ Behaviour the original app had that is not here yet. Enough detail to rebuild ea
 
 ## Next up
 
-1. Bring the deployment up: the owner creates the Hugging Face Space and token
-   (`docs/DEPLOY.md`), then check the live site end to end.
+1. Make yt-dlp's time limit a setting and give the quick start more room on slow
+   hosts (at 0.1 CPU yt-dlp needs about 60 s against a fixed 25 s), so a free
+   0.1-CPU host becomes an option again.
 2. Accounts, statistics and admin to Rust (sessions, the device cookie, the local
    store, same route shapes), with a durable store so a restart keeps accounts.
    Rooms last.
@@ -187,3 +192,20 @@ Newest last. One entry per milestone or owner request.
   - Not verified: the real GitHub Pages and Hugging Face deployments (waiting on
     the owner's Hugging Face account), a truly cross-site cookie (local origins are
     all one site), the proxy hop count on Hugging Face.
+- 2026-11-28 — **Server on Railway, not Hugging Face.** Hugging Face now charges for
+  Docker Spaces. Render's and Koyeb's free tiers were measured with the image at
+  their limits (0.1 CPU, 512 MB): memory fits (380 MB peak), but yt-dlp needs about
+  60 s against the server's 25 s, so songs stop after their first minute. The owner
+  chose Railway (Hobby plan, a small overage accepted). `deploy/start.sh` now takes
+  the host's `PORT` for the Rust server and keeps Express on a private 4001; the
+  Space workflow and README are gone. Railway: project `musify`, Singapore, one
+  replica, sleeps when idle, health check `/api/health`, a volume at `/data`,
+  `RAILWAY_RUN_UID=0`, deploys from `main` on server paths. Pages now builds with
+  `SERVER_ORIGIN` set to the Railway address.
+  - Verified live: health, charts, search, the app and its deep links at the
+    Railway address, CORS with credentials for the Pages origin, the Pages build
+    carrying the server address.
+  - **Audio does not work on Railway**: YouTube answers both the quick start and
+    yt-dlp with "Sign in to confirm you're not a bot" (an IP block). Waiting on the
+    owner's choice of a way around it (see `DEPLOY.md`, Limits).
+  - `ADMIN_PASSWORD` is the owner's to set; until then the admin cannot sign in.

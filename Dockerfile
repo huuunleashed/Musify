@@ -11,7 +11,7 @@ COPY apps/server/Cargo.toml apps/server/Cargo.lock ./
 COPY apps/server/src ./src
 RUN cargo build --release --locked
 
-# --- Web app (served by the front door at the Space's own address) ----------------
+# --- Web app (also served by the front door at the server's own address) ---------
 FROM node:22-bookworm-slim AS web
 WORKDIR /build
 COPY package.json package-lock.json ./
