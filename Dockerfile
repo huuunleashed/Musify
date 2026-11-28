@@ -1,7 +1,8 @@
 # Musify server: the Rust front door, the Express half of the API, yt-dlp and
-# the built web app, in one container. Written for a Hugging Face Docker Space
-# (port 7860, runs as user 1000, no lasting disk) but nothing here depends on it.
-# Settings are environment variables; see docs/DEPLOY.md.
+# the built web app, in one container. Deployed on Railway, but any host that runs
+# a container and routes one port works: the server listens on $PORT (7860 if the
+# host sets none) and keeps everything it writes under /data. Settings are
+# environment variables; see docs/DEPLOY.md.
 
 # --- Rust front door -------------------------------------------------------------
 FROM rust:1-bookworm AS server
@@ -45,9 +46,7 @@ COPY deploy/start.sh /usr/local/bin/musify-start
 RUN chmod +x /usr/local/bin/musify-start && mkdir -p /data && chown -R 1000:1000 /data
 
 ENV NODE_ENV=production \
-    # Front door: the one public port.
-    MUSIFY_HOST=0.0.0.0 \
-    MUSIFY_PORT=7860 \
+    # Front door (deploy/start.sh gives it the public port) and Express behind it.
     MUSIFY_LEGACY_URL=http://127.0.0.1:4001 \
     MUSIFY_WEB_DIST=/app/web \
     MUSIFY_DATA_DIR=/data/server \
@@ -55,9 +54,7 @@ ENV NODE_ENV=production \
     # One hosting proxy in front of the front door; two in front of Express.
     MUSIFY_TRUSTED_PROXIES=1 \
     TRUST_PROXY=2 \
-    # Express, reachable only from inside the container.
-    HOST=127.0.0.1 \
-    PORT=4001 \
+    # Express's data; Express itself listens only inside the container.
     ADMIN_DATA_DIR=/data/accounts \
     AVATARS_DIR=/data/avatars \
     YTDLP_PATH=/usr/local/bin/yt-dlp \
