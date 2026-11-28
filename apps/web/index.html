@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Musify</title>
+    <meta
+      name="description"
+      content="Nghe nhạc với lời bài hát đồng bộ, bảng xếp hạng và thư viện của riêng bạn."
+    />
+    <meta name="theme-color" content="#07080b" />
+    <meta name="color-scheme" content="dark light" />
+    <!-- Artwork comes from third-party image hosts; they do not need to know which page asked. -->
+    <meta name="referrer" content="no-referrer" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Musify" />
+    <script>
+      // Applies the stored colour scheme before first paint (design/theme.ts keeps it in step).
+      (function () {
+        var tones = {
+          dark: 'dark',
+          light: 'light',
+          oled: 'dark',
+          paper: 'light',
+          espresso: 'dark',
+          dusk: 'dark',
+        };
+        var mode = 'dark';
+        try {
+          mode = JSON.parse(localStorage.getItem('musify.theme.v1') || '{}').mode || 'dark';
+        } catch (error) {}
+        if (mode === 'system')
+          mode = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+        if (!tones.hasOwnProperty(mode)) mode = 'dark';
+        document.documentElement.dataset.theme = mode;
+        document.documentElement.dataset.tone = tones[mode];
+      })();
+    </script>
+    <style>
+      /* Painted before the stylesheet arrives, so there is no flash of the wrong scheme. */
+      html {
+        background: #07080b;
+        color-scheme: dark;
+      }
+      html[data-theme='light'] {
+        background: #f4f5f8;
+        color-scheme: light;
+      }
+      html[data-theme='oled'] {
+        background: #000;
+      }
+      html[data-theme='paper'] {
+        background: #f5efe6;
+        color-scheme: light;
+      }
+      html[data-theme='espresso'] {
+        background: #130d09;
+      }
+      html[data-theme='dusk'] {
+        background: #0a1320;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>Musify cần JavaScript để phát nhạc.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

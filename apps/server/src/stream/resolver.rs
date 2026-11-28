@@ -1,0 +1,659 @@
+//! Finding the audio for a video: a direct URL on YouTube's CDN, and what it is.
+//!
+//! Two ways to ask, and each is good at one thing:
+//!
+//! 1. **InnerTube** (the client library already used for search and charts)
+//!    answers in about 0.2 s once warm, but YouTube serves only the first
+//!    minute of most tracks from the address it gives: enough to start playing.
+//! 2. **yt-dlp** takes about 4 s per track and gives an address for the whole
+//!    file. It copes with more of YouTube's defences (cookies, proxies, PO tokens).
+//!
+//! So a track starts from the quick address and carries on from the whole one,
+//! which is looked up meanwhile and asked for the same encoding (`itag`).
+//!
+//! The rest of the stream path depends on the `AudioResolver` trait, not on
+//! either of them: the extraction side of YouTube changes often.
+
+use std::{
+    env,
+    ffi::OsString,
+    future::Future,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+
+use rustypipe::{
+    client::RustyPipe,
+    error::{Error as PipeError, ExtractionError, UnavailabilityReason},
+    model::{AudioCodec, AudioStream, AudioTrackType},
+    param::Country,
+};
+use tokio::{process::Command, sync::Semaphore};
+
+use super::format::{Candidate, Codec, Container, Quality, content_type_for, pick};
+
+/// Audio on the CDN, ready to be fetched.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedAudio {
+    pub url: String,
+    /// `audio/webm`, `audio/mp4`…
+    pub content_type: String,
+    pub size: Option<u64>,
+    /// Seconds.
+    pub duration: Option<f64>,
+    /// Headers the CDN expects with the request, when the resolver names any.
+    pub headers: Vec<(String, String)>,
+    /// YouTube's number for this exact encoding of the track. Two addresses
+    /// with the same itag are the same file.
+    pub itag: Option<u32>,
+    /// How much of the file the CDN is known to serve from this address,
+    /// counted from the start; `None` when it serves all of it.
+    pub covers: Option<u64>,
+}
+
+/// Addresses from the InnerTube player (iOS client) come without a PO token,
+/// and for most tracks the CDN serves only the opening from them: a range is
+/// refused (403) if it ends more than about 65 seconds in. Seconds, not bytes:
+/// across five encodings of three tracks the longest range served was 64.8 s
+/// of audio and the shortest refused 65.4 s.
+///
+/// The reach in bytes is worked out from the average bitrate, and a quiet
+/// opening packs more seconds into the same bytes; hence the margin.
+const QUICK_SECONDS: u64 = 40;
+/// The least worth asking for, when the bitrate is unknown or tiny.
+const QUICK_FLOOR: u64 = 64 * 1024;
+
+/// How many bytes from the start a quick address can be expected to serve,
+/// for a stream of `bitrate` bits per second.
+pub fn quick_reach(bitrate: u32) -> u64 {
+    (u64::from(bitrate) / 8 * QUICK_SECONDS).max(QUICK_FLOOR)
+}
+
+/// Why a track could not be resolved, in words fit to show a listener.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolveError {
+    /// The video itself cannot be played: removed, private, restricted. Retrying will not help.
+    Unplayable(String),
+    /// The source refused or could not be reached. It may work later.
+    Temporary(String),
+}
+
+impl ResolveError {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Unplayable(message) | Self::Temporary(message) => message,
+        }
+    }
+}
+
+pub trait AudioResolver: Send + Sync + 'static {
+    /// The quickest address there is. It may cover only the start of the file
+    /// (`ResolvedAudio::covers`).
+    fn quick(
+        &self,
+        id: &str,
+        quality: Quality,
+        container: Container,
+    ) -> impl Future<Output = Result<ResolvedAudio, ResolveError>> + Send;
+
+    /// An address for the whole file. `itag` asks for one exact encoding, so
+    /// the answer can continue a file begun from a quick address; the resolver
+    /// may still return another when that one is not on offer.
+    fn whole(
+        &self,
+        id: &str,
+        quality: Quality,
+        container: Container,
+        itag: Option<u32>,
+    ) -> impl Future<Output = Result<ResolvedAudio, ResolveError>> + Send;
+}
+
+const UNPLAYABLE: &str = "Bài này không phát được trên YouTube (đã gỡ, riêng tư hoặc bị giới hạn).";
+const BLOCKED: &str = "YouTube đang từ chối máy chủ này. Thử lại sau ít phút.";
+const NO_AUDIO: &str = "Không tìm thấy luồng âm thanh phù hợp cho bài này.";
+const UNREACHABLE: &str = "Không kết nối được tới YouTube. Thử lại sau giây lát.";
+
+// --- InnerTube -----------------------------------------------------------------
+
+fn candidate(stream: &AudioStream) -> Candidate {
+    let content_type = stream
+        .mime
+        .split(';')
+        .next()
+        .unwrap_or("audio/webm")
+        .trim()
+        .to_owned();
+    let codec = match stream.codec {
+        AudioCodec::Opus => Codec::Opus,
+        AudioCodec::Mp4a if stream.mime.contains("mp4a.40.2") => Codec::Aac,
+        AudioCodec::Mp4a => Codec::OtherMp4,
+        _ => Codec::Other,
+    };
+    Candidate {
+        url: stream.url.clone(),
+        content_type,
+        codec,
+        bitrate: stream.average_bitrate,
+        size: (stream.size > 0).then_some(stream.size),
+    }
+}
+
+/// A video can carry dubbed and descriptive tracks beside the original; music wants the original.
+fn is_original(stream: &AudioStream) -> bool {
+    stream.drm_track_type.is_none()
+        && stream.track.as_ref().is_none_or(|track| {
+            track.track_type == Some(AudioTrackType::Original)
+                || (track.track_type.is_none() && track.is_default)
+        })
+}
+
+fn explain(error: &PipeError) -> ResolveError {
+    match error {
+        PipeError::Extraction(ExtractionError::Unavailable { reason, .. }) => match reason {
+            UnavailabilityReason::IpBan
+            | UnavailabilityReason::VpnBan
+            | UnavailabilityReason::Captcha
+            | UnavailabilityReason::TryAgain
+            | UnavailabilityReason::UnsupportedClient => ResolveError::Temporary(BLOCKED.into()),
+            _ => ResolveError::Unplayable(UNPLAYABLE.into()),
+        },
+        PipeError::Extraction(ExtractionError::NotFound { .. }) => {
+            ResolveError::Unplayable(UNPLAYABLE.into())
+        }
+        PipeError::Http(_) => ResolveError::Temporary(UNREACHABLE.into()),
+        _ => ResolveError::Temporary(BLOCKED.into()),
+    }
+}
+
+async fn resolve_with_innertube(
+    client: &RustyPipe,
+    id: &str,
+    quality: Quality,
+    container: Container,
+) -> Result<ResolvedAudio, ResolveError> {
+    let player = client.query().player(id).await.map_err(|error| {
+        tracing::debug!(id, %error, "innertube player request failed");
+        explain(&error)
+    })?;
+
+    let originals: Vec<&AudioStream> = player
+        .audio_streams
+        .iter()
+        .filter(|s| is_original(s))
+        .collect();
+    // If nothing is marked original, take what there is rather than fail.
+    let streams: Vec<&AudioStream> = if originals.is_empty() {
+        player.audio_streams.iter().collect()
+    } else {
+        originals
+    };
+    let candidates: Vec<Candidate> = streams.iter().map(|stream| candidate(stream)).collect();
+    let chosen =
+        pick(&candidates, quality, container).ok_or(ResolveError::Unplayable(NO_AUDIO.into()))?;
+    let stream = streams.iter().find(|stream| stream.url == chosen.url);
+    let duration = stream
+        .and_then(|stream| stream.duration_ms)
+        .map(|ms| f64::from(ms) / 1000.0)
+        .or_else(|| (player.details.duration > 0).then(|| f64::from(player.details.duration)));
+
+    Ok(ResolvedAudio {
+        url: chosen.url.clone(),
+        content_type: chosen.content_type.clone(),
+        size: chosen.size,
+        duration,
+        headers: Vec::new(),
+        itag: stream.map(|stream| stream.itag),
+        covers: Some(quick_reach(chosen.bitrate)),
+    })
+}
+
+// --- yt-dlp ---------------------------------------------------------------------
+
+/// Where yt-dlp is, and the options the operator set for it.
+#[derive(Debug, Clone)]
+pub struct YtDlp {
+    bin: PathBuf,
+    cache_dir: PathBuf,
+    cookies: Option<PathBuf>,
+    proxy: Option<String>,
+    pot_provider: Option<String>,
+    /// `YTDLP_PLAYER_CLIENTS`: forces the player clients; by default yt-dlp chooses.
+    player_clients: Option<String>,
+}
+
+/// The first of `names` found in a directory of `path`.
+pub fn find_in_path(
+    names: &[&str],
+    path: Option<OsString>,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let path = path?;
+    env::split_paths(&path)
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+        .find(|candidate| exists(candidate))
+}
+
+impl YtDlp {
+    /// `YTDLP_PATH` if it points at a file, else the first `yt-dlp` on `PATH`.
+    pub fn detect(get: impl Fn(&str) -> Option<String>, cache_dir: PathBuf) -> Option<Self> {
+        let value = |key: &str| {
+            get(key)
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty())
+        };
+        let bin = value("YTDLP_PATH")
+            .map(PathBuf::from)
+            .filter(|path| path.is_file())
+            .or_else(|| {
+                find_in_path(
+                    &["yt-dlp", "yt-dlp.exe"],
+                    env::var_os("PATH"),
+                    Path::is_file,
+                )
+            })?;
+        Some(Self {
+            bin,
+            cache_dir,
+            cookies: value("YTDLP_COOKIES")
+                .map(PathBuf::from)
+                .filter(|path| path.is_file()),
+            proxy: value("YTDLP_PROXY"),
+            pot_provider: value("POT_PROVIDER_URL"),
+            player_clients: value("YTDLP_PLAYER_CLIENTS"),
+        })
+    }
+
+    /// Audio-only formats first. A muxed file (video and audio) is the very last
+    /// resort: it is five times the size.
+    fn format_selector(quality: Quality, container: Container) -> &'static str {
+        match (container, quality) {
+            (Container::M4a, Quality::Best) => {
+                "bestaudio[ext=m4a][acodec^=mp4a.40.2][protocol^=http]/bestaudio[ext=m4a][protocol^=http]/bestaudio[ext=m4a]/best[ext=mp4][protocol^=http]"
+            }
+            (Container::M4a, Quality::Low) => {
+                "bestaudio[ext=m4a][abr<=80][protocol^=http]/worstaudio[ext=m4a][protocol^=http]/bestaudio[ext=m4a]/worst[ext=mp4][protocol^=http]"
+            }
+            (Container::Any, Quality::Best) => {
+                "bestaudio[acodec^=opus][abr>=110][protocol^=http]/bestaudio[abr>=120][protocol^=http]/bestaudio[protocol^=http]/bestaudio/best[ext=mp4][protocol^=http]"
+            }
+            (Container::Any, Quality::Low) => {
+                "bestaudio[abr<=80][protocol^=http]/worstaudio[protocol^=http]/bestaudio/worst[ext=mp4][protocol^=http]"
+            }
+        }
+    }
+
+    fn arguments(
+        &self,
+        id: &str,
+        quality: Quality,
+        container: Container,
+        itag: Option<u32>,
+    ) -> Vec<OsString> {
+        let mut args: Vec<OsString> = [
+            "--no-config",
+            "--no-playlist",
+            "--no-warnings",
+            "--skip-download",
+            "--socket-timeout",
+            "12",
+            "--cache-dir",
+        ]
+        .map(OsString::from)
+        .to_vec();
+        args.push(self.cache_dir.clone().into());
+        if let Some(clients) = &self.player_clients {
+            args.push("--extractor-args".into());
+            args.push(format!("youtube:player_client={clients}").into());
+        }
+        if let Some(base) = &self.pot_provider {
+            args.push("--extractor-args".into());
+            args.push(format!("youtubepot-bgutilhttp:base_url={base}").into());
+        }
+        if let Some(cookies) = &self.cookies {
+            args.push("--cookies".into());
+            args.push(cookies.clone().into());
+        }
+        if let Some(proxy) = &self.proxy {
+            args.push("--proxy".into());
+            args.push(proxy.into());
+        }
+        args.push("-f".into());
+        let selector = Self::format_selector(quality, container);
+        args.push(match itag {
+            // That exact encoding if it is on offer, the usual choice if not.
+            Some(itag) => format!("{itag}/{selector}").into(),
+            None => selector.into(),
+        });
+        // One value per line, in this order; `parse_output` reads them back.
+        for field in [
+            "%(url)s",
+            "%(ext)s",
+            "%(filesize,filesize_approx)s",
+            "%(duration)s",
+            "%(http_headers)j",
+            "%(format_id)s",
+        ] {
+            args.push("--print".into());
+            args.push(field.into());
+        }
+        args.push(format!("https://www.youtube.com/watch?v={id}").into());
+        args
+    }
+
+    async fn resolve(
+        &self,
+        id: &str,
+        quality: Quality,
+        container: Container,
+        itag: Option<u32>,
+    ) -> Result<ResolvedAudio, ResolveError> {
+        let run = Command::new(&self.bin)
+            .args(self.arguments(id, quality, container, itag))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .output();
+        let output = tokio::time::timeout(YTDLP_TIMEOUT, run)
+            .await
+            .map_err(|_| ResolveError::Temporary(BLOCKED.into()))?
+            .map_err(|error| {
+                tracing::warn!(%error, "yt-dlp could not be started");
+                ResolveError::Temporary(UNREACHABLE.into())
+            })?;
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if let Some(resolved) = parse_output(&stdout) {
+            return Ok(resolved);
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        tracing::debug!(id, stderr = %stderr.trim(), "yt-dlp returned no playable url");
+        Err(explain_stderr(&stderr))
+    }
+}
+
+const YTDLP_TIMEOUT: Duration = Duration::from_secs(25);
+
+/// Reads what `YtDlp::arguments` asked yt-dlp to print.
+pub fn parse_output(stdout: &str) -> Option<ResolvedAudio> {
+    let lines: Vec<&str> = stdout
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let at = lines
+        .iter()
+        .position(|line| line.starts_with("https://") || line.starts_with("http://"))?;
+    let field = |offset: usize| lines.get(at + offset).copied().filter(|v| *v != "NA");
+
+    let url = lines[at];
+    // A playlist manifest is not a file that can be fetched with byte ranges.
+    if url.contains(".m3u8") {
+        return None;
+    }
+    let headers = field(4)
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+        .and_then(|value| value.as_object().cloned())
+        .map(|object| {
+            object
+                .into_iter()
+                .filter_map(|(name, value)| Some((name, value.as_str()?.to_owned())))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Some(ResolvedAudio {
+        url: url.to_owned(),
+        content_type: content_type_for(field(1).unwrap_or("webm")).to_owned(),
+        size: field(2)
+            .and_then(|raw| raw.parse::<u64>().ok())
+            .filter(|n| *n > 0),
+        duration: field(3)
+            .and_then(|raw| raw.parse::<f64>().ok())
+            .filter(|s| *s > 0.0),
+        headers,
+        // A format id is the itag, sometimes with a suffix ("251-drc", "140-0").
+        itag: field(5).and_then(|raw| raw.parse().ok()),
+        covers: None,
+    })
+}
+
+/// Turns what yt-dlp complained about into something a listener can act on.
+pub fn explain_stderr(stderr: &str) -> ResolveError {
+    let text = stderr.to_ascii_lowercase();
+    let unplayable = [
+        "video unavailable",
+        "private video",
+        "has been removed",
+        "confirm your age",
+        "members-only",
+        "not available in your country",
+        "this video is not available",
+        "premieres in",
+        "requires payment",
+    ];
+    if unplayable.iter().any(|needle| text.contains(needle)) {
+        ResolveError::Unplayable(UNPLAYABLE.into())
+    } else {
+        ResolveError::Temporary(BLOCKED.into())
+    }
+}
+
+// --- Both, in order ---------------------------------------------------------------
+
+/// How many yt-dlp processes may run at once; each is a Python interpreter.
+const YTDLP_CONCURRENCY: usize = 2;
+
+pub struct Resolvers {
+    innertube: RustyPipe,
+    ytdlp: Option<YtDlp>,
+    ytdlp_slots: Semaphore,
+}
+
+impl Resolvers {
+    /// `storage_dir` holds the client's cache (visitor data, player code) and yt-dlp's.
+    pub fn new(storage_dir: &Path, get: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let innertube = RustyPipe::builder()
+            .storage_dir(storage_dir.join("player"))
+            .country(Country::Vn)
+            .timeout(Duration::from_secs(12))
+            .build()
+            .map_err(|error| error.to_string())?;
+        let ytdlp = YtDlp::detect(get, storage_dir.join("ytdlp"));
+        match &ytdlp {
+            Some(found) => tracing::info!(bin = %found.bin.display(), "yt-dlp found"),
+            None => tracing::warn!(
+                "yt-dlp not found: most tracks will stop after their first minute. \
+                 Install it or set YTDLP_PATH."
+            ),
+        }
+        Ok(Self {
+            innertube,
+            ytdlp,
+            ytdlp_slots: Semaphore::new(YTDLP_CONCURRENCY),
+        })
+    }
+}
+
+impl Resolvers {
+    /// Where yt-dlp was found, if it was.
+    pub fn ytdlp_bin(&self) -> Option<&Path> {
+        self.ytdlp.as_ref().map(|found| found.bin.as_path())
+    }
+}
+
+/// What `yt-dlp --version` prints, or None when it does not answer in time.
+/// An old yt-dlp is the usual reason YouTube starts refusing it.
+pub async fn ytdlp_version(bin: &Path) -> Option<String> {
+    let run = Command::new(bin)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let output = tokio::time::timeout(Duration::from_secs(15), run)
+        .await
+        .ok()?
+        .ok()?;
+    let version = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (output.status.success() && !version.is_empty()).then_some(version)
+}
+
+const NO_YTDLP: &str = "Máy chủ chưa cài yt-dlp nên không tải được trọn bài.";
+
+impl AudioResolver for Resolvers {
+    async fn quick(
+        &self,
+        id: &str,
+        quality: Quality,
+        container: Container,
+    ) -> Result<ResolvedAudio, ResolveError> {
+        resolve_with_innertube(&self.innertube, id, quality, container).await
+    }
+
+    async fn whole(
+        &self,
+        id: &str,
+        quality: Quality,
+        container: Container,
+        itag: Option<u32>,
+    ) -> Result<ResolvedAudio, ResolveError> {
+        let Some(ytdlp) = &self.ytdlp else {
+            return Err(ResolveError::Temporary(NO_YTDLP.into()));
+        };
+        let _slot = self
+            .ytdlp_slots
+            .acquire()
+            .await
+            .map_err(|_| ResolveError::Temporary(UNREACHABLE.into()))?;
+        ytdlp.resolve(id, quality, container, itag).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_what_ytdlp_prints() {
+        let stdout = "https://rr3.googlevideo.com/videoplayback?id=abc\nwebm\n4518360\n260\n{\"User-Agent\": \"Mozilla/5.0\", \"Accept\": \"*/*\"}\n251\n";
+        let resolved = parse_output(stdout).unwrap();
+        assert_eq!(
+            resolved.url,
+            "https://rr3.googlevideo.com/videoplayback?id=abc"
+        );
+        assert_eq!(resolved.content_type, "audio/webm");
+        assert_eq!(resolved.size, Some(4_518_360));
+        assert_eq!(resolved.duration, Some(260.0));
+        assert_eq!(resolved.itag, Some(251));
+        assert_eq!(resolved.covers, None);
+        assert!(
+            resolved
+                .headers
+                .contains(&("User-Agent".to_owned(), "Mozilla/5.0".to_owned()))
+        );
+    }
+
+    #[test]
+    fn tolerates_missing_fields_and_noise_before_the_url() {
+        let stdout = "WARNING: something\nhttps://cdn.test/a\nm4a\nNA\nNA\nNA\n";
+        let resolved = parse_output(stdout).unwrap();
+        assert_eq!(resolved.content_type, "audio/mp4");
+        assert_eq!(resolved.size, None);
+        assert_eq!(resolved.duration, None);
+        assert_eq!(resolved.itag, None);
+        assert!(resolved.headers.is_empty());
+    }
+
+    #[test]
+    fn a_format_id_that_is_not_a_plain_itag_is_not_trusted_as_one() {
+        let stdout = "https://cdn.test/a\nwebm\n100\n10\n{}\n251-drc\n";
+        assert_eq!(parse_output(stdout).unwrap().itag, None);
+    }
+
+    #[test]
+    fn the_quick_start_stays_well_inside_the_first_minute() {
+        // 128 kbit/s: 16 000 bytes a second, 40 seconds of it.
+        assert_eq!(quick_reach(128_000), 640_000);
+        assert_eq!(quick_reach(48_800), 244_000);
+        // An unknown bitrate still gets the header and the first few seconds.
+        assert_eq!(quick_reach(0), 64 * 1024);
+    }
+
+    fn selector_of(args: &[OsString]) -> String {
+        let at = args.iter().position(|arg| arg == "-f").unwrap();
+        args[at + 1].to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn asks_ytdlp_for_the_same_encoding_first_when_one_is_named() {
+        let ytdlp = YtDlp {
+            bin: PathBuf::from("yt-dlp"),
+            cache_dir: PathBuf::from("cache"),
+            cookies: None,
+            proxy: None,
+            pot_provider: None,
+            player_clients: None,
+        };
+        let usual = YtDlp::format_selector(Quality::Best, Container::Any);
+        let plain = ytdlp.arguments("abc", Quality::Best, Container::Any, None);
+        assert_eq!(selector_of(&plain), usual);
+        let exact = ytdlp.arguments("abc", Quality::Best, Container::Any, Some(251));
+        assert_eq!(selector_of(&exact), format!("251/{usual}"));
+        assert!(exact.iter().any(|arg| arg == "%(format_id)s"));
+    }
+
+    #[test]
+    fn refuses_output_without_a_fetchable_url() {
+        assert!(parse_output("").is_none());
+        assert!(parse_output("ERROR: nothing here\n").is_none());
+        assert!(parse_output("https://manifest.googlevideo.com/x/playlist.m3u8\nmp4\n").is_none());
+    }
+
+    #[test]
+    fn tells_an_unplayable_video_from_a_refusal() {
+        assert!(matches!(
+            explain_stderr("ERROR: [youtube] abc: Video unavailable. This video is private"),
+            ResolveError::Unplayable(_)
+        ));
+        assert!(matches!(
+            explain_stderr("ERROR: [youtube] abc: Sign in to confirm your age"),
+            ResolveError::Unplayable(_)
+        ));
+        assert!(matches!(
+            explain_stderr("ERROR: [youtube] abc: Sign in to confirm you're not a bot"),
+            ResolveError::Temporary(_)
+        ));
+        assert!(matches!(explain_stderr(""), ResolveError::Temporary(_)));
+    }
+
+    #[test]
+    fn finds_the_first_binary_on_the_path() {
+        let path = env::join_paths(["/opt/a", "/opt/b"]).unwrap();
+        let found = find_in_path(&["yt-dlp", "yt-dlp.exe"], Some(path.clone()), |candidate| {
+            candidate == Path::new("/opt/b").join("yt-dlp.exe")
+        });
+        assert_eq!(found, Some(Path::new("/opt/b").join("yt-dlp.exe")));
+        assert_eq!(find_in_path(&["yt-dlp"], Some(path), |_| false), None);
+        assert_eq!(find_in_path(&["yt-dlp"], None, |_| true), None);
+    }
+
+    #[test]
+    fn asks_for_audio_only_before_anything_muxed() {
+        for quality in [Quality::Best, Quality::Low] {
+            for container in [Container::Any, Container::M4a] {
+                let selector = YtDlp::format_selector(quality, container);
+                let muxed = selector
+                    .find("best[ext=mp4]")
+                    .or(selector.find("worst[ext=mp4]"));
+                let audio = selector.find("bestaudio").unwrap();
+                assert!(muxed.is_some_and(|at| at > audio), "{selector}");
+                assert!(
+                    selector.ends_with("[ext=mp4][protocol^=http]"),
+                    "{selector}"
+                );
+            }
+        }
+    }
+}

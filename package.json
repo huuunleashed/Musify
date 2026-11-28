@@ -1,0 +1,17 @@
+{
+  "name": "musify",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "backend"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@musify/web",
+    "dev:server": "cargo run --manifest-path apps/server/Cargo.toml",
+    "build": "npm run build --workspace=@musify/web",
+    "check": "npm run check --workspace=@musify/web && npm test --workspace=@musify/express && cargo clippy --manifest-path apps/server/Cargo.toml --all-targets -- -D warnings && cargo test --manifest-path apps/server/Cargo.toml && node --check backend/src/index.js",
+    "dev:legacy": "npm run dev --workspace=@musify/express"
+  }
+}

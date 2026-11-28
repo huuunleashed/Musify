@@ -1,0 +1,108 @@
+/*
+ * Liquid Glass material. The engine supplies two custom properties per element:
+ *   --lg-filter    url(#…) SVG lens that bends the backdrop (Blink only)
+ *   --lg-specular  url("data:…") rim highlight rendered for this exact shape
+ * and sets data-lg-mode to "refract", "frost" or "solid" (see mode.ts).
+ *
+ * How see-through the glass is comes from one number, --lg-clarity (0 = dense,
+ * 1 = nearly clear), set on the root element from the listener's setting. Tint
+ * strength and blur are both derived from it. So is the brightness of what shows
+ * through: clearer glass dims (or, on a light scheme, lifts) its backdrop a
+ * little, which is what keeps text on it readable over bright artwork.
+ *
+ * --lg-frost-fixed, when the Glass Lab sets it on the root, replaces the blur
+ * of every surface while a trial is running (see tuning.ts).
+ */
+
+/* In the components layer so Tailwind utilities (position, radius…) win. */
+@layer components {
+  .lg {
+    /* Material knobs — variants and themes override these, never the rules below. */
+    /* The tint: its colour, and its strength at the two ends of the clarity scale. */
+    --lg-ink: oklch(0.22 0.02 265);
+    --lg-dense: 0.8;
+    --lg-thin: 0.04;
+    --lg-density: calc(
+      var(--lg-dense) - (var(--lg-dense) - var(--lg-thin)) * var(--lg-clarity, 0.95)
+    );
+    --lg-tint: color-mix(in oklch, var(--lg-ink) calc(var(--lg-density) * 100%), transparent);
+    --lg-frost: calc(14px - 13.5px * var(--lg-clarity, 0.95));
+    --lg-frost-solo: calc(30px - 29px * var(--lg-clarity, 0.95));
+    --lg-saturate: 1.65;
+    --lg-brightness: calc(1.1 - 0.3 * var(--lg-clarity, 0.95));
+    --lg-shadow: 0 1px 1px oklch(0 0 0 / 0.25), 0 14px 44px -14px oklch(0 0 0 / 0.6);
+
+    position: relative;
+    isolation: isolate;
+    background: var(--lg-tint);
+    box-shadow: var(--lg-shadow);
+    backdrop-filter: blur(var(--lg-frost-fixed, var(--lg-frost-solo))) saturate(var(--lg-saturate))
+      brightness(var(--lg-brightness));
+    -webkit-backdrop-filter: blur(var(--lg-frost-fixed, var(--lg-frost-solo)))
+      saturate(var(--lg-saturate)) brightness(var(--lg-brightness));
+  }
+
+  .lg[data-lg-mode='refract'] {
+    backdrop-filter: blur(var(--lg-frost-fixed, var(--lg-frost))) var(--lg-filter)
+      saturate(var(--lg-saturate)) brightness(var(--lg-brightness));
+  }
+
+  /* Rim light sits above the tint and below the content. */
+  .lg::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: var(--lg-specular, none) center / 100% 100% no-repeat;
+    pointer-events: none;
+  }
+
+  /* Clear: nearly untinted, for small controls floating over artwork. */
+  .lg[data-lg-variant='clear'] {
+    --lg-tint: oklch(1 0 0 / 0.07);
+    --lg-frost: calc(3px - 2.5px * var(--lg-clarity, 0.95));
+    --lg-frost-solo: calc(18px - 17px * var(--lg-clarity, 0.95));
+    --lg-saturate: 1.5;
+  }
+
+  /* Tinted: carries the current accent, for the one primary action in a view. */
+  .lg[data-lg-variant='tinted'] {
+    --lg-tint: color-mix(
+      in oklch,
+      var(--accent) calc(84% - 40% * var(--lg-clarity, 0.95)),
+      transparent
+    );
+    --lg-frost: calc(9px - 8px * var(--lg-clarity, 0.95));
+    --lg-saturate: 1.9;
+    --lg-brightness: 1.05;
+  }
+
+  /*
+   * Panel: a menu or a sheet of controls. It holds text over whatever happens to
+   * be behind it. Its blur follows the clarity setting all the way down like every
+   * other surface (at full clarity there is almost none), so it keeps more tint
+   * than they do: that, not blur, is what keeps its text readable.
+   */
+  .lg[data-lg-variant='panel'] {
+    --lg-thin: 0.5;
+    --lg-frost: calc(22px - 20px * var(--lg-clarity, 0.95));
+    --lg-frost-solo: calc(32px - 28px * var(--lg-clarity, 0.95));
+  }
+
+  /* Sunken: a well inside another glass surface (segmented control tracks, fields). */
+  .lg[data-lg-variant='sunken'] {
+    --lg-tint: oklch(0 0 0 / 0.28);
+    --lg-shadow: inset 0 1px 3px oklch(0 0 0 / 0.4);
+  }
+
+  /* Transparency turned off (in the app, or by the OS with the app set to follow it). */
+  .lg[data-lg-mode='solid'] {
+    background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .lg[data-lg-variant='tinted'][data-lg-mode='solid'] {
+    background: var(--accent);
+  }
+}

@@ -1,0 +1,69 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build output
+dist/
+**/dist/
+build/
+
+# Env / secrets
+.env
+**/.env
+.env.local
+.env.*.local
+**/.env.local
+**/.env.*.local
+!**/.env.example
+
+# Certs / keys / service-account credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*service-account*.json
+*credentials*.json
+!**/*.example.json
+backend/data/
+
+# Supabase CLI local state (access tokens, branch metadata)
+supabase/.branches/
+supabase/.temp/
+.supabase/
+
+# Logs
+*.log
+npm-debug.log*
+
+# yt-dlp / BotGuard debug artifacts
+*player-script.js
+
+# YouTube cookies (never commit — used only at deploy time)
+cookies.txt
+**/cookies.txt
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+
+# App packages and their signing keys
+*.apk
+*.aab
+*.keystore
+*.jks
+!debug.keystore
+
+# Local runtime state
+backend/.cookies
+backend/backend.err
+backend/backend.pid
+apps/web/dev-dist/
+
+# Agent tools: personal settings and locks
+.claude/settings.local.json
+.claude/*.lock
+
+# Rust build output
+apps/server/target/

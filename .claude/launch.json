@@ -1,0 +1,35 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "musify-backend",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--workspace=@musify/express"
+      ],
+      "port": 4001
+    },
+    {
+      "name": "musify-server",
+      "runtimeExecutable": "cargo",
+      "runtimeArgs": [
+        "run",
+        "--manifest-path",
+        "apps/server/Cargo.toml"
+      ],
+      "port": 4000
+    },
+    {
+      "name": "musify-web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "--workspace=@musify/web"
+      ],
+      "port": 3100
+    }
+  ]
+}

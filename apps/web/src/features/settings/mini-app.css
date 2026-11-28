@@ -1,0 +1,233 @@
+/*
+ * The app in miniature (MiniApp.tsx). Every size is in container units of the
+ * miniature itself, so one drawing serves a phone-sized card and a wide one.
+ * Colours come from the scheme the miniature carries (themes.css); selectors
+ * that depend on the scheme start at the miniature, never at an ancestor, so a
+ * dark miniature on a light page stays dark.
+ */
+@layer components {
+  .mini-app {
+    position: relative;
+    display: block;
+    aspect-ratio: 16 / 10;
+    overflow: hidden;
+    isolation: isolate;
+    container-type: inline-size;
+    background: var(--canvas);
+    color: var(--ink);
+  }
+
+  .mini-backdrop {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: scale 900ms var(--ease-out-soft);
+  }
+
+  /* The same four lights as the page, frozen in place. */
+  .mini-aurora {
+    background:
+      radial-gradient(55% 80% at 6% 0%, var(--m1), transparent 72%),
+      radial-gradient(50% 75% at 100% 0%, var(--m2), transparent 72%),
+      radial-gradient(60% 80% at 34% 118%, var(--m3), transparent 72%),
+      radial-gradient(46% 66% at 100% 100%, var(--m4), transparent 72%);
+    opacity: 0.62;
+  }
+  .mini-app[data-tone='light'] > .mini-aurora {
+    opacity: 0.4;
+    mix-blend-mode: multiply;
+  }
+  .mini-app[data-theme='oled'] > .mini-aurora {
+    opacity: 0.4;
+  }
+
+  .mini-scrim {
+    position: absolute;
+    inset: 0;
+    background: color-mix(in oklch, var(--canvas) calc(var(--mini-dim, 0.45) * 100%), transparent);
+  }
+
+  /* Glass at this size is all tint and rim; a blur would not be seen. */
+  .mini-glass {
+    position: absolute;
+    left: 50%;
+    display: flex;
+    align-items: center;
+    translate: -50% 0;
+    border-radius: 999px;
+    background: color-mix(in oklch, var(--surface) 60%, transparent);
+    box-shadow:
+      inset 0 0 0 0.25cqw color-mix(in oklch, var(--ink) 16%, transparent),
+      0 1.4cqw 3.4cqw -1.2cqw oklch(0 0 0 / 0.4);
+  }
+
+  .mini-nav {
+    top: 3.5cqw;
+    height: 6.6cqw;
+    gap: 1.3cqw;
+    padding: 0 1.3cqw;
+  }
+  .mini-pill {
+    display: block;
+    width: 5.6cqw;
+    height: 2.2cqw;
+    border-radius: 999px;
+    background: color-mix(in oklch, var(--ink) 30%, transparent);
+  }
+  .mini-pill.is-active {
+    width: 8.6cqw;
+    height: 4.2cqw;
+    background: var(--ink);
+  }
+
+  .mini-heading {
+    position: absolute;
+    top: 13.5cqw;
+    left: 6cqw;
+    display: block;
+    width: 30cqw;
+    height: 4.4cqw;
+    border-radius: 1cqw;
+    background: var(--ink);
+  }
+
+  .mini-shelf {
+    position: absolute;
+    top: 22cqw;
+    right: 6cqw;
+    left: 6cqw;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 2.4cqw;
+  }
+  .mini-tile {
+    display: block;
+    min-width: 0;
+  }
+
+  /* Cover art, or a stand-in drawn in the accent's neighbourhood of hues. */
+  .mini-cover {
+    display: block;
+    aspect-ratio: 1;
+    overflow: hidden;
+    border-radius: 1.2cqw;
+    background: linear-gradient(
+      140deg,
+      hsl(calc(var(--accent-h) + var(--i, 0) * 34) 60% 60%),
+      hsl(calc(var(--accent-h) + var(--i, 0) * 34 + 48) 56% 32%)
+    );
+  }
+  .mini-app[data-accent='graphite'] .mini-cover {
+    background: linear-gradient(140deg, oklch(0.72 0.01 265), oklch(0.36 0.01 265));
+  }
+  .mini-cover > img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .mini-cover.is-small {
+    flex: none;
+    width: 6.4cqw;
+    border-radius: 1cqw;
+  }
+
+  .mini-line {
+    display: block;
+    width: 82%;
+    height: 1.5cqw;
+    margin-top: 1.4cqw;
+    border-radius: 999px;
+    background: color-mix(in oklch, var(--ink) 80%, transparent);
+  }
+  .mini-line.is-faint {
+    width: 52%;
+    margin-top: 1cqw;
+    background: color-mix(in oklch, var(--ink) 36%, transparent);
+  }
+  .mini-line.is-playing {
+    background: var(--accent);
+  }
+
+  .mini-dock {
+    bottom: 3.5cqw;
+    width: 66cqw;
+    height: 9.4cqw;
+    gap: 2cqw;
+    padding: 0 1.5cqw;
+    overflow: hidden;
+  }
+  .mini-dock-text {
+    display: block;
+    flex: 1;
+    min-width: 0;
+  }
+  .mini-dock-text > .mini-line {
+    width: 62%;
+    margin-top: 0;
+  }
+  .mini-dock-text > .mini-line.is-faint {
+    width: 40%;
+    margin-top: 1cqw;
+  }
+  .mini-play {
+    position: relative;
+    display: block;
+    flex: none;
+    width: 6.4cqw;
+    height: 6.4cqw;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .mini-play::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 54%;
+    translate: -50% -50%;
+    border-top: 1.3cqw solid transparent;
+    border-bottom: 1.3cqw solid transparent;
+    border-left: 2.1cqw solid var(--on-accent);
+  }
+  .mini-progress {
+    position: absolute;
+    right: 10.5cqw;
+    bottom: 1.3cqw;
+    left: 9.9cqw;
+    display: block;
+    height: 0.55cqw;
+    border-radius: 999px;
+    background: linear-gradient(
+      to right,
+      var(--accent) 42%,
+      color-mix(in oklch, var(--ink) 18%, transparent) 42%
+    );
+  }
+
+  /* A card being hovered drifts its backdrop, as the real one drifts. */
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .choice:hover .mini-backdrop {
+      scale: 1.08;
+    }
+  }
+
+  .choice-check {
+    animation: choice-check-in 360ms var(--ease-spring) backwards;
+  }
+}
+
+@keyframes choice-check-in {
+  from {
+    scale: 0.4;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .choice-check {
+    animation: none;
+  }
+}

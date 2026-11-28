@@ -1,0 +1,207 @@
+/*
+ * Colour schemes, accents and aurora strength.
+ *
+ * `theme.ts` sets data-theme (the scheme), data-tone (dark or light), data-accent
+ * and data-aurora on <html>. The token rules match any element, not only <html>:
+ * an element that carries data-theme and data-tone draws its whole subtree in
+ * that scheme. The appearance previews in Settings use this to show a scheme
+ * other than the page's with the real tokens. Every rule only reassigns
+ * tokens; components never branch on the scheme.
+ *
+ * The tokens are plain custom properties (--canvas, --ink…). Tailwind maps its
+ * colour utilities onto them inline (tokens.css), so `bg-canvas` inside a
+ * preview resolves against the preview's scheme, not the page's.
+ */
+
+/* --- Tone: the base every scheme starts from --------------------------------- */
+:root,
+[data-tone='dark'] {
+  color-scheme: dark;
+  --canvas: oklch(0.12 0.012 265);
+  --ink: oklch(0.97 0.004 265);
+  --ink-2: oklch(0.97 0.004 265 / 0.68);
+  --ink-3: oklch(0.97 0.004 265 / 0.52);
+  --line: oklch(1 0 0 / 0.1);
+  --wash: oklch(1 0 0 / 0.06);
+  --wash-strong: oklch(1 0 0 / 0.12);
+  /* Text on an ink-coloured or accent-coloured fill. */
+  --on-ink: oklch(0.16 0.01 265);
+  --on-accent: oklch(0.16 0.01 265);
+  --warn: oklch(0.86 0.14 85);
+  --danger: oklch(0.8 0.13 20);
+  /* Opaque surface, used when glass transparency is off. */
+  --surface: oklch(0.21 0.015 265);
+  /* The accent's lightness: bright enough to read on a dark canvas. */
+  --accent-s: 82%;
+  --accent-l: 76%;
+}
+
+[data-tone='light'] {
+  color-scheme: light;
+  --canvas: oklch(0.965 0.006 265);
+  --ink: oklch(0.21 0.02 265);
+  --ink-2: oklch(0.21 0.02 265 / 0.72);
+  --ink-3: oklch(0.21 0.02 265 / 0.58);
+  --line: oklch(0 0 0 / 0.1);
+  --wash: oklch(0.2 0.02 265 / 0.06);
+  --wash-strong: oklch(0.2 0.02 265 / 0.11);
+  --on-ink: oklch(0.98 0 0);
+  --on-accent: oklch(0.99 0 0);
+  --warn: oklch(0.5 0.13 70);
+  --danger: oklch(0.52 0.19 25);
+  --surface: oklch(0.99 0.003 265);
+  /* Dark enough to carry white text and to read as text on the light canvas. */
+  --accent-s: 70%;
+  --accent-l: 37%;
+}
+
+/* --- Schemes: a tone with its own canvas and ink ------------------------------ */
+
+/* True black, so pixels are off wherever nothing is drawn. */
+[data-theme='oled'] {
+  --canvas: oklch(0 0 0);
+  --surface: oklch(0.14 0.005 265);
+}
+
+/* Warm paper: cream canvas, brown-black ink, nothing pure white to glare. */
+[data-theme='paper'] {
+  --canvas: oklch(0.955 0.014 80);
+  --ink: oklch(0.24 0.016 60);
+  --ink-2: oklch(0.24 0.016 60 / 0.74);
+  --ink-3: oklch(0.24 0.016 60 / 0.6);
+  --line: oklch(0.3 0.03 60 / 0.12);
+  --wash: oklch(0.3 0.03 60 / 0.07);
+  --wash-strong: oklch(0.3 0.03 60 / 0.12);
+  --on-ink: oklch(0.97 0.01 80);
+  --surface: oklch(0.985 0.01 85);
+}
+
+/* Espresso: warm brown-black, cream ink. */
+[data-theme='espresso'] {
+  --canvas: oklch(0.165 0.013 55);
+  --ink: oklch(0.95 0.014 75);
+  --ink-2: oklch(0.95 0.014 75 / 0.7);
+  --ink-3: oklch(0.95 0.014 75 / 0.54);
+  --wash: oklch(0.95 0.03 70 / 0.07);
+  --wash-strong: oklch(0.95 0.03 70 / 0.13);
+  --on-ink: oklch(0.2 0.02 55);
+  --on-accent: oklch(0.2 0.02 55);
+  --surface: oklch(0.24 0.02 55);
+}
+
+/* Dusk: blue slate. */
+[data-theme='dusk'] {
+  --canvas: oklch(0.185 0.03 258);
+  --ink: oklch(0.96 0.01 250);
+  --ink-2: oklch(0.96 0.01 250 / 0.7);
+  --ink-3: oklch(0.96 0.01 250 / 0.54);
+  --wash: oklch(0.9 0.04 250 / 0.07);
+  --wash-strong: oklch(0.9 0.04 250 / 0.13);
+  --on-ink: oklch(0.2 0.03 258);
+  --on-accent: oklch(0.2 0.03 258);
+  --surface: oklch(0.27 0.035 258);
+}
+
+/* --- Accent --------------------------------------------------------------------
+ * The accent is a hue: the aurora's (--aurora-hue, written by palette.ts from the
+ * artwork or from a pinned accent), unless an element sets --accent-h itself, as
+ * a preview does. Each tone picks the lightness that reads on its canvas. The
+ * colour is re-derived on every element that sets a tone, so a preview's own
+ * hue and lightness take effect inside it. */
+:root {
+  --accent-h: var(--aurora-hue);
+}
+:root,
+[data-tone] {
+  --accent: hsl(var(--accent-h) var(--accent-s) var(--accent-l));
+}
+[data-accent='graphite'] {
+  --accent-s: 4%;
+  --accent-l: 88%;
+}
+[data-tone='light'][data-accent='graphite'] {
+  --accent-s: 5%;
+  --accent-l: 22%;
+}
+
+@layer components {
+  /* Glass picks up the scheme through its own knobs (see glass.css). */
+  html[data-tone='light'] .lg {
+    --lg-ink: oklch(1 0 0);
+    --lg-dense: 0.82;
+    --lg-thin: 0.1;
+    --lg-saturate: 1.5;
+    /* Dark text on light glass: clearer glass lifts what is behind it instead of dimming it. */
+    --lg-brightness: calc(1 + 0.14 * var(--lg-clarity, 0.6));
+    --lg-shadow: 0 1px 1px oklch(0 0 0 / 0.06), 0 14px 40px -16px oklch(0.2 0.03 265 / 0.3);
+  }
+  html[data-theme='paper'] .lg {
+    --lg-ink: oklch(0.99 0.012 85);
+    --lg-shadow: 0 1px 1px oklch(0.3 0.04 60 / 0.08), 0 14px 40px -16px oklch(0.3 0.05 60 / 0.3);
+  }
+  html[data-theme='espresso'] .lg {
+    --lg-ink: oklch(0.22 0.02 55);
+  }
+  html[data-theme='dusk'] .lg {
+    --lg-ink: oklch(0.24 0.035 258);
+  }
+  html[data-tone='light'] .lg[data-lg-variant='panel'] {
+    --lg-thin: 0.56;
+  }
+  html[data-theme='oled'] .lg[data-lg-variant='panel'] {
+    --lg-thin: 0.46;
+  }
+  html[data-tone='light'] .lg[data-lg-variant='clear'] {
+    --lg-tint: oklch(1 0 0 / 0.28);
+  }
+  html[data-tone='light'] .lg[data-lg-variant='sunken'] {
+    --lg-tint: oklch(0.2 0.02 265 / 0.08);
+    --lg-shadow: inset 0 1px 2px oklch(0 0 0 / 0.12);
+  }
+  html[data-tone='light'] .lg[data-lg-variant='tinted'],
+  html[data-theme='oled'] .lg[data-lg-variant='tinted'] {
+    --lg-tint: color-mix(
+      in oklch,
+      var(--accent) calc(94% - 36% * var(--lg-clarity, 0.6)),
+      transparent
+    );
+    --lg-brightness: 1.05;
+  }
+  html[data-theme='oled'] .lg {
+    --lg-ink: oklch(0.16 0.01 265);
+    --lg-dense: 0.84;
+    --lg-thin: 0.05;
+  }
+  .lg[data-lg-mode='solid'] {
+    background: var(--surface);
+  }
+
+  /* On a light canvas the lights sit under multiply, or they wash out to grey. */
+  html[data-tone='light'] .aurora-light {
+    opacity: 0.34;
+    mix-blend-mode: multiply;
+  }
+  html[data-tone='light'] .aurora-light:nth-child(n + 3) {
+    opacity: 0.22;
+  }
+  html[data-tone='light'] .aurora-grain {
+    opacity: 0.05;
+    mix-blend-mode: multiply;
+  }
+  html[data-theme='oled'] .aurora-light {
+    opacity: 0.3;
+  }
+  html[data-theme='oled'] .aurora-light:nth-child(n + 3) {
+    opacity: 0.18;
+  }
+
+  /* Musify strength, independent of the scheme. */
+  html[data-aurora='subtle'] .aurora-light {
+    opacity: 0.2;
+    animation-play-state: paused;
+  }
+  html[data-aurora='off'] .aurora-light,
+  html[data-aurora='off'] .aurora-grain {
+    display: none;
+  }
+}

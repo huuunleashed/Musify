@@ -1,0 +1,58 @@
+name: Web app on GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/web/**
+      - package.json
+      - package-lock.json
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+
+      - name: Build
+        env:
+          # Pages serves the site under the repository's name.
+          VITE_BASE: /${{ github.event.repository.name }}/
+          # The server's address (repository variable SERVER_ORIGIN, see docs/DEPLOY.md).
+          VITE_SERVER_ORIGIN: ${{ vars.SERVER_ORIGIN }}
+        run: npm run build --workspace=@musify/web
+
+      # Pages answers unknown paths with 404.html; the app's router takes it from there.
+      - run: cp apps/web/dist/index.html apps/web/dist/404.html
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: apps/web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

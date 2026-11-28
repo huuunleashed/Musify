@@ -1,0 +1,184 @@
+/*
+ * The aurora field: four slow light sources behind everything, or the
+ * listener's wallpaper in their place. Their colours are registered custom
+ * properties so a palette change cross-fades instead of snapping. `palette.ts`
+ * writes them: --aurora-* from the artwork or a pinned accent, --art-* always
+ * from the artwork (for the Now Playing sheet).
+ */
+@property --aurora-1 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: oklch(0.7 0.17 165);
+}
+@property --aurora-2 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: oklch(0.6 0.2 285);
+}
+@property --aurora-3 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: oklch(0.66 0.15 215);
+}
+@property --aurora-4 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: oklch(0.58 0.2 340);
+}
+@property --art-1 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: oklch(0.7 0.17 165);
+}
+@property --art-2 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: oklch(0.6 0.2 285);
+}
+@property --art-3 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: oklch(0.66 0.15 215);
+}
+@property --art-4 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: oklch(0.58 0.2 340);
+}
+/* The artwork's own hue, whatever the accent: previews of "follow the artwork" use it. */
+@property --art-hue {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 165;
+}
+/* Hue of the field's dominant colour, which the accent takes. A number, so it can animate. */
+@property --aurora-hue {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 165;
+}
+
+:root {
+  transition:
+    --aurora-1 1.4s ease,
+    --aurora-2 1.4s ease,
+    --aurora-3 1.4s ease,
+    --aurora-4 1.4s ease,
+    --aurora-hue 1.4s ease,
+    --art-1 1.4s ease,
+    --art-2 1.4s ease,
+    --art-3 1.4s ease,
+    --art-4 1.4s ease,
+    --art-hue 1.4s ease;
+}
+
+.aurora-field {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  background: var(--canvas);
+  pointer-events: none;
+}
+
+.aurora-light {
+  position: absolute;
+  width: 70vmax;
+  height: 70vmax;
+  border-radius: 50%;
+  opacity: 0.5;
+  will-change: transform;
+  animation: aurora-drift 48s ease-in-out infinite alternate;
+}
+
+.aurora-light:nth-child(1) {
+  top: -28vmax;
+  left: -18vmax;
+  background: radial-gradient(closest-side, var(--aurora-1), transparent);
+}
+.aurora-light:nth-child(2) {
+  top: -34vmax;
+  right: -22vmax;
+  background: radial-gradient(closest-side, var(--aurora-2), transparent);
+  animation-duration: 61s;
+  animation-delay: -20s;
+}
+.aurora-light:nth-child(3) {
+  bottom: -40vmax;
+  left: 12vmax;
+  background: radial-gradient(closest-side, var(--aurora-3), transparent);
+  opacity: 0.34;
+  animation-duration: 73s;
+  animation-delay: -41s;
+}
+.aurora-light:nth-child(4) {
+  bottom: -36vmax;
+  right: -8vmax;
+  background: radial-gradient(closest-side, var(--aurora-4), transparent);
+  opacity: 0.3;
+  animation-duration: 55s;
+  animation-delay: -9s;
+}
+
+/*
+ * Wallpaper. The picture is pushed past the window edges by twice the blur, so
+ * the soft edge blurring makes falls outside. The scrim over it is the canvas
+ * colour at the listener's strength: dark schemes darken the picture, light ones
+ * fade it towards paper, and text on the page stays readable either way.
+ */
+.wallpaper-image {
+  position: absolute;
+  top: calc(var(--wallpaper-blur, 0px) * -2);
+  left: calc(var(--wallpaper-blur, 0px) * -2);
+  width: calc(100% + var(--wallpaper-blur, 0px) * 4);
+  height: calc(100% + var(--wallpaper-blur, 0px) * 4);
+  max-width: none;
+  object-fit: cover;
+  filter: blur(var(--wallpaper-blur, 0px));
+  animation: wallpaper-in 700ms var(--ease-out-soft) backwards;
+}
+.wallpaper-scrim {
+  position: absolute;
+  inset: 0;
+  background: color-mix(
+    in oklch,
+    var(--canvas) calc(var(--wallpaper-dim, 0.45) * 100%),
+    transparent
+  );
+  transition: background-color 300ms ease;
+}
+
+@keyframes wallpaper-in {
+  from {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+}
+
+/* Fine grain keeps the large gradients from banding. */
+.aurora-grain {
+  position: absolute;
+  inset: 0;
+  opacity: 0.07;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+@keyframes aurora-drift {
+  from {
+    transform: translate3d(-4vmax, -2vmax, 0) scale(1);
+  }
+  to {
+    transform: translate3d(7vmax, 5vmax, 0) scale(1.18);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aurora-light,
+  .wallpaper-image {
+    animation: none;
+  }
+  :root {
+    transition: none;
+  }
+}
