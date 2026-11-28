@@ -124,16 +124,19 @@ Behaviour the original app had that is not here yet. Enough detail to rebuild ea
 
 ## Next up
 
-1. Make yt-dlp's time limit a setting and give the quick start more room on slow
+1. Audio on the live server: YouTube refuses Railway, and WARP carries no data
+   from there (log, 2026-11-28). Waiting on the owner's choice between a home
+   server behind a Cloudflare Tunnel, cookies from a throwaway account, or a proxy.
+2. Make yt-dlp's time limit a setting and give the quick start more room on slow
    hosts (at 0.1 CPU yt-dlp needs about 60 s against a fixed 25 s), so a free
    0.1-CPU host becomes an option again.
-2. Accounts, statistics and admin to Rust (sessions, the device cookie, the local
+3. Accounts, statistics and admin to Rust (sessions, the device cookie, the local
    store, same route shapes), with a durable store so a restart keeps accounts.
    Rooms last.
-3. A library store on our server, then syncing the library and settings.
-4. Import into an existing playlist; a quality setting; crossfade.
-5. A WebGL lens so Safari and iOS get refraction on the Now Playing sheet.
-6. Android and desktop shells on `apps/web`.
+4. A library store on our server, then syncing the library and settings.
+5. Import into an existing playlist; a quality setting; crossfade.
+6. A WebGL lens so Safari and iOS get refraction on the Now Playing sheet.
+7. Android and desktop shells on `apps/web`.
 
 ## Not verified yet
 
@@ -206,6 +209,25 @@ Newest last. One entry per milestone or owner request.
     Railway address, CORS with credentials for the Pages origin, the Pages build
     carrying the server address.
   - **Audio does not work on Railway**: YouTube answers both the quick start and
-    yt-dlp with "Sign in to confirm you're not a bot" (an IP block). Waiting on the
-    owner's choice of a way around it (see `DEPLOY.md`, Limits).
+    yt-dlp with "Sign in to confirm you're not a bot" (an IP block).
   - `ADMIN_PASSWORD` is the owner's to set; until then the admin cannot sign in.
+- 2026-11-28 — **Cloudflare WARP in the container** (owner approved), to get past
+  YouTube's block. `MUSIFY_WARP=1` makes `deploy/start.sh` register an anonymous
+  WARP device with `wgcf` (kept in `/data/warp`), run it with `wireproxy` as a local
+  HTTP proxy, prove it with a real request, and hand `HTTPS_PROXY`/`YTDLP_PROXY`
+  to the Rust server (reqwest and rustypipe honour system proxies); otherwise it
+  goes out directly. Tools pinned by version and checksum. Also: yt-dlp now asks
+  as the visionOS client (`YTDLP_PLAYER_CLIENTS=visionos` in the image). With Deno
+  installed it chose the TV client, whose addresses refused about half of all
+  ranged requests past the start of a file, so the whole-file continuation failed
+  at random; visionOS addresses served 4 of 4.
+  - Verified locally (Docker): WARP up (`warp=on`, Singapore), whole songs in
+    4–7 s with no refusals, the registration reused across restarts.
+  - **Does not work from Railway**: Cloudflare answers the handshake, then no data
+    comes back (packet sizes 1100/1200/1280, ports 2408/4500; the first try
+    passed a tiny request and stalled on real ones). Turned off on the service;
+    live audio is still blocked. The owner decides the next way around it.
+  - Railway had no deployment trigger: setting the repository through a config
+    patch does not create one, and creating one needs Railway's GitHub app to see
+    the repository. Deploys go through `railway redeploy --from-source` until the
+    owner grants that access.

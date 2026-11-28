@@ -25,10 +25,10 @@ How Musify is put together. The skills in `.agents/skills` go deeper on each par
 - **In development** the Vite server on 3100 serves the web app and sends `/api`
   and `/ws` to Rust on 4000, which forwards to Express on 4001.
 - **Deployed**, one container on Railway runs both servers; Rust listens on the
-  public port and also serves the built web app. YouTube refuses Railway's own
-  address, so the server's outbound traffic to YouTube goes through Cloudflare WARP,
-  run inside the container as a local proxy. GitHub Pages serves a second copy of
-  the web app that talks to that container across sites. See `DEPLOY.md`.
+  public port and also serves the built web app. GitHub Pages serves a second copy
+  of the web app that talks to that container across sites. The container can send
+  its YouTube traffic through Cloudflare WARP (`MUSIFY_WARP=1`) for hosts whose
+  address YouTube refuses. See `DEPLOY.md`.
 
 ## Web app (`apps/web/src`)
 

@@ -66,7 +66,7 @@ Service variables:
 | `ADMIN_PASSWORD` | The admin account's password. Set by the owner; sign in as `admin`. |
 | `ADMIN_SESSION_SECRET` | A long random string. Without it every restart signs everyone out. |
 | `RAILWAY_RUN_UID` | `0`. Railway mounts the volume as root and the image runs as user 1000 otherwise. |
-| `MUSIFY_WARP` | `1`. YouTube refuses Railway's own address; this sends the server's YouTube traffic through Cloudflare WARP (see below). |
+| `MUSIFY_WARP` | Not set. WARP would get past YouTube's refusal, but it carries no traffic from Railway (see [Limits](#limits)). |
 | `CORS_ORIGIN` | Only when the Pages site is not `https://huuunleashed.github.io`. |
 
 Setting a password without it showing on screen or in a shell history (PowerShell):
@@ -85,7 +85,6 @@ folder (in Git Bash, prefix commands that take a `/path` argument with
 railway init --name musify
 railway add --service musify
 railway variable set RAILWAY_RUN_UID=0 --service musify --skip-deploys
-railway variable set MUSIFY_WARP=1 --service musify --skip-deploys
 openssl rand -hex 32 | railway variable set ADMIN_SESSION_SECRET --stdin --service musify --skip-deploys
 # Region, health check, sleep, watch paths: one patch (service id from `railway service list --json`).
 railway environment edit --json <<'JSON'
@@ -130,7 +129,8 @@ server gets `HTTPS_PROXY` and yt-dlp gets `--proxy` pointing at it, so a track i
 resolved and downloaded from the same WARP address; Express and the connection
 between the two servers stay direct. If WARP cannot start, the server runs without
 it and says so in the log. Both tools are pinned by version and checksum in the
-`Dockerfile`.
+`Dockerfile`. It works from a home connection; from Railway it does not (see
+[Limits](#limits)).
 
 Everything the servers write goes under `/data`:
 
@@ -157,6 +157,8 @@ Environment variables on the service. The image's defaults are in the `Dockerfil
 | `MUSIFY_TRUSTED_PROXIES` | `1` | Proxies in front of the Rust server whose `X-Forwarded-For` entries are believed. |
 | `TRUST_PROXY` | `2` | The same for Express, which sits behind the Rust server too. |
 | `MUSIFY_WARP` | unset | `1` routes the server's outbound HTTPS and yt-dlp through Cloudflare WARP. |
+| `MUSIFY_WARP_ENDPOINT`, `MUSIFY_WARP_MTU` | `162.159.192.1:2408`, `1280` | The WARP server to dial (IPv4, since many hosts have no IPv6 out) and the tunnel's packet size. |
+| `MUSIFY_WARP_DEBUG` | unset | `1` logs wireproxy's own messages, handshakes included. |
 | `YTDLP_PLAYER_CLIENTS` | `visionos` | The YouTube client yt-dlp asks as. With Deno present yt-dlp would choose the TV client, whose addresses refuse about half of all requests past the start of a file. |
 | `YTDLP_COOKIES`, `YTDLP_PROXY`, `POT_PROVIDER_URL` | unset | Passed to yt-dlp when YouTube refuses the server. `YTDLP_PROXY` is set for you when WARP is on. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | unset | Email for password reset. Without them, no reset email can be sent. |
@@ -183,13 +185,15 @@ Then open <http://localhost:7860>. With the volume, accounts survive a restart.
   <workspace> --json` shows where the money goes.
 - **Sleep.** After a quiet spell the service sleeps; the next visitor waits while
   it starts. Rooms live in memory and end when it sleeps or restarts.
-- **YouTube refuses Railway's own address.** Seen on 2026-11-28 from Singapore:
-  both the quick start and yt-dlp get "Sign in to confirm you're not a bot". WARP
-  (`MUSIFY_WARP=1`) is the way around it today; YouTube could start refusing WARP
-  too. If songs stop playing on the server but play locally, check the log for
-  "not a bot". Other ways around it: `YTDLP_COOKIES` (a cookies file from a
-  throwaway account), `YTDLP_PROXY` (an address YouTube accepts) or
-  `POT_PROVIDER_URL`.
+- **No audio on the live server: YouTube refuses Railway's address.** Seen on
+  2026-11-28 from Singapore: both the quick start and yt-dlp get "Sign in to
+  confirm you're not a bot". Everything else (charts, search, artists, lyrics,
+  accounts, rooms) works. WARP gets past the refusal from a home connection, but
+  from Railway Cloudflare answers the tunnel's handshake and then carries no data
+  (tried packet sizes 1100, 1200 and 1280 and ports 2408 and 4500). Ways that are
+  left: run the server where YouTube accepts the address (a PC at home behind a
+  Cloudflare Tunnel), `YTDLP_COOKIES` (a cookies file from a throwaway account),
+  `YTDLP_PROXY` (a proxy YouTube accepts) or `POT_PROVIDER_URL`.
 - **Third-party cookies.** On the Pages site, staying signed in after a reload needs
   the server's cookie, which is a third-party cookie there. Browsers that block
   those sign you out on reload. The server's own address is first-party and does not
