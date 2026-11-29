@@ -111,6 +111,10 @@ everything from that one number:
    a tint alpha or a blur on a surface; use `panel` for menus that hold text and
    `clear` only where the content is an icon or a short label.
 5. A radius change without a size change is not observed. Call `handle.update({})`.
+6. **A glass element never scrolls itself.** Its rim light is a `::before` inside it,
+   so it scrolls away with the content and the surface looks half lit (the charts'
+   region switch on an iPhone, 2026-11-29). Keep the glass still and put the
+   `overflow-*-auto` on a child (`min-w-0`/`min-h-0` so it can shrink).
 
 ## Files
 

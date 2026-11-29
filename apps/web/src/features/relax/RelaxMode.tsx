@@ -398,82 +398,85 @@ function Toolbar({
           : 'right-[max(0.75rem,env(safe-area-inset-right))] md:right-5'
       }`}
     >
-      <Glass className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full p-1">
-        {editing ? (
-          <>
-            <button
-              type="button"
-              onClick={adding.toggle}
-              aria-expanded={adding.open}
-              className={button}
-            >
-              <Plus aria-hidden="true" className="size-4" />
-              <span className="max-sm:sr-only">Thêm tiện ích</span>
-            </button>
-            <button
-              type="button"
-              onClick={presets.toggle}
-              aria-expanded={presets.open}
-              className={button}
-            >
-              <LayoutTemplate aria-hidden="true" className="size-4" />
-              <span className="max-sm:sr-only">Bố cục mẫu</span>
-            </button>
-            <span className="whitespace-nowrap px-2 text-xs text-ink-2 max-lg:hidden">
-              Kéo để di chuyển · kéo góc để đổi cỡ
-            </span>
-            <button
-              type="button"
-              onClick={() => setEditing(false)}
-              className="flex h-10 items-center gap-2 rounded-full bg-ink px-4 text-sm font-semibold text-on-ink"
-            >
-              <Check aria-hidden="true" className="size-4" />
-              Xong
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={() => setEditing(true)}
-              aria-label="Sắp xếp tiện ích"
-              title="Sắp xếp tiện ích"
-              className={button}
-            >
-              <LayoutDashboard aria-hidden="true" className="size-4" />
-              <span className="max-md:sr-only">Sắp xếp</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setBackdrop(backdrop === 'player' ? 'app' : 'player')}
-              aria-pressed={backdrop === 'player'}
-              aria-label="Nền đổi màu theo bài hát"
-              title={backdrop === 'player' ? 'Nền theo bài hát' : 'Nền ứng dụng'}
-              className={`${button} aria-pressed:text-accent`}
-            >
-              <Palette aria-hidden="true" className="size-4" />
-            </button>
-            {hasTrack && (
+      {/* The glass stays put and a layer inside scrolls (see ChartsPage's RegionSwitch). */}
+      <Glass className="flex max-w-full rounded-full p-1">
+        <div className="scrollbar-none flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-full">
+          {editing ? (
+            <>
               <button
                 type="button"
-                onClick={() => setExpanded(true)}
-                aria-label="Mở trình phát"
-                title="Mở trình phát"
-                className={`${button} max-sm:hidden`}
+                onClick={adding.toggle}
+                aria-expanded={adding.open}
+                className={button}
               >
-                <Maximize2 aria-hidden="true" className="size-4" />
+                <Plus aria-hidden="true" className="size-4" />
+                <span className="max-sm:sr-only">Thêm tiện ích</span>
               </button>
-            )}
-            <button
-              type="button"
-              onClick={(event) => leave({ origin: originOf(event) })}
-              className="flex h-10 items-center gap-2 rounded-full bg-ink px-4 text-sm font-semibold text-on-ink"
-            >
-              <X aria-hidden="true" className="size-4" />
-              Thoát
-            </button>
-          </>
-        )}
+              <button
+                type="button"
+                onClick={presets.toggle}
+                aria-expanded={presets.open}
+                className={button}
+              >
+                <LayoutTemplate aria-hidden="true" className="size-4" />
+                <span className="max-sm:sr-only">Bố cục mẫu</span>
+              </button>
+              <span className="whitespace-nowrap px-2 text-xs text-ink-2 max-lg:hidden">
+                Kéo để di chuyển · kéo góc để đổi cỡ
+              </span>
+              <button
+                type="button"
+                onClick={() => setEditing(false)}
+                className="flex h-10 items-center gap-2 rounded-full bg-ink px-4 text-sm font-semibold text-on-ink"
+              >
+                <Check aria-hidden="true" className="size-4" />
+                Xong
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setEditing(true)}
+                aria-label="Sắp xếp tiện ích"
+                title="Sắp xếp tiện ích"
+                className={button}
+              >
+                <LayoutDashboard aria-hidden="true" className="size-4" />
+                <span className="max-md:sr-only">Sắp xếp</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setBackdrop(backdrop === 'player' ? 'app' : 'player')}
+                aria-pressed={backdrop === 'player'}
+                aria-label="Nền đổi màu theo bài hát"
+                title={backdrop === 'player' ? 'Nền theo bài hát' : 'Nền ứng dụng'}
+                className={`${button} aria-pressed:text-accent`}
+              >
+                <Palette aria-hidden="true" className="size-4" />
+              </button>
+              {hasTrack && (
+                <button
+                  type="button"
+                  onClick={() => setExpanded(true)}
+                  aria-label="Mở trình phát"
+                  title="Mở trình phát"
+                  className={`${button} max-sm:hidden`}
+                >
+                  <Maximize2 aria-hidden="true" className="size-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={(event) => leave({ origin: originOf(event) })}
+                className="flex h-10 items-center gap-2 rounded-full bg-ink px-4 text-sm font-semibold text-on-ink"
+              >
+                <X aria-hidden="true" className="size-4" />
+                Thoát
+              </button>
+            </>
+          )}
+        </div>
       </Glass>
 
       <Popover

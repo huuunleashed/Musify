@@ -468,3 +468,12 @@ Newest last. One entry per milestone or owner request.
   cookies (`YTDLP_COOKIE_CLIENTS` set to the same on the service). CI also caught
   a Rust formatting slip that `npm run check` did not look for; it does now.
   Railway still has no deploy trigger: deploys were `railway redeploy --from-source`.
+- 2026-11-29 — **Owner's iPhone report on Xếp hạng.** The region switch looked half
+  lit once scrolled to "Nhật Bản": the glass element was itself the scroll
+  container, so its rim light (`::before`) scrolled away with the buttons. Fixed
+  there, in relax mode's toolbar and in dialogs (long ones scroll inside the glass
+  now); the rule is in the liquid-glass skill. The chart's leader cover fills the
+  column on phones instead of sitting at 18 rem on the left. The blur at the top of
+  the screen is iOS's own edge effect under the status bar, not the app's.
+  - Verified at 375×812: the switch scrolled to the end, lit across; the sign-in
+    dialog; typecheck, lint, web tests.

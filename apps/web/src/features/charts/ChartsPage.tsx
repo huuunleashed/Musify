@@ -34,35 +34,39 @@ function RegionSwitch({
   onChange: (region: ChartRegion) => void;
 }) {
   return (
+    // The glass stays put and a layer inside it scrolls: on a glass element that
+    // scrolls itself, the rim light slides away with the buttons (seen on a phone).
     <Glass
       as="nav"
       aria-label="Khu vực"
       optics={{ bezel: 12, refraction: 18 }}
-      className="scrollbar-none -mx-1 inline-flex max-w-full gap-0.5 overflow-x-auto rounded-full p-1"
+      className="-mx-1 inline-flex max-w-full rounded-full p-1"
     >
-      {CHART_REGIONS.map((region) => {
-        const active = region.id === value;
-        return (
-          <button
-            key={region.id}
-            type="button"
-            onClick={() => onChange(region.id)}
-            aria-pressed={active}
-            className={`relative shrink-0 rounded-full px-4 py-2 text-sm font-medium transition-colors ${
-              active ? 'text-on-ink' : 'text-ink-2 hover:text-ink'
-            }`}
-          >
-            {active && (
-              <motion.span
-                layoutId="region-active"
-                className="absolute inset-0 -z-10 rounded-full bg-ink"
-                transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-              />
-            )}
-            {region.label}
-          </button>
-        );
-      })}
+      <div className="scrollbar-none flex min-w-0 gap-0.5 overflow-x-auto rounded-full">
+        {CHART_REGIONS.map((region) => {
+          const active = region.id === value;
+          return (
+            <button
+              key={region.id}
+              type="button"
+              onClick={() => onChange(region.id)}
+              aria-pressed={active}
+              className={`relative shrink-0 rounded-full px-4 py-2 text-sm font-medium transition-colors ${
+                active ? 'text-on-ink' : 'text-ink-2 hover:text-ink'
+              }`}
+            >
+              {active && (
+                <motion.span
+                  layoutId="region-active"
+                  className="absolute inset-0 -z-10 rounded-full bg-ink"
+                  transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                />
+              )}
+              {region.label}
+            </button>
+          );
+        })}
+      </div>
     </Glass>
   );
 }
@@ -77,7 +81,8 @@ function LeadTrack({ track, tracks }: { track: Track; tracks: Track[] }) {
       <Artwork
         url={track.thumbnail}
         size="lg"
-        className="w-full max-w-72 rounded-3xl shadow-[0_30px_80px_-30px_rgb(0_0_0/0.8)] xl:max-w-none"
+        // A phone shows the leader across the column, like the wide sidebar does.
+        className="w-full rounded-3xl shadow-[0_30px_80px_-30px_rgb(0_0_0/0.8)] sm:max-w-72 xl:max-w-none"
       />
       <div className="min-w-0 pb-1">
         <p className="font-display text-7xl font-extrabold leading-none text-accent">1</p>

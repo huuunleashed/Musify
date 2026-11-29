@@ -58,33 +58,37 @@ export function Dialog({
       style={{ '--dialog-width': wide ? '44rem' : '28rem' } as React.CSSProperties}
     >
       {open && (
+        // A long dialog scrolls inside the glass, not the glass itself, or the rim
+        // light would scroll away with the content.
         <Glass
           variant="panel"
-          className="max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain rounded-panel p-6 sm:p-7"
+          className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-panel"
         >
-          <div className="flex items-start justify-between gap-4">
-            <div className="min-w-0">
-              <h2 id={titleId} className="font-display text-2xl font-bold text-balance">
-                {title}
-              </h2>
-              {description && (
-                <p id={descriptionId} className="mt-1 text-sm text-ink-2">
-                  {description}
-                </p>
+          <div className="min-h-0 overflow-y-auto overscroll-contain p-6 sm:p-7">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <h2 id={titleId} className="font-display text-2xl font-bold text-balance">
+                  {title}
+                </h2>
+                {description && (
+                  <p id={descriptionId} className="mt-1 text-sm text-ink-2">
+                    {description}
+                  </p>
+                )}
+              </div>
+              {dismissable && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Đóng"
+                  className="-mr-2 -mt-1 grid size-10 shrink-0 place-items-center rounded-full text-ink-2 transition-colors hover:bg-wash-strong hover:text-ink"
+                >
+                  <X aria-hidden="true" className="size-5" />
+                </button>
               )}
             </div>
-            {dismissable && (
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Đóng"
-                className="-mr-2 -mt-1 grid size-10 shrink-0 place-items-center rounded-full text-ink-2 transition-colors hover:bg-wash-strong hover:text-ink"
-              >
-                <X aria-hidden="true" className="size-5" />
-              </button>
-            )}
+            <div className="mt-5">{children}</div>
           </div>
-          <div className="mt-5">{children}</div>
         </Glass>
       )}
     </dialog>
