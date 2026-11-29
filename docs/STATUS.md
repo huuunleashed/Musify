@@ -174,7 +174,7 @@ Behaviour the original app had that is not here yet. Enough detail to rebuild ea
   server, the ffmpeg "faststart" remux, a warm yt-dlp worker, stream figures in the
   admin diagnostics.
 
-## Milestone 13 (owner's batch of 2026-11-29): done, not pushed
+## Milestone 13 (owner's batch of 2026-11-29): done and deployed
 
 Asked before the accounts deploy: the push and the Railway variables waited for it.
 Details are in the log.
@@ -215,8 +215,8 @@ Features:
 
 ## Next up
 
-1. Audio on the live server: the owner sets `YTDLP_COOKIES_TXT` from a throwaway
-   account (`DEPLOY.md`), then check that whole songs play from Railway.
+1. Audio on the live server: `YTDLP_COOKIES_TXT` is set (2026-11-29) and the server
+   reports "YouTube cookies: in use"; check, signed in, that whole songs play.
 2. Make yt-dlp's time limit a setting and give the quick start more room on slow
    hosts (at 0.1 CPU yt-dlp needs about 60 s against a fixed 25 s), so a free
    0.1-CPU host becomes an option again.
@@ -234,8 +234,8 @@ Features:
   touch, the equalizer's audio graph with the screen locked.
 - Two real browsers with audio in one room (the second member was always scripted).
 - A 1000-track import against the rate limit; Spotify short links.
-- Accounts on the live deployment: the cookie between Pages and Railway, the import
-  of the real Express store on the volume, sending reset codes over real SMTP (only
+- Accounts on the live deployment: the cookie between Pages and Railway, sending
+  reset codes over real SMTP (only
   the log mailer was used), two real devices syncing one account (the second was
   scripted).
 - The reveal animation by eye (headless screenshots show the end state).
@@ -378,3 +378,15 @@ Newest last. One entry per milestone or owner request.
     library views, relax mode (presets, drag, resize, remove, add, phone layout,
     waveform and lyrics while playing), Conclude (month and year, keys, wheel, slides).
   - Not verified: touch dragging on a real phone, Safari, the poster on iOS.
+- 2026-11-29 — **Milestones 12 and 13 deployed.** Pushed `3eac1fd`; checks and Pages
+  passed, Railway built it. On Railway: `ADMIN_PASSWORD` and `YTDLP_COOKIES_TXT` set
+  (cookies from a youtube.com-only export; the file was deleted from the PC),
+  `ADMIN_SESSION_SECRET` removed (nothing reads it). The live server started with a
+  new database (migration 1), "YouTube cookies: in use", and found no Express store
+  under `/data/accounts`, so no old accounts were carried over: only the owner
+  exists. A second, detached volume (`musify-volume`, 4 MB) is due for deletion on
+  2026-11-30 20:45; if it held the old Express store, it must be attached and the
+  import run before then. Checked live: health, `/auth/options` (sign-in required to
+  listen, no SMTP so no reset codes), Vietnamese mood names, `/stream` and
+  `/me/plays` refusing without a session, the Pages site. Not checked live: signing
+  in and a whole song playing (needs the owner's password).
