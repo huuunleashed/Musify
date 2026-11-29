@@ -30,17 +30,16 @@ if [ -n "${YTDLP_COOKIES_TXT:-}" ]; then
     printf '%s' "$digest" >"$cookie_file.source"
   fi
   export YTDLP_COOKIES="$cookie_file"
-  # Keep asking as visionOS. With cookies yt-dlp's own choice (tv_samsung,
-  # web_embedded, web) gives addresses the CDN refuses part-way without a PO
-  # token; visionOS with the cookies is served to the end (checked on Railway,
-  # 2026-11-29). YTDLP_COOKIE_CLIENTS overrides it.
-  if [ -n "${YTDLP_COOKIE_CLIENTS:-}" ]; then
-    export YTDLP_PLAYER_CLIENTS="$YTDLP_COOKIE_CLIENTS"
-  fi
+  # Which players to ask as. With a signed-in session yt-dlp skips visionOS (it
+  # takes no cookies); tv_samsung's files stop after a minute and the web
+  # clients have no plain addresses. web_music and web_creator, with a PO token
+  # (below), were served to the end (Railway, 2026-11-29). YTDLP_COOKIE_CLIENTS
+  # overrides it.
+  export YTDLP_PLAYER_CLIENTS="${YTDLP_COOKIE_CLIENTS:-web_music,web_creator}"
   # Only a signed-in session gets past YouTube's bot check. An export taken
   # before signing in, or from the wrong place, lacks these and is no help
   # (2026-11-29: the live cookies had only the third-party copies).
-  if grep -qE "$(printf '	')(SID|__Secure-1PSID|LOGIN_INFO)$(printf '	')" "$cookie_file"; then
+  if grep -qE $'\t(SID|__Secure-1PSID|LOGIN_INFO)\t' "$cookie_file"; then
     echo "YouTube cookies: in use." >&2
   else
     echo "YouTube cookies: in use, but not a signed-in session (no SID, __Secure-1PSID or LOGIN_INFO). Export them again while signed in to YouTube." >&2

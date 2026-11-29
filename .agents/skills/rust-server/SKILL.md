@@ -172,7 +172,12 @@ Measured on 2026-11-28; YouTube changes this side often, so measure again
 - Do not force a yt-dlp player client unless you have to. Express forced
   `web_embedded`, which failed here and fell back to a muxed video file five
   times the size.
-- **With cookies, keep `visionos`.** Given cookies, yt-dlp switches to
+- **With signed-in cookies, ask as `web_music,web_creator` with PO tokens**
+  (`deploy/start.sh`; the image runs bgutil on 127.0.0.1:4416). A signed-in
+  session makes yt-dlp skip `visionos` (it takes no cookies), the web clients are
+  SABR-only, and `tv_samsung`'s files stop after a minute; `web_music` and
+  `web_creator` with a token were served to the end (Railway, 2026-11-29).
+  Earlier, with cookies that were not signed in: given cookies, yt-dlp switches to
   `tv_samsung`, `web_embedded` and `web`. On Railway (2026-11-29) `tv_samsung`
   gave format 251 whose address the CDN refused at 80 % of the file (403), so songs
   stopped when the quick opening ran out; `web`, `web_safari`, `mweb`, `tv` gave no

@@ -457,3 +457,14 @@ Newest last. One entry per milestone or owner request.
   (DEPLOY.md). Meanwhile: yt-dlp's own error now reaches the log at warn (addresses
   left out; it was debug only), and the start script says when the cookies are not
   a signed-in session.
+- 2026-11-29 — **Live audio back, with a signed-in session and PO tokens.** The owner
+  exported the cookies again while signed in (`SID`, `__Secure-1PSID`,
+  `LOGIN_INFO`; uploaded, the local copy deleted). That got past the bot check,
+  but then yt-dlp skipped `visionos` (it takes no cookies) and every other client
+  failed: web ones SABR-only, `tv_samsung` refused past a minute. The image now
+  builds bgutil 2.0.2 (the PO token provider; source and plugin pinned by
+  checksum) and `start.sh` runs it on the loopback; with tokens `web_music` and
+  `web_creator` were served to the end on Railway, so they are the default with
+  cookies (`YTDLP_COOKIE_CLIENTS` set to the same on the service). CI also caught
+  a Rust formatting slip that `npm run check` did not look for; it does now.
+  Railway still has no deploy trigger: deploys were `railway redeploy --from-source`.
