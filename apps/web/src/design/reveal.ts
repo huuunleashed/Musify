@@ -7,6 +7,7 @@
 
 import type { MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
+import { motionIsReduced } from './motion';
 
 export interface Point {
   x: number;
@@ -26,8 +27,7 @@ export function coveringRadius(origin: Point, width: number, height: number): nu
 }
 
 export function revealChange(change: () => void, origin?: Point): void {
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (reduced || typeof document.startViewTransition !== 'function') {
+  if (motionIsReduced() || typeof document.startViewTransition !== 'function') {
     change();
     return;
   }

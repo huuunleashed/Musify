@@ -38,7 +38,7 @@ How Musify is put together. The skills in `.agents/skills` go deeper on each par
 | Folder | Holds |
 | --- | --- |
 | `app` | Entry pieces: router, service worker updates, install prompt, the carry-over of data from the app's former name. |
-| `shell` | App chrome: the shell layout, navigation, the aurora backdrop, Chill mode's way out. |
+| `shell` | App chrome: the shell layout, navigation, the aurora backdrop, the sign-in prompt, relax mode's keys. |
 | `design` | Shared UI and the design system: tokens, schemes, wallpapers, dialogs, popovers, toasts, page frame. |
 | `glass` | The Liquid Glass engine. |
 | `player` | Playback: the audio element, queue, session restore, Now Playing, lyrics, shortcuts. |
@@ -48,7 +48,7 @@ How Musify is put together. The skills in `.agents/skills` go deeper on each par
 | `rooms` | Listen Together: wire protocol, clock sync, room state, the socket. |
 | `account` | Who is signed in, the session and its renewal, profile pictures, announcements. |
 | `sync` | Library and settings sync: the three-way merge (pure, tested), the documents, the engine that pulls and pushes. |
-| `features/*` | One folder per screen: home, search, charts, artist, library, rooms, account, settings, notices, admin, wrap-up, the glass lab. Features never import each other. |
+| `features/*` | One folder per screen: home, search, charts, artist, collection (playlist and album pages), library, rooms, account, settings, notices, admin, conclude, relax (the widget screen), the glass lab. Features never import each other; what two of them share lives in `library`, `tracks`, `player` or `design` (Conclude's periods are in `library/periods.ts` because the home page offers them). |
 | `lib` | Cross-cutting helpers: the API client, the server address, palettes from artwork, lyrics parsing. |
 
 **State.** Server data goes through TanStack Query. Client state is small zustand
@@ -56,12 +56,13 @@ stores, one per concern, persisted to localStorage where it should survive a rel
 Anything large lives in IndexedDB: downloads (`musify-downloads`), the play log
 (`musify-plays`) and the listener's own wallpaper (`musify-wallpaper`).
 
-**Local first.** The library, history, statistics, Wrap-Up and settings live on the
+**Local first.** The library, history, statistics and settings live on the
 device and work without an account. Signed in, the library and the appearance
 settings also sync to the account (`sync/`): each is a document with a revision,
 merged three ways on the device and written with the revision it was read at. An
 account also brings a profile picture, announcements, rooms and the server's own
-listening statistics.
+listening statistics. Musify Conclude reads the server's plays when signed in, so a
+month or a year covers every device, and the device's play log otherwise.
 
 **Pure logic in plain modules.** Queue rules, palettes, lyrics, room sync, stats,
 import matching and the like are plain TypeScript with unit tests beside them; the
@@ -100,7 +101,7 @@ The Glass Lab (`/lab/glass`) tunes the optics live on every surface in the app.
 | --- | --- |
 | `main.rs`, `config.rs` | Startup and configuration from the environment. |
 | `routes/` | One module per area: health, lyrics, charts, search and artists, recommendations, import, stream, auth, your own account (`me.rs`), admin. |
-| `accounts/` | Accounts on SQLite: the store (all SQL), passwords, tokens and sessions, the owner, password reset and mail, announcements, Wrap-Up, the one-time import from Express. |
+| `accounts/` | Accounts on SQLite: the store (all SQL), passwords, tokens and sessions, the owner, password reset and mail, announcements, Conclude's yearly summary, the one-time import from Express. |
 | `db.rs` | The SQLite connection, run off the async threads, and the migrations. |
 | `identity.rs` | Who the caller is, passed to Express in `x-musify-user`. |
 | `system.rs` | Host health for the admin area, sampled in the background. |

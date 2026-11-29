@@ -33,7 +33,8 @@ listen together in sync.
   wallpaper).
 - Import playlists from YouTube, YouTube Music or Spotify links, a pasted list or a
   CSV export; export and restore the whole library as a file.
-- Play statistics and **Wrap-Up**, a yearly recap with a poster to share.
+- Play statistics and **Musify Conclude**, a monthly and yearly recap you swipe
+  through as a deck of glass cards, with a poster to share.
 
 **Offline**
 
@@ -50,14 +51,17 @@ listen together in sync.
   glass elsewhere), with a clarity slider and a lab for tuning the optics.
 - Six colour schemes, accent colours, wallpapers (or your own picture), and one-tap
   looks that combine them. The light behind the app follows the album art.
-- Chill mode: everything steps aside except the wallpaper and the player.
+- Relax mode (Chế độ thư giãn): a screen of widgets you arrange on a grid (clock,
+  waveform, player, lyrics, queue, calendar with the lunar date, notes, focus timer,
+  breathing guide), one layout per screen shape.
+- A 10-band equalizer, and backgrounds that breathe, with a setting for less motion.
 
 **Accounts**
 
 - Sign-up requests approved by an admin, password reset by e-mail code, profile
   pictures, announcements, and a list of the devices you are signed in on, each of
   which you can sign out.
-- An admin area for people, announcements, Wrap-Up and server health.
+- An admin area for people, announcements, Musify Conclude and server health.
 
 ## How it fits together
 
@@ -131,7 +135,7 @@ the way they are.
 Musify began as a fork of **[Aurora](https://github.com/Izzy1504/aurora-music)** by
 Izzy Doan ([@Izzy1504](https://github.com/Izzy1504)) and its contributors. It has
 since been rewritten from the ground up (a new web app, a Rust server, a new glass
-engine), but the idea, the Vietnamese-first experience, the wallpapers, the Wrap-Up
+engine), but the idea, the Vietnamese-first experience, the wallpapers, the yearly recap
 personas and the account and Listen Together server all come from Aurora. Thank you.
 
 Also built on [rustypipe](https://codeberg.org/ThetaDev/rustypipe),

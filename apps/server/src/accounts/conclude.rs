@@ -1,4 +1,4 @@
-//! Wrap-Up from the plays the server recorded: the report the admin previews
+//! Conclude from the plays the server recorded: the report the admin previews
 //! (`report`) and the message each listener is sent (`summary`). Pure.
 //!
 //! Ported from Express with two changes: days, months and hours are read in
@@ -297,7 +297,7 @@ fn peak_month(months: &[usize; 12]) -> Option<(usize, usize)> {
         )
 }
 
-/// The report the admin previews, read by the web app's Wrap-Up page.
+/// The report the admin previews, read by the web app's Conclude page.
 pub fn report(listener: &Listener<'_>, plays: &[Play], period: Period) -> Value {
     let mut tallies = tally(plays, period);
     let total = tallies.plays;
@@ -466,7 +466,7 @@ pub fn summary(name: &str, plays: &[Play], period: Period) -> Summary {
         Period::All => "Hành trình âm nhạc".to_owned(),
         Period::Year(year) => format!("Tổng kết năm {year}"),
     };
-    let title = format!("Musify Wrap-Up · {period_label} của {name}");
+    let title = format!("Musify Conclude · {period_label} của {name}");
 
     if tallies.plays == 0 {
         let thanks = match period {
@@ -674,7 +674,7 @@ mod tests {
         assert_eq!(value["overview"]["totalMinutes"], 0);
         let message = summary("Lan", &sample(), Period::Year(2023));
         assert!(message.message.contains("chưa ghi nhận lượt nghe nào"));
-        assert_eq!(message.title, "Musify Wrap-Up · Tổng kết năm 2023 của Lan");
+        assert_eq!(message.title, "Musify Conclude · Tổng kết năm 2023 của Lan");
     }
 
     #[test]

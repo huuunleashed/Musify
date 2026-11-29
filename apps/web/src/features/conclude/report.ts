@@ -1,25 +1,30 @@
 /**
- * Wrap-Up: a period of listening, in numbers. Pure.
+ * Musify Conclude: a month or a year of listening, in numbers. Pure.
  *
- * Built from the device's play log (`library/playLog.ts`); an admin's preview
- * of someone else's year is read from the server's report into the same shape
- * (`fromServerReport`). Days and hours are local time: a play at 1 a.m. belongs
+ * Built from timed plays: the device's play log (`library/playLog.ts`), or the
+ * server's record of a signed-in listener's plays, which covers every device.
+ * An admin's preview of someone else's year is read from the server's own
+ * summary into the same shape (`fromServerReport`); what that summary does not
+ * carry is null there. Days and hours are local time: a play at 1 a.m. belongs
  * to the night it was heard in, not to the UTC day before.
  */
 
 import type { Track } from '@/lib/api';
+import {
+  inPeriod,
+  periodOf,
+  periodRange,
+  previousPeriod,
+  type Level,
+  type Period,
+} from '@/library/periods';
 import { artistKey, creditedArtists, Spellings } from '@/library/stats';
-
-export { wrapUpSeason } from '@/library/stats';
 
 export interface Play {
   track: Track;
   /** Milliseconds since the epoch. */
   at: number;
 }
-
-/** A calendar year, or everything. */
-export type Period = number | 'all';
 
 export type DayPartId = 'morning' | 'afternoon' | 'evening' | 'night';
 
@@ -63,7 +68,28 @@ export interface Persona {
   traits: Trait[];
 }
 
-export interface WrapUpReport {
+/** A stretch of plays with no long pause between them. */
+export interface Session {
+  start: number;
+  seconds: number;
+  plays: number;
+}
+
+/** One track played again and again on one day. */
+export interface Repeat {
+  track: Track;
+  plays: number;
+  /** `YYYY-MM-DD`. */
+  date: string;
+}
+
+/** What came before the period: which tracks and artists (by key) were already heard. */
+export interface Earlier {
+  tracks: ReadonlySet<string>;
+  artists: ReadonlySet<string>;
+}
+
+export interface ConcludeReport {
   period: Period;
   plays: number;
   /** Plays multiplied by track length; tracks of unknown length add nothing. */
@@ -77,20 +103,37 @@ export interface WrapUpReport {
   topArtists: ArtistRank[];
   /** Plays per hour of the day, 0–23. */
   hours: number[];
-  /** Plays per month, January first. */
-  months: number[];
+  /** Plays per month of the year (January first), or per day of the month. */
+  timeline: number[];
+  /** Plays per weekday, Monday first. */
+  weekdays: number[] | null;
   dayParts: DayPart[];
   peakPart: DayPart | null;
   /** The busiest day, as `YYYY-MM-DD`. */
   peakDay: { date: string; plays: number } | null;
-  /** 1–12. */
+  /** 1–12; a year only. */
   peakMonth: { month: number; plays: number } | null;
+  /** Tracks and artists heard for the first time in this period. */
+  discoveries: { tracks: number; artists: number } | null;
+  /** The period before, to compare with; null when it had no plays. */
+  previous: { plays: number; seconds: number } | null;
+  /** The first and the last play of the period. */
+  opener: Play | null;
+  closer: Play | null;
+  longestSession: Session | null;
+  onRepeat: Repeat | null;
   persona: Persona;
 }
 
 export const TOP_COUNT = 5;
 /** Below this many plays a persona says more about chance than about the listener. */
 export const PERSONA_MIN_PLAYS = 10;
+/** A pause longer than this between one track ending and the next starting ends a session. */
+export const SESSION_GAP_MS = 20 * 60 * 1000;
+/** Fewer plays of one track in a day than this is not "on repeat". */
+export const REPEAT_MIN_PLAYS = 3;
+/** Plays of unknown length count as this long when telling sessions apart. */
+const ASSUMED_SECONDS = 180;
 
 const DAY_PARTS: readonly { id: DayPartId; label: string; range: string }[] = [
   { id: 'morning', label: 'Buổi sáng', range: '5h – 11h' },
@@ -104,10 +147,6 @@ export function dayPartOf(hour: number): DayPartId {
   if (hour >= 11 && hour < 17) return 'afternoon';
   if (hour >= 17 && hour < 22) return 'evening';
   return 'night';
-}
-
-export function inPeriod(at: number, period: Period): boolean {
-  return period === 'all' || new Date(at).getFullYear() === period;
 }
 
 const pad = (value: number) => String(value).padStart(2, '0');
@@ -135,6 +174,11 @@ export function longestStreak(days: Iterable<string>): number {
     previous = day;
   }
   return best;
+}
+
+/** Days in a period's month; twelve months for a year. */
+export function timelineLength(period: Period): number {
+  return period.level === 'year' ? 12 : new Date(period.year, period.month, 0).getDate();
 }
 
 const clamp = (value: number, low: number, high: number) =>
@@ -292,27 +336,86 @@ interface ArtistTally {
   byTrack: Map<string, HeardTrack>;
 }
 
-export function buildReport(plays: readonly Play[], period: Period): WrapUpReport {
-  const chosen = plays.filter((play) => inPeriod(play.at, period));
+/** What was heard before a moment, from the plays themselves. */
+export function earlierFrom(plays: readonly Play[], before: number): Earlier {
+  const tracks = new Set<string>();
+  const artists = new Set<string>();
+  for (const { track, at } of plays) {
+    if (at >= before) continue;
+    tracks.add(track.id);
+    for (const name of creditedArtists(track.artist)) artists.add(artistKey(name));
+  }
+  return { tracks, artists };
+}
+
+/** The longest run of plays without a long pause, in time order. */
+export function longestSession(sorted: readonly Play[]): Session | null {
+  let best: Session | null = null;
+  let current: Session | null = null;
+  let endsAt = 0;
+  for (const { track, at } of sorted) {
+    const length = track.duration ?? 0;
+    if (current && at - endsAt <= SESSION_GAP_MS) {
+      current.seconds += length;
+      current.plays += 1;
+    } else {
+      current = { start: at, seconds: length, plays: 1 };
+    }
+    endsAt = Math.max(endsAt, at + (track.duration ?? ASSUMED_SECONDS) * 1000);
+    if (!best || current.seconds > best.seconds) best = { ...current };
+  }
+  return best && best.plays > 1 ? best : null;
+}
+
+/**
+ * The period's numbers. `plays` may hold more than the period (the device's
+ * whole log): what came before tells discoveries and the period before apart.
+ * Pass `earlier` when the plays given do not reach back to the beginning.
+ */
+export function buildReport(
+  plays: readonly Play[],
+  period: Period,
+  earlier?: Earlier,
+): ConcludeReport {
+  const { from } = periodRange(period);
+  const chosen = plays.filter((play) => inPeriod(play.at, period)).sort((a, b) => a.at - b.at);
+  const before = earlier ?? earlierFrom(plays, from);
+  const last = previousPeriod(period);
+  const previousPlays = plays.filter((play) => inPeriod(play.at, last));
+
   const byTrack = new Map<string, TrackRank & { last: number }>();
   const byArtist = new Map<string, ArtistTally>();
   const byDay = new Map<string, number>();
+  const byDayTrack = new Map<string, Repeat>();
   const hours = Array.from({ length: 24 }, () => 0);
-  const months = Array.from({ length: 12 }, () => 0);
+  const timeline = Array.from({ length: timelineLength(period) }, () => 0);
+  const weekdays = Array.from({ length: 7 }, () => 0);
   const parts: Record<DayPartId, number> = { morning: 0, afternoon: 0, evening: 0, night: 0 };
+  const newTracks = new Set<string>();
+  const newArtists = new Set<string>();
   let seconds = 0;
-  let firstPlayAt: number | null = null;
 
   for (const { track, at } of chosen) {
     const length = track.duration ?? 0;
     seconds += length;
-    if (firstPlayAt === null || at < firstPlayAt) firstPlayAt = at;
     const date = new Date(at);
     hours[date.getHours()] = (hours[date.getHours()] ?? 0) + 1;
-    months[date.getMonth()] = (months[date.getMonth()] ?? 0) + 1;
+    const slot = period.level === 'year' ? date.getMonth() : date.getDate() - 1;
+    timeline[slot] = (timeline[slot] ?? 0) + 1;
+    const weekday = (date.getDay() + 6) % 7;
+    weekdays[weekday] = (weekdays[weekday] ?? 0) + 1;
     parts[dayPartOf(date.getHours())] += 1;
     const day = dayKey(at);
     byDay.set(day, (byDay.get(day) ?? 0) + 1);
+    if (!before.tracks.has(track.id)) newTracks.add(track.id);
+
+    const repeat = byDayTrack.get(`${day}|${track.id}`);
+    if (repeat) {
+      repeat.plays += 1;
+      repeat.track = track;
+    } else {
+      byDayTrack.set(`${day}|${track.id}`, { track, plays: 1, date: day });
+    }
 
     const known = byTrack.get(track.id);
     if (known) {
@@ -329,6 +432,7 @@ export function buildReport(plays: readonly Play[], period: Period): WrapUpRepor
 
     for (const name of creditedArtists(track.artist)) {
       const key = artistKey(name);
+      if (!before.artists.has(key)) newArtists.add(key);
       const tally = byArtist.get(key) ?? {
         spellings: new Spellings(),
         plays: 0,
@@ -376,13 +480,19 @@ export function buildReport(plays: readonly Play[], period: Period): WrapUpRepor
       };
     });
 
-  let peakDay: WrapUpReport['peakDay'] = null;
+  let peakDay: ConcludeReport['peakDay'] = null;
   for (const [date, count] of byDay) {
     if (!peakDay || count > peakDay.plays || (count === peakDay.plays && date < peakDay.date)) {
       peakDay = { date, plays: count };
     }
   }
-  const month = peakIndex(months);
+  let onRepeat: Repeat | null = null;
+  for (const repeat of byDayTrack.values()) {
+    if (repeat.plays >= REPEAT_MIN_PLAYS && (!onRepeat || repeat.plays > onRepeat.plays)) {
+      onRepeat = repeat;
+    }
+  }
+  const month = period.level === 'year' ? peakIndex(timeline) : -1;
   const dayParts = shares(parts, chosen.length);
 
   return {
@@ -393,15 +503,28 @@ export function buildReport(plays: readonly Play[], period: Period): WrapUpRepor
     artists: byArtist.size,
     activeDays: byDay.size,
     longestStreak: longestStreak(byDay.keys()),
-    firstPlayAt,
+    firstPlayAt: chosen[0]?.at ?? null,
     topTracks,
     topArtists,
     hours,
-    months,
+    timeline,
+    weekdays,
     dayParts,
     peakPart: busiest(dayParts),
     peakDay,
-    peakMonth: month >= 0 ? { month: month + 1, plays: months[month] ?? 0 } : null,
+    peakMonth: month >= 0 ? { month: month + 1, plays: timeline[month] ?? 0 } : null,
+    discoveries: { tracks: newTracks.size, artists: newArtists.size },
+    previous:
+      previousPlays.length > 0
+        ? {
+            plays: previousPlays.length,
+            seconds: previousPlays.reduce((sum, play) => sum + (play.track.duration ?? 0), 0),
+          }
+        : null,
+    opener: chosen[0] ?? null,
+    closer: chosen.length > 1 ? (chosen.at(-1) ?? null) : null,
+    longestSession: longestSession(chosen),
+    onRepeat,
     persona: personaFor({
       plays: chosen.length,
       tracks: byTrack.size,
@@ -412,15 +535,21 @@ export function buildReport(plays: readonly Play[], period: Period): WrapUpRepor
   };
 }
 
-/** Years that have plays, newest first. */
-export function yearsWithPlays(plays: readonly Play[]): number[] {
-  const years = new Set<number>();
-  for (const play of plays) years.add(new Date(play.at).getFullYear());
-  return [...years].sort((a, b) => b - a);
+/** Periods of a level that have plays, newest first. */
+export function periodsWithPlays(plays: readonly Play[], level: Level): Period[] {
+  const seen = new Map<string, Period>();
+  for (const { at } of plays) {
+    const period = periodOf(at, level);
+    const key = period.level === 'year' ? `${period.year}` : `${period.year}-${period.month}`;
+    if (!seen.has(key)) seen.set(key, period);
+  }
+  return [...seen.values()].sort((a, b) => periodRange(b).from - periodRange(a).from);
 }
 
-export function periodLabel(period: Period): string {
-  return period === 'all' ? 'Toàn hành trình' : `Năm ${period}`;
+/** Percent change from the period before, rounded; null when there is nothing to compare. */
+export function changeFrom(now: number, before: number | undefined): number | null {
+  if (!before) return null;
+  return Math.round(((now - before) / before) * 100);
 }
 
 // --- The server's report (admin preview) -------------------------------------
@@ -437,15 +566,17 @@ const counts = (value: unknown, length: number): number[] =>
   Array.from({ length }, (_, index) => Math.max(0, number(list(value)[index])));
 
 /**
- * Reads `GET /api/admin/wrap-up/preview`'s `report`. Rows the server logged
+ * Reads `GET /api/admin/conclude/preview`'s `report`. Rows the server logged
  * before plays carried names have the video id as their title; they show as
  * an unnamed track. The persona is worked out here, as for the device's own.
  */
-export function fromServerReport(raw: unknown): WrapUpReport | null {
+export function fromServerReport(raw: unknown): ConcludeReport | null {
   const report = object(raw);
   const overview = object(report?.overview);
   if (!report || !overview) return null;
-  const period: Period = typeof report.year === 'number' ? report.year : 'all';
+  // The admin preview is of a year; the server's "whole journey" has no place here.
+  if (typeof report.year !== 'number') return null;
+  const period: Period = { level: 'year', year: report.year };
 
   const topTracks: TrackRank[] = list(report.topTracks).flatMap((item) => {
     const row = object(item);
@@ -508,7 +639,8 @@ export function fromServerReport(raw: unknown): WrapUpReport | null {
     topTracks,
     topArtists,
     hours,
-    months,
+    timeline: months,
+    weekdays: null,
     dayParts,
     peakPart: busiest(dayParts),
     peakDay:
@@ -519,6 +651,12 @@ export function fromServerReport(raw: unknown): WrapUpReport | null {
       peakMonthRaw && number(peakMonthRaw.month) >= 1
         ? { month: number(peakMonthRaw.month), plays: number(peakMonthRaw.plays) }
         : null,
+    discoveries: null,
+    previous: null,
+    opener: null,
+    closer: null,
+    longestSession: null,
+    onRepeat: null,
     persona: personaFor({
       plays,
       tracks,

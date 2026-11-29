@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef } from 'react';
+import { motionIsReduced } from '@/design/motion';
 import { savedLyrics } from '@/downloads/store';
 import { fetchLyrics, type Track } from '@/lib/api';
 import { activeLineIndex, parseLrc, type LyricLine } from '@/lib/lrc';
@@ -29,7 +30,7 @@ function SyncedLyrics({ lines }: { lines: LyricLine[] }) {
     const lineBox = line.getBoundingClientRect();
     const scrollerBox = scroller.getBoundingClientRect();
     const offset = lineBox.top - scrollerBox.top - (scrollerBox.height - lineBox.height) / 2;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reduced = motionIsReduced();
     scroller.scrollBy({ top: offset, behavior: reduced ? 'auto' : 'smooth' });
   }, [active]);
 

@@ -35,6 +35,13 @@ the primary action. Not on content cards, list rows or page sections — glass n
 something moving behind it, and a page of glass boxes is the look Musify
 exists to avoid. Layout must let content scroll **under** the chrome.
 
+The exception is a tile that is itself a control and has no artwork: the mood and
+genre tiles (`tracks/GenreChips.tsx`). The owner asked for those in glass
+(2026-11-29; flat washes with a colour stripe read as filler). Give such a tile
+something to bend: a light in its own colour sits behind it (a sibling, never a
+parent), off the label, and moves on hover. Keep their optics small
+(bezel 16, refraction 28, no dispersion), since a page holds a dozen of them.
+
 ## Modes (`mode.ts`)
 
 | Mode | When | Looks like |

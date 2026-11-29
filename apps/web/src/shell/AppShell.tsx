@@ -1,22 +1,25 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { Outlet, useLocation } from 'react-router';
 import { useNoticePolling } from '@/account/noticeStore';
-import { useChill } from '@/design/chill';
 import { ErrorBoundary } from '@/design/ErrorBoundary';
 import { Toasts } from '@/design/toast';
 import { MaintenanceBanner } from '@/features/notices/MaintenanceBanner';
 import { NoticeDialog } from '@/features/notices/NoticeDialog';
+import { useRelax } from '@/design/relax';
 import { PlayerDock } from '@/player/PlayerDock';
 import { usePlayerShortcuts } from '@/player/useShortcuts';
 import { useAccountSync } from '@/sync/useAccountSync';
 import { AmbientPalette } from './AmbientPalette';
 import { AuroraField } from './AuroraField';
-import { ChillExit, useChillKeys } from './ChillExit';
 import { NavBar } from './NavBar';
+import { SignInPrompt } from './SignInPrompt';
+import { useRelaxKeys } from './useRelaxKeys';
 
 const NowPlaying = lazy(() =>
   import('@/player/NowPlaying').then((module) => ({ default: module.NowPlaying })),
 );
+const loadRelaxMode = () => import('@/features/relax/RelaxMode');
+const RelaxMode = lazy(loadRelaxMode);
 
 /** A new page starts at the top; the query string changing (tabs, search) does not count. */
 function ScrollToTop() {
@@ -33,16 +36,22 @@ function ScrollToTop() {
  */
 export function AppShell() {
   const { pathname } = useLocation();
-  const chill = useChill((state) => state.on);
+  const relax = useRelax((state) => state.on);
   usePlayerShortcuts();
   useNoticePolling();
   useAccountSync();
-  useChillKeys(pathname);
+  useRelaxKeys(pathname);
+
+  // Fetched while idle, so relax mode opens with its widgets in place.
+  useEffect(() => {
+    const id = window.setTimeout(() => void loadRelaxMode(), 4000);
+    return () => window.clearTimeout(id);
+  }, []);
   return (
     <>
       <a
         href="#content"
-        data-chill-hide
+        data-relax-hide
         className="sr-only z-[80] rounded-full bg-ink px-4 py-2 font-semibold text-on-ink focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
       >
         Đến nội dung chính
@@ -50,7 +59,7 @@ export function AppShell() {
       <AuroraField />
       <AmbientPalette />
       <ScrollToTop />
-      <div id="content" data-behind-sheet data-chill-hide>
+      <div id="content" data-behind-sheet data-relax-hide>
         <MaintenanceBanner />
         <ErrorBoundary area="trang này" resetKey={pathname}>
           <Outlet />
@@ -63,8 +72,15 @@ export function AppShell() {
         </Suspense>
       </ErrorBoundary>
       <NavBar />
-      {chill && <ChillExit />}
+      {relax && (
+        <ErrorBoundary area="chế độ thư giãn">
+          <Suspense fallback={null}>
+            <RelaxMode />
+          </Suspense>
+        </ErrorBoundary>
+      )}
       <NoticeDialog />
+      <SignInPrompt />
       <Toasts />
     </>
   );

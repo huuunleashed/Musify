@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MotionConfig } from 'motion/react';
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Link, Route, Routes } from 'react-router';
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { useAccount } from '@/account/store';
+import { useReducedMotion } from '@/design/motion';
 import { EmptyState, Page } from '@/design/Page';
 import HomePage from '@/features/home/HomePage';
 import { AppShell } from '@/shell/AppShell';
@@ -23,8 +24,19 @@ const AccountPage = lazy(() => import('@/features/account/AccountPage'));
 const SettingsPage = lazy(() => import('@/features/settings/SettingsPage'));
 const GlassLab = lazy(() => import('@/features/lab/GlassLab'));
 const AdminPage = lazy(() => import('@/features/admin/AdminPage'));
-const WrapUpPage = lazy(() => import('@/features/wrapup/WrapUpPage'));
+const ConcludePage = lazy(() => import('@/features/conclude/ConcludePage'));
+
+/** `/wrap-up?year=2026` from before the rename: the same year in Conclude. */
+function WrapUpRedirect() {
+  const { search } = useLocation();
+  return <Navigate to={`/conclude${search}`} replace />;
+}
 const NoticesPage = lazy(() => import('@/features/notices/NoticesPage'));
+const CollectionPage = lazy(() => import('@/features/collection/CollectionPage'));
+const MixPage = lazy(() => import('@/features/home/MixPage'));
+const GenrePage = lazy(() =>
+  import('@/features/collection/CollectionPage').then((module) => ({ default: module.GenrePage })),
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -60,10 +72,11 @@ useAccount.subscribe((state) => {
 });
 
 export function App() {
+  const reduced = useReducedMotion();
   return (
     <QueryClientProvider client={queryClient}>
-      {/* Springs and slides collapse to fades for people who ask for less motion. */}
-      <MotionConfig reducedMotion="user">
+      {/* Springs and slides collapse to fades for people who ask for less motion (Settings, or the system). */}
+      <MotionConfig reducedMotion={reduced ? 'always' : 'never'}>
         <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '') || '/'}>
           <Routes>
             <Route element={<AppShell />}>
@@ -86,8 +99,14 @@ export function App() {
                       <Route path="settings" element={<SettingsPage />} />
                       <Route path="lab/glass" element={<GlassLab />} />
                       <Route path="admin/*" element={<AdminPage />} />
-                      <Route path="wrap-up" element={<WrapUpPage />} />
+                      <Route path="conclude" element={<ConcludePage />} />
+                      {/* Notices sent before the rename link here. */}
+                      <Route path="wrap-up" element={<WrapUpRedirect />} />
                       <Route path="notices" element={<NoticesPage />} />
+                      <Route path="playlist/:id" element={<CollectionPage kind="playlist" />} />
+                      <Route path="album/:id" element={<CollectionPage kind="album" />} />
+                      <Route path="genre/:id" element={<GenrePage />} />
+                      <Route path="mix/:id" element={<MixPage />} />
                       <Route path="*" element={<NotFound />} />
                     </Routes>
                   </Suspense>

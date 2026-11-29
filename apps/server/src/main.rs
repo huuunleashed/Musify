@@ -8,6 +8,7 @@
 
 mod accounts;
 mod artist;
+mod browse;
 mod cache;
 mod charts;
 mod config;
@@ -51,6 +52,7 @@ use crate::{
     routes::{
         admin::{self, AdminService},
         auth,
+        browse::BrowseService,
         charts::ChartsService,
         import::ImportService,
         lyrics::LyricsService,
@@ -67,6 +69,7 @@ pub struct AppState {
     pub proxy: LegacyProxy,
     pub lyrics: Arc<LyricsService>,
     pub charts: Arc<ChartsService>,
+    pub browse: Arc<BrowseService>,
     pub search: Arc<SearchService>,
     pub recommend: Arc<RecommendService>,
     pub import: Arc<ImportService>,
@@ -141,6 +144,7 @@ fn build_router(config: &Config) -> Result<Router, Box<dyn std::error::Error>> {
         proxy: LegacyProxy::new(&config.legacy_url),
         lyrics: Arc::new(LyricsService::new()?),
         charts: Arc::new(ChartsService::new(music.clone())),
+        browse: Arc::new(BrowseService::new(music.clone())),
         search: Arc::new(SearchService::new(music.clone(), config.search_ttl)),
         recommend: Arc::new(RecommendService::new(music.clone(), config.search_ttl)),
         import: Arc::new(ImportService::new(music.clone())?),
@@ -171,6 +175,7 @@ fn build_router(config: &Config) -> Result<Router, Box<dyn std::error::Error>> {
             get(me::me).patch(me::update_me).delete(me::delete_me),
         )
         .route("/api/me/password", post(me::change_password))
+        .route("/api/me/plays", get(me::my_plays))
         .route(
             "/api/me/sessions",
             get(me::sessions).delete(me::end_other_sessions),
@@ -210,10 +215,14 @@ fn build_router(config: &Config) -> Result<Router, Box<dyn std::error::Error>> {
             "/api/admin/announcements/{id}",
             patch(admin::update_announcement).delete(admin::delete_announcement),
         )
-        .route("/api/admin/wrap-up/preview", get(admin::wrap_up_preview))
-        .route("/api/admin/wrap-up/send", post(admin::wrap_up_send))
+        .route("/api/admin/conclude/preview", get(admin::conclude_preview))
+        .route("/api/admin/conclude/send", post(admin::conclude_send))
         .route("/api/admin/server-health", get(admin::server_health))
-        .route("/api/admin/audio", get(admin::audio));
+        .route("/api/admin/audio", get(admin::audio))
+        .route(
+            "/api/admin/settings",
+            get(admin::settings).patch(admin::update_settings),
+        );
 
     // Routes this server owns. Rate limiting, CORS and compression wrap only
     // these: proxied routes still get all three from Express, and applying
@@ -222,6 +231,17 @@ fn build_router(config: &Config) -> Result<Router, Box<dyn std::error::Error>> {
         .route("/api/health", get(routes::health::health))
         .route("/api/lyrics", get(routes::lyrics::lyrics))
         .route("/api/charts", get(routes::charts::charts))
+        .route("/api/charts/overview", get(routes::browse::charts_overview))
+        .route("/api/playlist/{id}", get(routes::browse::playlist))
+        .route("/api/album/{id}", get(routes::browse::album))
+        .route(
+            "/api/search/collections",
+            get(routes::browse::search_collections),
+        )
+        .route("/api/search/suggestions", get(routes::browse::suggestions))
+        .route("/api/browse/genres", get(routes::browse::genres))
+        .route("/api/browse/genre/{id}", get(routes::browse::genre))
+        .route("/api/browse/new", get(routes::browse::new_releases))
         .route("/api/search", get(routes::search::search))
         .route("/api/artist/resolve", get(routes::search::resolve_artist))
         .route("/api/artist/{id}", get(routes::search::artist))

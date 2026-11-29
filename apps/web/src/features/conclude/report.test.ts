@@ -2,14 +2,19 @@ import { describe, expect, it } from 'vitest';
 import type { Track } from '@/lib/api';
 import {
   buildReport,
+  changeFrom,
   dayKey,
   dayPartOf,
   fromServerReport,
+  longestSession,
   longestStreak,
+  periodsWithPlays,
   personaFor,
-  yearsWithPlays,
   type Play,
 } from './report';
+
+const YEAR_2026 = { level: 'year', year: 2026 } as const;
+const JANUARY_2026 = { level: 'month', year: 2026, month: 1 } as const;
 
 const track = (id: string, artist: string, duration: number | null = 200): Track => ({
   id,
@@ -64,19 +69,46 @@ describe('buildReport', () => {
     play(odd, at(2026, 1, 4, 14)),
   ];
 
-  it('keeps to the year asked for', () => {
-    const report = buildReport(plays, 2026);
+  it('keeps to the year or month asked for', () => {
+    const report = buildReport(plays, YEAR_2026);
     expect(report.plays).toBe(4);
     expect(report.seconds).toBe(200 * 2 + 180);
     expect(report.tracks).toBe(3);
     expect(report.activeDays).toBe(3);
     expect(report.longestStreak).toBe(2);
     expect(report.firstPlayAt).toBe(at(2026, 1, 1, 23));
-    expect(buildReport(plays, 'all').plays).toBe(5);
+    expect(buildReport(plays, JANUARY_2026).plays).toBe(4);
+    expect(buildReport(plays, { level: 'month', year: 2025, month: 12 }).plays).toBe(1);
+  });
+
+  it('compares with the period before and counts what was new', () => {
+    const report = buildReport(plays, JANUARY_2026);
+    expect(report.previous).toEqual({ plays: 1, seconds: 200 });
+    // Đen's track was heard in December; MIN's and the other are new, and so is MIN.
+    expect(report.discoveries).toEqual({ tracks: 2, artists: 1 });
+    expect(report.opener?.at).toBe(at(2026, 1, 1, 23));
+    expect(report.closer?.at).toBe(at(2026, 1, 4, 14));
+    expect(changeFrom(150, 100)).toBe(50);
+    expect(changeFrom(150, 0)).toBeNull();
+    expect(buildReport(plays, { level: 'month', year: 2025, month: 12 }).previous).toBeNull();
+  });
+
+  it('finds the longest session and a track on repeat', () => {
+    const night = [0, 4, 8, 30, 200].map((minute) =>
+      play(min, at(2026, 2, 1, 20) + minute * 60_000),
+    );
+    expect(longestSession(night)).toEqual({
+      start: at(2026, 2, 1, 20),
+      seconds: 180 * 4,
+      plays: 4,
+    });
+    const report = buildReport(night, { level: 'month', year: 2026, month: 2 });
+    expect(report.onRepeat).toMatchObject({ plays: 5, date: '2026-02-01' });
+    expect(buildReport(plays, JANUARY_2026).onRepeat).toBeNull();
   });
 
   it('ranks tracks by plays and gives each credited artist the play', () => {
-    const report = buildReport(plays, 2026);
+    const report = buildReport(plays, YEAR_2026);
     expect(report.topTracks.map((rank) => [rank.track.id, rank.plays])).toEqual([
       ['aaaaaaaaaaa', 2],
       ['bbbbbbbbbbb', 1],
@@ -92,9 +124,14 @@ describe('buildReport', () => {
   });
 
   it('finds when the listening happens', () => {
-    const report = buildReport(plays, 2026);
+    const report = buildReport(plays, YEAR_2026);
     expect(report.hours[23]).toBe(1);
-    expect(report.months[0]).toBe(4);
+    expect(report.timeline[0]).toBe(4);
+    expect(report.timeline).toHaveLength(12);
+    expect(buildReport(plays, JANUARY_2026).timeline).toHaveLength(31);
+    expect(buildReport(plays, JANUARY_2026).timeline[1]).toBe(2);
+    // 1 Jan 2026 is a Thursday, 2 Jan a Friday, 4 Jan a Sunday.
+    expect(report.weekdays).toEqual([0, 0, 0, 1, 2, 0, 1]);
     expect(report.peakMonth).toEqual({ month: 1, plays: 4 });
     expect(report.peakDay).toEqual({ date: '2026-01-02', plays: 2 });
     expect(report.dayParts.map((part) => part.plays)).toEqual([1, 1, 1, 1]);
@@ -102,7 +139,7 @@ describe('buildReport', () => {
   });
 
   it('is empty, not broken, without plays', () => {
-    const report = buildReport([], 2026);
+    const report = buildReport([], YEAR_2026);
     expect(report.plays).toBe(0);
     expect(report.peakDay).toBeNull();
     expect(report.peakMonth).toBeNull();
@@ -110,8 +147,12 @@ describe('buildReport', () => {
     expect(report.topTracks).toEqual([]);
   });
 
-  it('lists the years that have plays, newest first', () => {
-    expect(yearsWithPlays(plays)).toEqual([2026, 2025]);
+  it('lists the periods that have plays, newest first', () => {
+    expect(periodsWithPlays(plays, 'year')).toEqual([
+      { level: 'year', year: 2026 },
+      { level: 'year', year: 2025 },
+    ]);
+    expect(periodsWithPlays(plays, 'month').map((period) => period.year)).toEqual([2026, 2025]);
   });
 });
 
@@ -184,11 +225,12 @@ describe('fromServerReport', () => {
       hourCounts: [0, 1, 0, 0, 0, 0, 0, 0, 0, 3],
       monthCounts: [4],
     });
-    expect(report?.period).toBe(2026);
+    expect(report?.period).toEqual({ level: 'year', year: 2026 });
+    expect(report?.weekdays).toBeNull();
     expect(report?.topTracks[0]?.track.title).toBe('Bài hát chưa rõ tên');
     expect(report?.topTracks[1]?.seconds).toBe(240);
     expect(report?.hours).toHaveLength(24);
-    expect(report?.months).toEqual([4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(report?.timeline).toEqual([4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     expect(report?.dayParts.find((part) => part.id === 'morning')?.plays).toBe(3);
     expect(report?.peakMonth).toEqual({ month: 1, plays: 4 });
     expect(report?.firstPlayAt).toBe(Date.parse('2026-01-01T03:00:00.000Z'));
@@ -197,5 +239,6 @@ describe('fromServerReport', () => {
   it('refuses what is not a report', () => {
     expect(fromServerReport(null)).toBeNull();
     expect(fromServerReport({ year: 2026 })).toBeNull();
+    expect(fromServerReport({ year: 'all', overview: {} })).toBeNull();
   });
 });

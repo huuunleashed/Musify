@@ -10,9 +10,12 @@ use regex::Regex;
 use rustypipe::{
     client::RustyPipe,
     error::{Error as PipeError, ExtractionError},
-    model::{ArtistItem, MusicItem, TrackItem, VideoItem, paginator::Paginator},
+    model::{
+        AlbumItem, ArtistId, ArtistItem, MusicItem, MusicPlaylistItem, TrackItem, VideoItem,
+        paginator::Paginator, richtext::ToPlaintext,
+    },
     param::{
-        Country,
+        Country, Language,
         search_filter::{ItemType, SearchFilter},
     },
 };
@@ -160,6 +163,112 @@ pub trait ListSource: Send + Sync {
     ) -> impl Future<Output = Result<SourceVideoList, Unavailable>> + Send;
 
     fn video(&self, id: &str) -> impl Future<Output = Result<SourceTrack, Unavailable>> + Send;
+}
+
+// --- Browsing: playlists, albums, moods and genres, charts ---------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CollectionKind {
+    Playlist,
+    Album,
+}
+
+/// A playlist or an album as a card: enough to show it and open it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceCollection {
+    pub id: String,
+    pub kind: CollectionKind,
+    pub name: String,
+    /// Who made it: the channel of a playlist, the artists of an album.
+    pub byline: Vec<String>,
+    pub thumbnail: Option<String>,
+    pub track_count: Option<u64>,
+    pub year: Option<u16>,
+}
+
+/// A playlist or album opened: its tracks, and others like it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceCollectionPage {
+    pub card: SourceCollection,
+    pub description: Option<String>,
+    pub tracks: Vec<SourceTrack>,
+    pub related: Vec<SourceCollection>,
+}
+
+/// A mood or a genre YouTube Music offers to browse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceGenre {
+    pub id: String,
+    pub name: String,
+    pub is_mood: bool,
+    /// 0xAARRGGBB.
+    pub color: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceGenrePage {
+    pub id: String,
+    pub name: String,
+    pub sections: Vec<(String, Vec<SourceCollection>)>,
+}
+
+/// One country's charts as YouTube Music shows them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceCharts {
+    pub top: Vec<SourceTrack>,
+    pub trending: Vec<SourceTrack>,
+    pub artists: Vec<SourceArtist>,
+    pub playlists: Vec<SourceCollection>,
+    /// ISO codes, upper case.
+    pub countries: Vec<String>,
+}
+
+fn from_playlist_item(item: MusicPlaylistItem) -> SourceCollection {
+    SourceCollection {
+        id: item.id,
+        kind: CollectionKind::Playlist,
+        name: item.name,
+        byline: item
+            .channel
+            .into_iter()
+            .map(|channel| channel.name)
+            .collect(),
+        thumbnail: item
+            .thumbnail
+            .into_iter()
+            .next_back()
+            .map(|thumb| thumb.url),
+        track_count: item.track_count,
+        year: None,
+    }
+}
+
+fn names(artists: Vec<ArtistId>) -> Vec<String> {
+    artists.into_iter().map(|artist| artist.name).collect()
+}
+
+fn from_album_item(item: AlbumItem) -> SourceCollection {
+    SourceCollection {
+        id: item.id,
+        kind: CollectionKind::Album,
+        name: item.name,
+        byline: names(item.artists),
+        thumbnail: item.cover.into_iter().next_back().map(|thumb| thumb.url),
+        track_count: None,
+        year: item.year,
+    }
+}
+
+/// A country code the source knows, from text such as "vn" or "US".
+fn country(code: &str) -> Option<Country> {
+    serde_json::from_value(serde_json::Value::String(code.trim().to_uppercase())).ok()
+}
+
+fn country_code(country: Country) -> Option<String> {
+    match serde_json::to_value(country).ok()? {
+        serde_json::Value::String(code) => Some(code),
+        _ => None,
+    }
 }
 
 /// The real client.
@@ -365,6 +474,221 @@ impl ListSource for YtMusic {
             .await
             .map_err(unavailable)?;
         Ok(from_track_item(details.track))
+    }
+}
+
+impl YtMusic {
+    pub async fn playlist_page(
+        &self,
+        id: &str,
+        limit: usize,
+    ) -> Result<SourceCollectionPage, Unavailable> {
+        let query = self.client.query();
+        let mut playlist = query.music_playlist(id).await.map_err(unavailable)?;
+        if playlist.tracks.items.len() < limit {
+            // A short first page is fine; only a failure of the first read is fatal.
+            let _ = playlist.tracks.extend_limit(&query, limit).await;
+        }
+        Ok(SourceCollectionPage {
+            card: SourceCollection {
+                id: playlist.id,
+                kind: CollectionKind::Playlist,
+                name: playlist.name,
+                byline: playlist
+                    .channel
+                    .into_iter()
+                    .map(|channel| channel.name)
+                    .collect(),
+                thumbnail: playlist
+                    .thumbnail
+                    .into_iter()
+                    .next_back()
+                    .map(|thumb| thumb.url),
+                track_count: playlist.track_count,
+                year: None,
+            },
+            description: playlist
+                .description
+                .map(|text| text.to_plaintext())
+                .filter(|text| !text.trim().is_empty()),
+            tracks: playlist
+                .tracks
+                .items
+                .into_iter()
+                .take(limit)
+                .map(from_track_item)
+                .collect(),
+            related: playlist
+                .related_playlists
+                .items
+                .into_iter()
+                .take(12)
+                .map(from_playlist_item)
+                .collect(),
+        })
+    }
+
+    pub async fn album_page(&self, id: &str) -> Result<SourceCollectionPage, Unavailable> {
+        let album = self
+            .client
+            .query()
+            .music_album(id)
+            .await
+            .map_err(unavailable)?;
+        let cover = album.cover.into_iter().next_back().map(|thumb| thumb.url);
+        let byline = names(album.artists);
+        Ok(SourceCollectionPage {
+            card: SourceCollection {
+                id: album.id,
+                kind: CollectionKind::Album,
+                name: album.name,
+                byline: byline.clone(),
+                thumbnail: cover.clone(),
+                track_count: Some(u64::from(album.track_count)),
+                year: album.year,
+            },
+            description: album
+                .description
+                .map(|text| text.to_plaintext())
+                .filter(|text| !text.trim().is_empty()),
+            // Album tracks list no cover of their own: they share the album's.
+            tracks: album
+                .tracks
+                .into_iter()
+                .map(|track| {
+                    let mut shaped = from_track_item(track);
+                    if shaped.thumbnail.is_none() {
+                        shaped.thumbnail.clone_from(&cover);
+                    }
+                    if shaped.artists.is_empty() {
+                        shaped.artists.clone_from(&byline);
+                    }
+                    shaped
+                })
+                .collect(),
+            related: album.variants.into_iter().map(from_album_item).collect(),
+        })
+    }
+
+    pub async fn search_playlists(&self, query: &str) -> Result<Vec<SourceCollection>, String> {
+        let found = self
+            .client
+            .query()
+            .music_search_playlists(query, false)
+            .await
+            .map_err(text_error)?;
+        Ok(found
+            .items
+            .items
+            .into_iter()
+            .map(from_playlist_item)
+            .collect())
+    }
+
+    pub async fn search_albums(&self, query: &str) -> Result<Vec<SourceCollection>, String> {
+        let found = self
+            .client
+            .query()
+            .music_search_albums(query)
+            .await
+            .map_err(text_error)?;
+        Ok(found.items.items.into_iter().map(from_album_item).collect())
+    }
+
+    pub async fn suggestions(&self, query: &str) -> Result<Vec<String>, String> {
+        let found = self
+            .client
+            .query()
+            .music_search_suggestion(query)
+            .await
+            .map_err(text_error)?;
+        Ok(found.terms)
+    }
+
+    pub async fn genres(&self) -> Result<Vec<SourceGenre>, String> {
+        let found = self
+            .client
+            .query()
+            // Mood and genre names read in Vietnamese, like the rest of the app.
+            .lang(Language::Vi)
+            .music_genres()
+            .await
+            .map_err(text_error)?;
+        Ok(found
+            .into_iter()
+            .map(|genre| SourceGenre {
+                id: genre.id,
+                name: genre.name,
+                is_mood: genre.is_mood,
+                color: genre.color,
+            })
+            .collect())
+    }
+
+    pub async fn genre(&self, id: &str) -> Result<SourceGenrePage, Unavailable> {
+        let genre = self
+            .client
+            .query()
+            .lang(Language::Vi)
+            .music_genre(id)
+            .await
+            .map_err(unavailable)?;
+        Ok(SourceGenrePage {
+            id: genre.id,
+            name: genre.name,
+            sections: genre
+                .sections
+                .into_iter()
+                .map(|section| {
+                    let lists: Vec<SourceCollection> = section
+                        .playlists
+                        .into_iter()
+                        .map(from_playlist_item)
+                        .collect();
+                    (section.name, lists)
+                })
+                .filter(|(_, lists)| !lists.is_empty())
+                .collect(),
+        })
+    }
+
+    /// Charts for `code` (ISO country), or the source's default when it does not know it.
+    pub async fn charts_overview(&self, code: &str) -> Result<SourceCharts, String> {
+        let charts = self
+            .client
+            .query()
+            .music_charts(country(code))
+            .await
+            .map_err(text_error)?;
+        Ok(SourceCharts {
+            top: charts.top_tracks.into_iter().map(from_track_item).collect(),
+            trending: charts
+                .trending_tracks
+                .into_iter()
+                .map(from_track_item)
+                .collect(),
+            artists: charts.artists.into_iter().map(from_artist_item).collect(),
+            playlists: charts
+                .playlists
+                .into_iter()
+                .map(from_playlist_item)
+                .collect(),
+            countries: charts
+                .available_countries
+                .into_iter()
+                .filter_map(country_code)
+                .collect(),
+        })
+    }
+
+    pub async fn new_albums(&self) -> Result<Vec<SourceCollection>, String> {
+        let found = self
+            .client
+            .query()
+            .music_new_albums()
+            .await
+            .map_err(text_error)?;
+        Ok(found.into_iter().map(from_album_item).collect())
     }
 }
 

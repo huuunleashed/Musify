@@ -11,6 +11,7 @@ import { matchesText } from '@/lib/format';
 import { shuffleUpcoming } from '@/player/queue';
 import { usePlayer } from '@/player/store';
 import { FavoriteButton, TrackRow } from '@/tracks/TrackRow';
+import { ChartsByCountry } from './ChartsByCountry';
 
 const UPDATED_FORMAT = new Intl.DateTimeFormat('vi-VN', {
   hour: '2-digit',
@@ -246,6 +247,8 @@ export default function ChartsPage() {
           </div>
         </div>
       )}
+
+      <ChartsByCountry />
     </Page>
   );
 }

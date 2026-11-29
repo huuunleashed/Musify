@@ -15,7 +15,7 @@
 import { create } from 'zustand';
 import { artworkSource } from '@/design/Artwork';
 import { toast } from '@/design/toast';
-import { api, ApiError, fetchRecommendations, type Track } from '@/lib/api';
+import { api, ApiError, fetchRecommendations, getAuthToken, type Track } from '@/lib/api';
 import { countsAsPlay } from '@/library/stats';
 import { usePlayStats } from '@/library/statsStore';
 import { useLibrary } from '@/library/store';
@@ -35,6 +35,9 @@ import {
 } from './queue';
 import { parseSession, serializeSession, SESSION_STORAGE_KEY } from './session';
 import { serverUrl } from '@/lib/server';
+import { resumeAudio } from './audioGraph';
+import { mayListen } from './gate';
+import { amplitudeFor, DEFAULT_VOLUME } from './volume';
 
 export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error';
 export { upcoming, type RepeatMode } from './queue';
@@ -111,7 +114,7 @@ interface PlayerState {
   /** Seconds. */
   position: number;
   duration: number;
-  /** 0–1. */
+  /** Slider position, 0–1. The element gets `amplitudeFor(volume)`. */
   volume: number;
   muted: boolean;
   shuffle: boolean;
@@ -120,6 +123,8 @@ interface PlayerState {
   autoplay: boolean;
   /** Epoch ms when playback will pause, or "track" for the end of this track. */
   sleep: number | 'track' | null;
+  /** Length of the running sleep timer in ms, for showing how much is left; 0 when none. */
+  sleepTotal: number;
   /** Whether the full-screen Now Playing view is open. */
   expanded: boolean;
   sharing: Sharing;
@@ -136,6 +141,10 @@ interface PlayerState {
   cycleRepeat: () => void;
   setAutoplay: (autoplay: boolean) => void;
   setSleep: (choice: SleepChoice | null) => void;
+  /** Adds minutes to a running sleep timer. */
+  extendSleep: (minutes: number) => void;
+  /** The audio element, made on first use. For the equalizer and visualisers. */
+  audioElement: () => HTMLAudioElement;
   playNext: (track: Track) => void;
   enqueue: (track: Track) => void;
   removeFromQueue: (id: string) => void;
@@ -163,6 +172,11 @@ const FALLBACK_ERROR = 'Không phát được bài này.';
 /** Past this point "previous" restarts the track instead of leaving it. */
 const RESTART_THRESHOLD_SECONDS = 3;
 const PREFS_KEY = 'musify.player.v1';
+/**
+ * Version 2: the slider follows a curve (`volume.ts`). Levels saved before it
+ * were on a straight line and mostly at 100 %, which was too loud; they reset once.
+ */
+const PREFS_VERSION = 2;
 const REPEAT_ORDER: RepeatMode[] = ['off', 'all', 'one'];
 /** How often the position is written to storage while playing. */
 const SESSION_SAVE_INTERVAL_SECONDS = 5;
@@ -177,7 +191,7 @@ interface Prefs {
 }
 
 const DEFAULT_PREFS: Prefs = {
-  volume: 1,
+  volume: DEFAULT_VOLUME,
   muted: false,
   shuffle: false,
   repeat: 'off',
@@ -190,9 +204,10 @@ function loadPrefs(): Prefs {
       Record<keyof Prefs, unknown>
     > | null;
     if (!raw) return DEFAULT_PREFS;
+    const current = (raw as { version?: unknown }).version === PREFS_VERSION;
     return {
       volume:
-        typeof raw.volume === 'number' && raw.volume >= 0 && raw.volume <= 1
+        current && typeof raw.volume === 'number' && raw.volume >= 0 && raw.volume <= 1
           ? raw.volume
           : DEFAULT_PREFS.volume,
       muted: raw.muted === true,
@@ -236,7 +251,15 @@ let recovered: string | null = null;
 /** Track id the server has already been asked to fetch ahead of its turn. */
 let warmed: string | null = null;
 
-const streamUrl = (track: Track) => serverUrl(`/api/stream/${encodeURIComponent(track.id)}`);
+/**
+ * Where the element fetches a track. It cannot send headers, so the session
+ * rides in the query (`t`); the server never logs query strings.
+ */
+const streamUrl = (track: Track) => {
+  const token = getAuthToken();
+  const path = `/api/stream/${encodeURIComponent(track.id)}`;
+  return serverUrl(token ? `${path}?t=${encodeURIComponent(token)}` : path);
+};
 /** Position at the last session write, to space the writes out. */
 let lastSavedPosition = -1;
 let sleepTimer: number | undefined;
@@ -249,7 +272,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
     try {
       window.localStorage.setItem(
         PREFS_KEY,
-        JSON.stringify({ volume, muted, shuffle, repeat, autoplay }),
+        JSON.stringify({ version: PREFS_VERSION, volume, muted, shuffle, repeat, autoplay }),
       );
     } catch {
       // Storage blocked: preferences last for this session only.
@@ -322,7 +345,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
     wantsPlayback = false;
     audio?.pause();
     window.clearTimeout(sleepTimer);
-    set({ sleep: null, status: get().current ? 'paused' : 'idle' });
+    set({ sleep: null, sleepTotal: 0, status: get().current ? 'paused' : 'idle' });
     toast('Đã dừng phát theo hẹn giờ');
     notify('state');
   };
@@ -330,8 +353,11 @@ export const usePlayer = create<PlayerState>((set, get) => {
   const element = () => {
     if (audio) return audio;
     audio = new Audio();
+    // CORS mode, so the equalizer can read the samples when the server is on
+    // another site (Pages): without it a Web Audio graph only hears silence.
+    audio.crossOrigin = 'anonymous';
     audio.preload = 'auto';
-    audio.volume = get().volume;
+    audio.volume = amplitudeFor(get().volume);
     audio.muted = get().muted;
     const el = audio;
 
@@ -464,6 +490,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
     });
     announce(track);
     wantsPlayback = autoplay;
+    if (autoplay) resumeAudio();
     loads += 1;
     const load = loads;
     if (localAudio?.has(track.id)) {
@@ -567,11 +594,12 @@ export const usePlayer = create<PlayerState>((set, get) => {
     duration: restored?.current.duration ?? 0,
     ...loadPrefs(),
     sleep: null,
+    sleepTotal: 0,
     expanded: false,
     sharing: 'off',
 
     play: (track, queue) => {
-      if (link?.intercept('play')) return;
+      if (!mayListen() || link?.intercept('play')) return;
       if (queue) {
         // A fresh queue: keep the given order for un-shuffling, shuffle the rest if asked.
         unshuffled = get().shuffle ? queue : null;
@@ -584,7 +612,10 @@ export const usePlayer = create<PlayerState>((set, get) => {
 
     toggle: () => {
       const { current, status, position } = get();
-      if (!current || link?.intercept('toggle')) return;
+      if (!current) return;
+      // Pausing is always allowed; starting needs the gate.
+      if (status !== 'playing' && status !== 'loading' && !mayListen()) return;
+      if (link?.intercept('toggle')) return;
       const el = element();
       // Nothing loaded yet (restored session) or the last attempt failed: load afresh.
       if (status === 'error' || !el.src) {
@@ -592,6 +623,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
         return;
       }
       wantsPlayback = el.paused;
+      resumeAudio();
       if (el.paused) el.play().catch(onPlayRejected);
       else el.pause();
       notify('state');
@@ -618,7 +650,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
     setVolume: (volume) => {
       const clamped = Math.max(0, Math.min(1, volume));
       const el = element();
-      el.volume = clamped;
+      el.volume = amplitudeFor(clamped);
       el.muted = false;
       set({ volume: clamped, muted: false });
       savePrefs();
@@ -661,13 +693,24 @@ export const usePlayer = create<PlayerState>((set, get) => {
     setSleep: (choice) => {
       window.clearTimeout(sleepTimer);
       if (choice === null || choice === 'track') {
-        set({ sleep: choice });
+        set({ sleep: choice, sleepTotal: 0 });
         return;
       }
       const milliseconds = choice * 60_000;
       sleepTimer = window.setTimeout(pauseForSleep, milliseconds);
-      set({ sleep: Date.now() + milliseconds });
+      set({ sleep: Date.now() + milliseconds, sleepTotal: milliseconds });
     },
+
+    extendSleep: (minutes) => {
+      const { sleep, sleepTotal } = get();
+      if (typeof sleep !== 'number') return;
+      const until = sleep + minutes * 60_000;
+      window.clearTimeout(sleepTimer);
+      sleepTimer = window.setTimeout(pauseForSleep, Math.max(0, until - Date.now()));
+      set({ sleep: until, sleepTotal: sleepTotal + minutes * 60_000 });
+    },
+
+    audioElement: () => element(),
 
     playNext: (track) => {
       const { current, queue } = get();

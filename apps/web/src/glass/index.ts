@@ -17,3 +17,12 @@ export {
   type GlassMode,
   type GlassSettings,
 } from './mode';
+export {
+  addLightnessSource,
+  canvasLightness,
+  gridAt,
+  lightnessGrid,
+  parseColor,
+  scheduleContrast,
+  type LightnessSource,
+} from './contrast';

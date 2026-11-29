@@ -44,7 +44,7 @@ export function NavBar() {
       as="nav"
       aria-label="Điều hướng chính"
       data-behind-sheet
-      data-chill-hide
+      data-relax-hide
       className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 z-40 flex max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-0.5 rounded-full p-1.5 md:bottom-auto md:top-4 md:gap-1"
     >
       <span className="font-display hidden pl-4 pr-3 text-lg font-bold md:block">Musify</span>

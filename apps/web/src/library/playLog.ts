@@ -2,7 +2,7 @@
  * Every counted play on this device, with its time (IndexedDB `musify-plays`).
  *
  * The statistics in `stats.ts` keep one row per track: enough for "most
- * played", not for "when". Wrap-Up needs the when (time of day, months,
+ * played", not for "when". Conclude needs the when (time of day, months,
  * streaks), so each play is also written here. Two stores: `plays` holds
  * `{ id, at }` rows, `tracks` the latest name and picture of each track, so the
  * log does not repeat them thousands of times.
@@ -125,7 +125,7 @@ export async function logPlay(track: Track, at: number): Promise<void> {
     // Counting on every write would cost more than the check is worth.
     if (writes % 500 === 1) await prune(db);
   } catch {
-    // Storage blocked or full: this play is not in Wrap-Up, nothing else changes.
+    // Storage blocked or full: this play is not in Conclude, nothing else changes.
   }
 }
 

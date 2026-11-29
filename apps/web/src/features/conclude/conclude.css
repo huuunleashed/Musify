@@ -1,0 +1,233 @@
+/*
+ * Musify Conclude (features/conclude). Loaded with the page. A deck of glass
+ * cards in 3D over two lights that take each card's colours; unlayered, so it
+ * wins over the glass material's own positioning.
+ */
+
+.conclude-stage {
+  --deck-top: calc(max(0.75rem, env(safe-area-inset-top)) + 4.25rem);
+  /* The phone's tab bar and the player above it. */
+  --deck-bottom: calc(max(0.75rem, env(safe-area-inset-bottom)) + 12.5rem);
+  position: relative;
+  height: 100dvh;
+  overflow: hidden;
+  touch-action: pan-y pinch-zoom;
+}
+@media (min-width: 48rem) {
+  .conclude-stage {
+    --deck-top: 9.5rem;
+    --deck-bottom: 8.5rem;
+  }
+}
+.conclude-stage[data-dragging] {
+  user-select: none;
+}
+
+.conclude-orbs {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+/* Soft lights drawn as gradients: a blur filter this size would cost every frame. */
+.conclude-orbs span {
+  --light: var(--c1);
+  position: absolute;
+  width: 70vmax;
+  height: 70vmax;
+  border-radius: 9999px;
+  background: radial-gradient(closest-side, var(--light), transparent);
+  opacity: 0.6;
+  animation: conclude-drift 18s ease-in-out infinite alternate;
+}
+.conclude-orbs span:nth-child(1) {
+  left: -20vmax;
+  top: -16vmax;
+}
+.conclude-orbs span:nth-child(2) {
+  --light: var(--c2);
+  right: -24vmax;
+  bottom: -26vmax;
+  animation-duration: 23s;
+  animation-direction: alternate-reverse;
+}
+.conclude-orbs span:nth-child(3) {
+  --light: color-mix(in oklch, var(--c1) 50%, var(--c2));
+  left: 30%;
+  top: 26%;
+  width: 42vmax;
+  height: 42vmax;
+  opacity: 0.45;
+  animation-duration: 29s;
+}
+@keyframes conclude-drift {
+  to {
+    translate: 9vmax 6vmax;
+    scale: 1.15;
+  }
+}
+
+.conclude-bar {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(var(--deck-top) - 3.75rem);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding-inline: var(--gutter);
+}
+
+.conclude-deck {
+  position: absolute;
+  inset-inline: 0;
+  top: var(--deck-top);
+  bottom: var(--deck-bottom);
+  perspective: 1800px;
+}
+
+.conclude-card {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(calc(100% - 2rem), 68rem);
+  height: min(100%, 44rem);
+  border-radius: 2.5rem;
+  container-type: size;
+  cursor: pointer;
+  transition: transform 720ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.conclude-card[data-active] {
+  cursor: auto;
+}
+.conclude-stage[data-dragging] .conclude-card {
+  transition: none;
+}
+.conclude-card-body {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.conclude-card-loading {
+  background: var(--wash);
+  animation: pulse 2s ease-in-out infinite;
+}
+
+/*
+ * Only the front card is a lens. Those beside it are turned away and half
+ * hidden: a flat tint looks the same there, and keeps the page smooth.
+ */
+.conclude-card:not([data-active]) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: color-mix(in oklch, var(--canvas) 55%, transparent);
+}
+
+.conclude-eyebrow {
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.conclude-chip {
+  border-radius: 9999px;
+  padding: 0.4rem 0.95rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  background: color-mix(in oklch, var(--accent) 24%, transparent);
+}
+.conclude-tile {
+  border-radius: 1.5rem;
+  padding: 1rem 1.25rem;
+  background: var(--wash);
+}
+.conclude-hint svg {
+  animation: conclude-nudge 1.6s ease-in-out infinite;
+}
+@keyframes conclude-nudge {
+  50% {
+    translate: 6px 0;
+  }
+}
+
+/* Bars grow when their card comes to the front. */
+.conclude-rise {
+  height: calc(var(--v, 0) * 100%);
+  transform: scaleY(0);
+  transform-origin: bottom;
+  transition: transform 900ms var(--ease-out-soft) calc(var(--i, 0) * 25ms);
+}
+.conclude-card[data-active] .conclude-rise {
+  transform: scaleY(1);
+}
+.conclude-grow {
+  transform: scaleX(0);
+  transition: transform 1000ms var(--ease-out-soft) calc(var(--i, 0) * 80ms);
+}
+.conclude-card[data-active] .conclude-grow {
+  transform: scaleX(var(--v, 0));
+}
+
+.conclude-arrow {
+  position: absolute;
+  top: calc(var(--deck-top) + (100% - var(--deck-top) - var(--deck-bottom)) / 2);
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  translate: 0 -50%;
+  border-radius: 9999px;
+  background: var(--wash-strong);
+  color: var(--ink);
+  transition: background-color 150ms ease;
+}
+.conclude-arrow:hover {
+  background: var(--wash);
+}
+.conclude-arrow:disabled {
+  opacity: 0.3;
+}
+@media (max-width: 47.99rem) {
+  .conclude-arrow {
+    display: none;
+  }
+}
+
+.conclude-dots {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--deck-bottom) - 2.5rem);
+  z-index: 20;
+  display: flex;
+  translate: -50% 0;
+}
+.conclude-dots button {
+  display: grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.75rem;
+}
+.conclude-dots button::before {
+  content: '';
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 9999px;
+  background: var(--ink-3);
+  transition:
+    width 300ms var(--ease-out-soft),
+    background-color 300ms ease;
+}
+.conclude-dots button[aria-current]::before {
+  width: 1.1rem;
+  background: var(--ink);
+}
+
+html[data-motion='reduced'] :is(.conclude-orbs span, .conclude-hint svg) {
+  animation: none;
+}
+html[data-motion='reduced'] :is(.conclude-card, .conclude-rise, .conclude-grow) {
+  transition: none;
+}

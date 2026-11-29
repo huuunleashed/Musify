@@ -1,5 +1,5 @@
 //! The admin area: listening figures, accounts and sign-up requests,
-//! announcements, Wrap-Up, and how the server itself is doing.
+//! announcements, Conclude, and how the server itself is doing.
 //!
 //! Every route takes an `AdminCaller`: an open session of an account whose
 //! role is admin, checked against the database on each request.
@@ -20,9 +20,9 @@ use super::me::avatar_url;
 use crate::{
     AppState,
     accounts::{
-        AdminCaller, clock, hash_new_password,
+        AdminCaller, clock, conclude, hash_new_password,
         model::{self, Role, Status, User},
-        notices, store, wrapup,
+        notices, store,
     },
     error::{ApiError, ApiResult},
     extract::JsonBody,
@@ -575,7 +575,7 @@ pub async fn delete_announcement(
     Ok(Json(json!({ "ok": true })))
 }
 
-// --- Wrap-Up -------------------------------------------------------------------
+// --- Conclude -------------------------------------------------------------------
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -584,12 +584,12 @@ pub struct PreviewQuery {
     user_id: Option<String>,
 }
 
-pub async fn wrap_up_preview(
+pub async fn conclude_preview(
     State(state): State<AppState>,
     AdminCaller(admin): AdminCaller,
     Query(query): Query<PreviewQuery>,
 ) -> ApiResult<Json<Value>> {
-    let period = wrapup::Period::parse(query.year.as_deref());
+    let period = conclude::Period::parse(query.year.as_deref());
     let wanted = query
         .user_id
         .filter(|id| !id.is_empty() && id != "me" && id != "all");
@@ -630,8 +630,8 @@ pub async fn wrap_up_preview(
     let name = selected.display_name();
     let email = selected.email.clone().unwrap_or_default();
     let avatar = avatar_url(&selected.id, avatars.get(&selected.id).copied());
-    let report = wrapup::report(
-        &wrapup::Listener {
+    let report = conclude::report(
+        &conclude::Listener {
             id: &selected.id,
             name: &name,
             email: &email,
@@ -647,17 +647,17 @@ pub async fn wrap_up_preview(
 
 #[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
-pub struct WrapUpSend {
+pub struct ConcludeSend {
     year: Value,
     target_user_id: Option<String>,
 }
 
-pub async fn wrap_up_send(
+pub async fn conclude_send(
     State(state): State<AppState>,
     AdminCaller(admin): AdminCaller,
-    JsonBody(input): JsonBody<WrapUpSend>,
+    JsonBody(input): JsonBody<ConcludeSend>,
 ) -> ApiResult<Response> {
-    let period = wrapup::Period::from_json(&input.year);
+    let period = conclude::Period::from_json(&input.year);
     let target = input
         .target_user_id
         .filter(|id| !id.is_empty() && id != "all");
@@ -673,7 +673,7 @@ pub async fn wrap_up_send(
                 .collect();
             if recipients.is_empty() {
                 return Ok(Err(ApiError::not_found(
-                    "Không tìm thấy người dùng hợp lệ để gửi Wrap-Up.",
+                    "Không tìm thấy người dùng hợp lệ để gửi Conclude.",
                 )));
             }
             let transaction = c.transaction()?;
@@ -681,7 +681,7 @@ pub async fn wrap_up_send(
             let now = clock::now_ms();
             for user in recipients {
                 let plays = store::plays_of(&transaction, &user.id)?;
-                let summary = wrapup::summary(&user.display_name(), &plays, period);
+                let summary = conclude::summary(&user.display_name(), &plays, period);
                 store::insert_announcement(
                     &transaction,
                     &store::Announcement {
@@ -731,6 +731,33 @@ pub async fn server_health(State(state): State<AppState>, _: AdminCaller) -> Jso
         .ok()
         .filter(|value| value.get("totalRooms").is_some());
     Json(state.monitor.report(rooms))
+}
+
+fn settings_json(state: &AppState) -> Json<Value> {
+    Json(json!({ "listenRequiresAccount": state.accounts.listening_needs_account() }))
+}
+
+/// `GET /api/admin/settings`: switches that change how the server treats everyone.
+pub async fn settings(State(state): State<AppState>, _: AdminCaller) -> Json<Value> {
+    settings_json(&state)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SettingsChange {
+    listen_requires_account: Option<bool>,
+}
+
+/// `PATCH /api/admin/settings`.
+pub async fn update_settings(
+    State(state): State<AppState>,
+    _: AdminCaller,
+    JsonBody(change): JsonBody<SettingsChange>,
+) -> ApiResult<Json<Value>> {
+    if let Some(on) = change.listen_requires_account {
+        state.accounts.set_listening_needs_account(on).await?;
+    }
+    Ok(settings_json(&state))
 }
 
 /// `GET /api/admin/audio`: the cache on disk, downloads in flight, yt-dlp.

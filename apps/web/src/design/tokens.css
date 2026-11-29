@@ -78,27 +78,23 @@ html[data-reveal] .wallpaper-image {
 }
 
 /*
- * Chill mode (design/chill.ts). Unlayered, so it wins over the display and
- * position utilities on what it hides. With the nav gone, the dock comes down
- * to where the nav was on a phone; the pointer hides while nothing moves.
+ * Relax mode (design/relax.ts). Unlayered, so it wins over the display
+ * utilities on what it hides. The page, the navigation and the dock step aside
+ * for the widgets; the pointer hides while nothing moves.
  */
-html[data-chill] [data-chill-hide] {
+html[data-relax] [data-relax-hide],
+html[data-relax] .player-dock {
   display: none;
 }
-html[data-chill] .player-dock {
-  bottom: max(0.75rem, env(safe-area-inset-bottom));
+html[data-relax] {
+  overflow: hidden;
 }
-@media (min-width: 48rem) {
-  html[data-chill] .player-dock {
-    bottom: 1.5rem;
-  }
-}
-html[data-chill-idle],
-html[data-chill-idle] * {
+html[data-relax-idle],
+html[data-relax-idle] * {
   cursor: none !important;
 }
 /* No page text to keep readable: the wallpaper shows nearly as it is. */
-html[data-chill] .wallpaper-scrim {
+html[data-relax] .wallpaper-scrim {
   background: color-mix(
     in oklch,
     var(--canvas) calc(min(var(--wallpaper-dim, 0.45), 0.15) * 100%),
@@ -221,35 +217,124 @@ html[data-chill] .wallpaper-scrim {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .track-row,
-  .eq-bars > span {
-    animation: none;
-  }
+/* `data-motion` follows the listener's setting, which follows the system by default. */
+html[data-motion='reduced'] :is(.track-row, .eq-bars > span) {
+  animation: none;
 }
 
 @layer components {
   /* Full-screen player: an opaque sheet lit from behind by the artwork's colours. */
   .now-playing {
-    background:
-      radial-gradient(
-        90% 60% at 15% 0%,
-        color-mix(in oklch, var(--art-1) 46%, transparent),
-        transparent 70%
-      ),
-      radial-gradient(
-        80% 60% at 100% 20%,
-        color-mix(in oklch, var(--art-2) 38%, transparent),
-        transparent 70%
-      ),
-      radial-gradient(
-        90% 70% at 50% 110%,
-        color-mix(in oklch, var(--art-3) 30%, transparent),
-        transparent 70%
-      ),
-      var(--canvas);
+    background: var(--canvas);
   }
 
+  /*
+   * What lights it (PlayerBackdrop.tsx): five blobs of the artwork's colours that
+   * drift and swell (aurora), a slow swirl under them (flow), the music's own
+   * energy (pulse: scale is set per frame), or nothing moving (still).
+   * --np-speed and --np-strength are the listener's tempo and strength.
+   */
+  .np-backdrop {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .np-blob {
+    position: absolute;
+    width: 72vmax;
+    height: 72vmax;
+    border-radius: 50%;
+    background: radial-gradient(closest-side, var(--blob), transparent);
+    opacity: calc(var(--np-strength, 0.8) * var(--weight, 0.7));
+    will-change: translate, scale;
+    transition: scale 180ms ease-out;
+    --drift: 22s;
+    --swell: 7s;
+  }
+  .np-blob:nth-child(1 of .np-blob) {
+    --blob: var(--art-1);
+    --weight: 0.85;
+    top: -30vmax;
+    left: -24vmax;
+  }
+  .np-blob:nth-child(2 of .np-blob) {
+    --blob: var(--art-2);
+    --weight: 0.7;
+    top: -26vmax;
+    right: -28vmax;
+    --drift: 27s;
+    --swell: 9s;
+    animation-delay:
+      -11s,
+      -3s;
+  }
+  .np-blob:nth-child(3 of .np-blob) {
+    --blob: var(--art-3);
+    --weight: 0.6;
+    bottom: -38vmax;
+    left: -6vmax;
+    --drift: 31s;
+    --swell: 6s;
+    animation-delay:
+      -19s,
+      -2s;
+  }
+  .np-blob:nth-child(4 of .np-blob) {
+    --blob: var(--art-4);
+    --weight: 0.55;
+    bottom: -34vmax;
+    right: -18vmax;
+    --drift: 25s;
+    --swell: 8s;
+    animation-delay:
+      -6s,
+      -5s;
+  }
+  .np-blob:nth-child(5 of .np-blob) {
+    --blob: var(--art-2);
+    --weight: 0.4;
+    top: 20vh;
+    left: 25vw;
+    width: 50vmax;
+    height: 50vmax;
+    --drift: 35s;
+    --swell: 10s;
+    animation-delay:
+      -14s,
+      -7s;
+  }
+  .np-backdrop[data-style='aurora'] .np-blob {
+    animation:
+      np-drift calc(var(--drift) / var(--np-speed, 1)) ease-in-out infinite alternate,
+      np-swell calc(var(--swell) / var(--np-speed, 1)) ease-in-out infinite alternate;
+  }
+  .np-backdrop[data-style='flow'] .np-blob,
+  .np-backdrop[data-style='pulse'] .np-blob {
+    animation: np-drift calc(var(--drift) / var(--np-speed, 1)) ease-in-out infinite alternate;
+  }
+  .np-backdrop[data-style='flow'] .np-blob {
+    --weight: 0.35;
+  }
+  .np-swirl {
+    position: absolute;
+    inset: -60%;
+    background: conic-gradient(
+      from 0deg,
+      var(--art-1),
+      var(--art-2),
+      var(--art-3),
+      var(--art-4),
+      var(--art-1)
+    );
+    filter: blur(80px) saturate(1.25);
+    opacity: calc(var(--np-strength, 0.8) * 0.55);
+    animation: np-spin calc(48s / var(--np-speed, 1)) linear infinite;
+    will-change: rotate;
+  }
+  html[data-tone='light'] .np-swirl {
+    opacity: calc(var(--np-strength, 0.8) * 0.42);
+  }
   /* Seek bar. --fill is the played fraction, set inline. */
   .scrubber {
     appearance: none;
@@ -306,6 +391,49 @@ html[data-chill] .wallpaper-scrim {
 }
 
 @layer components {
+  /*
+   * Mood and genre tiles (tracks/GenreChips.tsx). Each tile is a pane of glass
+   * with its colour lit behind the top corner, clear of the label; the rim bends
+   * the light. On hover the light swells and slides under the pane.
+   */
+  .genre-light {
+    position: absolute;
+    inset: -18% -4% 34% 44%;
+    border-radius: 9999px;
+    background: radial-gradient(
+      closest-side,
+      var(--genre) 0%,
+      color-mix(in oklch, var(--genre) 55%, transparent) 50%,
+      transparent 100%
+    );
+    opacity: 0.8;
+    pointer-events: none;
+    transition:
+      translate 600ms var(--ease-out-soft),
+      scale 600ms var(--ease-out-soft),
+      opacity 300ms ease;
+  }
+  .genre-tile:hover .genre-light,
+  .genre-tile:focus-within .genre-light {
+    translate: -38% 18%;
+    scale: 1.45 1.25;
+    opacity: 1;
+  }
+  .genre-arrow {
+    opacity: 0;
+    translate: -4px 4px;
+    transition:
+      opacity 200ms ease,
+      translate 300ms var(--ease-out-soft);
+  }
+  .genre-tile:hover .genre-arrow,
+  .genre-tile:focus-within .genre-arrow {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@layer components {
   .toast {
     animation: toast-in 260ms var(--ease-spring) backwards;
   }
@@ -329,7 +457,7 @@ html[data-chill] .wallpaper-scrim {
   /* Modal dialogs: the page dims and softens behind; the panel springs in. */
   .dialog::backdrop {
     background: oklch(0 0 0 / 0.45);
-    backdrop-filter: blur(6px);
+    backdrop-filter: blur(2px);
   }
   .dialog[open] {
     animation: dialog-in 320ms var(--ease-spring) backwards;
@@ -370,14 +498,9 @@ html[data-chill] .wallpaper-scrim {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .toast,
-  .lyric-line,
-  .dialog[open],
-  .dialog[open]::backdrop {
-    animation: none;
-    transition: none;
-  }
+html[data-motion='reduced'] :is(.toast, .lyric-line, .dialog[open], .dialog[open]::backdrop) {
+  animation: none;
+  transition: none;
 }
 
 /*
@@ -386,4 +509,26 @@ html[data-chill] .wallpaper-scrim {
  */
 .maintenance-banner + main {
   padding-top: 2rem;
+}
+
+@keyframes np-drift {
+  from {
+    translate: -6vmax -4vmax;
+  }
+  to {
+    translate: 10vmax 8vmax;
+  }
+}
+@keyframes np-swell {
+  from {
+    scale: 0.85;
+  }
+  to {
+    scale: 1.35;
+  }
+}
+@keyframes np-spin {
+  to {
+    rotate: 1turn;
+  }
 }

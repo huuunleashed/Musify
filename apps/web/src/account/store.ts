@@ -13,9 +13,11 @@
 import { create } from 'zustand';
 import { api, ApiError, getAuthToken, setAuthToken, setSessionRefresher } from '@/lib/api';
 import { SERVER_CREDENTIALS } from '@/lib/server';
+import { setListenGate } from '@/player/gate';
 import { onPlayed } from '@/player/store';
 import { compressAvatar, pictureUrl } from './avatar';
 import { parseUser, type AccountUser, type RegistrationInput } from './model';
+import { useServerOptions } from './serverOptions';
 
 export type SessionStatus = 'restoring' | 'signed-out' | 'signed-in';
 
@@ -242,6 +244,13 @@ export const useAccount = create<AccountState>((set, get) => {
 // the first request it is refused for.
 setSessionRefresher(() => useAccount.getState().renew());
 
+// While the session is still being restored, let play through: the server has the
+// final say, and refusing a listener who is about to be signed in would be wrong.
+setListenGate(() => {
+  const { status } = useAccount.getState();
+  return status !== 'signed-out' || !useServerOptions.getState().listenRequiresAccount;
+});
+
 // The server's listening statistics are built from these. Losing one to a network
 // error is not worth a retry queue.
 onPlayed((track) => {
@@ -249,7 +258,7 @@ onPlayed((track) => {
   void api('/stats/play', {
     method: 'POST',
     headers: JSON_BODY,
-    // Names go too, so the server's summaries (Wrap-Up, admin) read as songs, not ids.
+    // Names go too, so the server's summaries (Conclude, admin) read as songs, not ids.
     body: JSON.stringify({
       trackId: track.id,
       duration: track.duration ?? 0,

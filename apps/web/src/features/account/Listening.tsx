@@ -60,11 +60,11 @@ export function Listening({ signedIn }: { signedIn: boolean }) {
           Thói quen nghe
         </h2>
         <Link
-          to="/wrap-up"
+          to="/conclude"
           className="inline-flex min-h-10 items-center gap-2 rounded-full bg-wash px-4 text-sm font-semibold transition-colors hover:bg-wash-strong"
         >
           <Gift aria-hidden="true" className="size-4" />
-          Xem Wrap-Up
+          Xem Musify Conclude
         </Link>
       </div>
       {summary.plays === 0 ? (
@@ -120,7 +120,7 @@ export function Listening({ signedIn }: { signedIn: boolean }) {
           <p className="mt-8 text-sm text-ink-3">
             Đếm trên thiết bị này{summary.since ? ` từ ${DAY.format(summary.since)}` : ''}.
             {signedIn &&
-              ' Khi bạn đăng nhập, mỗi lượt nghe (tên bài, nghệ sĩ và độ dài) cũng được ghi trên máy chủ để quản trị viên xem thống kê chung và gửi Wrap-Up cuối năm.'}
+              ' Khi bạn đăng nhập, mỗi lượt nghe (tên bài, nghệ sĩ và độ dài) cũng được ghi trên máy chủ để quản trị viên xem thống kê chung, và để Musify Conclude của bạn gộp được mọi thiết bị.'}
           </p>
           <button
             type="button"

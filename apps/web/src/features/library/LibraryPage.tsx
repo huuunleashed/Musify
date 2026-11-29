@@ -14,6 +14,7 @@ import type { Playlist } from '@/library/model';
 import { useLibrary } from '@/library/store';
 import { usePlayer } from '@/player/store';
 import { SendListToRoom } from '@/rooms/SendListToRoom';
+import { TrackListView } from '@/tracks/TrackListView';
 import { TrackRow } from '@/tracks/TrackRow';
 import { ImportPlaylist } from './ImportPlaylist';
 
@@ -183,7 +184,6 @@ function Downloads() {
               ` · máy còn cho phép ${formatBytes(Math.max(0, quota - usage))}`}
           </p>
           <div className="mt-4 flex flex-wrap items-center gap-3">
-            <PlayAll tracks={tracks} />
             {confirming ? (
               <span
                 role="group"
@@ -219,11 +219,13 @@ function Downloads() {
               </button>
             )}
           </div>
-          <ol className="track-grid mt-6">
-            {tracks.map((track, index) => (
-              <TrackRow key={track.id} track={track} list={tracks} index={index} />
-            ))}
-          </ol>
+          <TrackListView
+            name="downloads"
+            tracks={tracks}
+            storedNewestFirst
+            savedFilter={false}
+            actions={(shown) => <PlayAll tracks={shown} />}
+          />
         </>
       )}
     </>
@@ -241,18 +243,18 @@ function Favorites() {
     );
   }
   return (
-    <>
-      <div className="mt-6 flex flex-wrap items-center gap-3">
-        <PlayAll tracks={favorites} />
-        <DownloadAll tracks={favorites} />
-        <SendListToRoom tracks={favorites} name="Yêu thích" />
-      </div>
-      <ol className="track-grid mt-6">
-        {favorites.map((track, index) => (
-          <TrackRow key={track.id} track={track} list={favorites} index={index} />
-        ))}
-      </ol>
-    </>
+    <TrackListView
+      name="favorites"
+      tracks={favorites}
+      storedNewestFirst
+      actions={(shown) => (
+        <>
+          <PlayAll tracks={shown} />
+          <DownloadAll tracks={favorites} />
+          <SendListToRoom tracks={shown} name="Yêu thích" />
+        </>
+      )}
+    />
   );
 }
 
@@ -544,30 +546,25 @@ export function PlaylistPage() {
               }
             />
           ) : (
-            <ol className="track-grid mt-6 lg:mt-0">
-              {playlist.tracks.map((track, index) => (
-                <TrackRow
-                  key={track.id}
-                  track={track}
-                  list={playlist.tracks}
-                  index={index}
-                  lead={index + 1}
-                  menuExtra={(close) => (
-                    <MenuItem
-                      danger
-                      icon={<Trash2 className="size-4" />}
-                      onSelect={() => {
-                        removeFromPlaylist(playlist.id, track.id);
-                        toast('Đã xóa khỏi playlist');
-                        close();
-                      }}
-                    >
-                      Xóa khỏi playlist này
-                    </MenuItem>
-                  )}
-                />
-              ))}
-            </ol>
+            <TrackListView
+              name="playlist"
+              tracks={playlist.tracks}
+              storedNewestFirst={false}
+              className="lg:-mt-6"
+              menuExtra={(track) => (close) => (
+                <MenuItem
+                  danger
+                  icon={<Trash2 className="size-4" />}
+                  onSelect={() => {
+                    removeFromPlaylist(playlist.id, track.id);
+                    toast('Đã xóa khỏi playlist');
+                    close();
+                  }}
+                >
+                  Xóa khỏi playlist này
+                </MenuItem>
+              )}
+            />
           )}
         </div>
       </div>

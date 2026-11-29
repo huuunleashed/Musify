@@ -1,0 +1,78 @@
+/*
+ * Relax mode's widgets (features/relax). Loaded with the mode. Unlayered, so
+ * these win over utilities set inside the widgets (the lyrics' own sizes).
+ */
+
+/* A widget without glass sits straight on the backdrop: a soft shadow keeps it legible. */
+.relax-bare {
+  text-shadow: 0 1px 14px color-mix(in oklch, var(--canvas) 75%, transparent);
+}
+.relax[data-editing] .relax-bare {
+  background: color-mix(in oklch, var(--canvas) 22%, transparent);
+}
+
+.relax-lifted {
+  box-shadow: 0 28px 70px -24px rgb(0 0 0 / 0.55);
+}
+
+.relax-cell {
+  border-radius: 1rem;
+  border: 1px dashed color-mix(in oklch, var(--ink) 18%, transparent);
+  pointer-events: none;
+}
+
+.relax-ghost {
+  z-index: 4;
+  border-radius: 1.75rem;
+  border: 2px solid var(--accent);
+  background: color-mix(in oklch, var(--accent) 18%, transparent);
+  pointer-events: none;
+}
+.relax-ghost[data-ok='false'] {
+  border-color: var(--danger);
+  background: color-mix(in oklch, var(--danger) 16%, transparent);
+}
+
+.relax-edit {
+  outline: 2px dashed color-mix(in oklch, var(--ink) 42%, transparent);
+  outline-offset: -2px;
+}
+.relax-edit:focus-within {
+  outline: 2px solid var(--accent);
+}
+
+/* The resize grip: an L in the corner, like a window's. */
+.relax-resize::after {
+  content: '';
+  position: absolute;
+  right: 9px;
+  bottom: 9px;
+  width: 12px;
+  height: 12px;
+  border-right: 3px solid var(--ink);
+  border-bottom: 3px solid var(--ink);
+  border-bottom-right-radius: 6px;
+  opacity: 0.75;
+}
+
+/* Lyrics sized to their widget, and padded so the first and last lines reach the middle. */
+.relax-lyrics ol {
+  padding-block: var(--relax-lyrics-pad, 40%);
+}
+.relax-lyrics .lyric-line {
+  font-size: 1em;
+}
+.relax-lyrics > p {
+  font-size: 0.7em;
+}
+
+.breathe-circle {
+  scale: 0.55;
+  background: radial-gradient(
+    circle at 35% 30%,
+    color-mix(in oklch, var(--art-1, var(--accent)) 75%, white 25%),
+    color-mix(in oklch, var(--art-2, var(--accent)) 70%, transparent) 72%
+  );
+  box-shadow: 0 0 70px color-mix(in oklch, var(--art-1, var(--accent)) 45%, transparent);
+  opacity: 0.85;
+}

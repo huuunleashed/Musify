@@ -35,6 +35,8 @@ use crate::{
 pub struct StreamQuery {
     q: Option<String>,
     fmt: Option<String>,
+    /// The access token, for an `<audio>` element that cannot send headers.
+    t: Option<String>,
 }
 
 const DURATION: HeaderName = HeaderName::from_static("x-musify-duration");
@@ -89,6 +91,13 @@ pub async fn stream(
 ) -> Response {
     if !is_video_id(&id) {
         return invalid_id();
+    }
+    if let Err(refused) = state
+        .accounts
+        .may_listen(&headers, query.t.as_deref())
+        .await
+    {
+        return refused.into_response();
     }
     let (quality, container) = wanted(&query, &headers);
     let unavailable = |reason: String| {
@@ -168,6 +177,13 @@ pub async fn resolve(
 ) -> Response {
     if !is_video_id(&id) {
         return invalid_id();
+    }
+    if let Err(refused) = state
+        .accounts
+        .may_listen(&headers, query.t.as_deref())
+        .await
+    {
+        return refused.into_response();
     }
     let (quality, container) = wanted(&query, &headers);
     let failed = |reason: String| {

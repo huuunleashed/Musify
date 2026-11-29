@@ -12,7 +12,6 @@ import {
   summarize,
   topArtists,
   topTracks,
-  wrapUpSeason,
   type PlayStat,
 } from './stats';
 
@@ -179,14 +178,6 @@ describe('artistKey', () => {
         5,
       ),
     ).toEqual([{ name: 'Đen', plays: 4 }]);
-  });
-});
-
-describe('wrapUpSeason', () => {
-  it('is in season in December and January', () => {
-    expect(wrapUpSeason(new Date(2026, 11, 3))).toBe(2026);
-    expect(wrapUpSeason(new Date(2027, 0, 20))).toBe(2026);
-    expect(wrapUpSeason(new Date(2026, 10, 28))).toBeNull();
   });
 });
 

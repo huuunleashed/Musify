@@ -268,6 +268,13 @@ Query, both routes:
 | --- | --- | --- |
 | `q` | `low`; anything else is best | Quality. Best is about 130 kbit/s, low 50–65 kbit/s. |
 | `fmt` | `m4a` (`mp4`, `aac`); `webm` (`opus`, `auto`) | Container. Without it the `User-Agent` decides: iPhone, iPad and Safari get AAC in MP4, everything else whichever sounds best (usually Opus in WebM). |
+| `t` | a session token | The listener's session, for `<audio>`, which cannot send headers. A Bearer header works too. The server never logs query strings. |
+
+**Who may listen.** While the server setting "listening needs an account" is on (the
+default; `GET|PATCH /admin/settings`), both routes need a session, from `t` or a
+Bearer header: without one they answer `401 { "error": "Đăng nhập để nghe nhạc.",
+"code": "SIGN_IN_TO_LISTEN" }`. `/auth/options` tells the web app whether to ask
+first.
 
 Each (id, quality, container) is a separate file in the server's cache.
 
@@ -335,6 +342,27 @@ Apple devices. The server zeroes the duration fields in the first 64 KB before
 any of it is served (only for a fragmented file with a valid segment index), and
 holds those bytes back until it has.
 
+### Browse: playlists, albums, moods and charts (Rust)
+
+YouTube Music's catalogue beyond single tracks (`apps/server/src/browse.rs`,
+`routes/browse.rs`). Answers are cached in memory (hours for genres and charts,
+minutes for searches). Ids are letters, digits, `-` and `_`; anything else is `400`.
+An id YouTube does not know is `404`; YouTube failing is `502 { "error" }`.
+
+`<card>` is `{ id, kind: "playlist"|"album", name, subtitle, thumbnail, trackCount,
+year }`; `<track>` is the search track (`/search`).
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| GET | `/playlist/:id` | `{ ...<card>, description, tracks: [<track>], related: [<card>] }` |
+| GET | `/album/:id` | the same shape, `kind: "album"` |
+| GET | `/search/collections?q=…&kind=playlists\|albums` | `{ query, results: [<card>] }` |
+| GET | `/search/suggestions?q=…` | `{ suggestions: [string] }`; empty for a blank query |
+| GET | `/browse/genres` | `{ moods: [<chip>], genres: [<chip>] }`, `<chip>` = `{ id, name, color: "#rrggbb" }`. Names are asked for in Vietnamese. |
+| GET | `/browse/genre/:id` | `{ id, name, sections: [{ title, items: [<card>] }] }`, in Vietnamese |
+| GET | `/browse/new` | `{ albums: [<card>] }`: new releases |
+| GET | `/charts/overview?country=VN` | `{ country, countries: [code], top: [<track>], trending: [<track>], artists: [<artist card>], playlists: [<card>] }`. A country code that is not two letters falls back to `VN`. |
+
 ## Accounts and sessions (Rust)
 
 Served by Rust (`apps/server/src/accounts`, `routes/auth.rs`, `routes/me.rs`) from
@@ -368,7 +396,7 @@ with its e-mail address.
 | POST | `/auth/register-request` | `{ email, fullName, password, note }` → `201 { ok, status: "pending", request: { id, email, fullName, status }, message }`. `409` for a known address |
 | POST | `/auth/restore` | Cookie, `X-Requested-With: XMLHttpRequest` → `{ authenticated: true, type: "local"\|"admin", token, user }` + renewed cookie, or `{ authenticated: false }` (the cookie is cleared if it was there) |
 | POST | `/auth/logout` | `X-Requested-With: XMLHttpRequest`; the cookie, a Bearer token, or both → `{ ok: true }`, cookie cleared, session ended |
-| GET | `/auth/options` | → `{ passwordReset: bool }`: whether the server can send reset codes |
+| GET | `/auth/options` | → `{ passwordReset: bool, listenRequiresAccount: bool }`: whether the server can send reset codes, and whether audio needs a session |
 | POST | `/auth/forgot-password` | `{ email }` → `{ ok, email, expiresInSec: 600, cooldownSec: 60, message }` |
 | POST | `/auth/reset-password` | `{ email, code, newPassword }` → `{ ok, message }`; every session of the account ends |
 
@@ -420,7 +448,7 @@ Sync kinds: `library` (`{ favorites, history, playlists }`, at most 1.5 MB) and
 
 The picture must be WebP, JPEG or PNG by its contents (not only by what it claims),
 at most 350 KB decoded; stored as its real type. Every account, the owner included,
-can have one. `avatarUrl` everywhere (admin lists, Wrap-Up) is this versioned path.
+can have one. `avatarUrl` everywhere (admin lists, the Conclude preview) is this versioned path.
 
 ### Play statistics (Rust)
 
@@ -430,6 +458,14 @@ are optional (control characters dropped, 200 characters each; a thumbnail only 
 it is `https://`). At most 120 plays per account per 30 minutes (`429` beyond).
 Rows are kept without a cap and go when the account does. The web app calls it once
 per counted play (30 s heard, or half of a short track).
+
+`GET /me/plays?from=<ms>&to=<ms>` with a Bearer token: the caller's own plays from
+`from` (inclusive) to `to` (exclusive), oldest first, at most 60 000, and what was
+heard before `from`:
+`{ ok, plays: [{ trackId, title, artist, thumbnail, duration, at }], earlier: { tracks:
+[trackId], artists: [credit as written] } }`. Musify Conclude builds a month or a year
+from it (with the period before, to compare) on any device; `earlier` tells it which
+tracks and artists were new. `401` without a session.
 
 ### Announcements, as listeners get them (Rust)
 
@@ -446,9 +482,10 @@ title (kept from Aurora, whose database fixed the levels):
 - **Maintenance**: `[[maintenance]]` (or `[[maintenance:lock]]`, from Aurora) anywhere in
   the title or message. The web app shows such a notice from the public feed as a
   banner to everyone, signed in or not, and strips the tag before showing text.
-- **Wrap-Up**: titles the server writes as `Musify Wrap-Up · Tổng kết năm 2026 của …`
-  (or `… · Hành trình âm nhạc của …` for all time). The web app links them to
-  `/wrap-up?year=…`.
+- **Musify Conclude**: titles the server writes as `Musify Conclude · Tổng kết năm 2026
+  của …` (`Musify Wrap-Up · …` before 2026-11-29; both are read). The web app links them
+  to `/conclude?p=2026`; an all-time notice (`… · Hành trình âm nhạc của …`) gets no
+  link, since Conclude has no all-time page. `/wrap-up?year=…` still redirects.
 
 The web app asks for unread notices once a minute while visible and when it comes
 back into view; the public feed every five minutes.
@@ -475,8 +512,10 @@ Vietnamese; `404` for an unknown id.
 | POST | `/admin/announcements` | `{ title (160), message (2000), level, targetUserId: "all"\|<id> }` → `201 { announcement }`. `400` for an unknown recipient. The newest 500 are kept |
 | PATCH | `/admin/announcements/:id` | any of `{ title, message, level, isActive }` → `{ announcement }` |
 | DELETE | `/admin/announcements/:id` | → `{ ok: true }` |
-| GET | `/admin/wrap-up/preview?year=2026\|all&userId=me\|<id>` | → `{ ok, report, availableUsers: [{ id, fullName, email, avatarUrl, totalPlays }] }` |
-| POST | `/admin/wrap-up/send` | `{ year, targetUserId: "all"\|<id> }` → `201 { ok, year, sentCount, results: [{ userId, fullName, email, totalPlays, totalHours, topTrack }] }`: one `update` notice per approved account |
+| GET | `/admin/conclude/preview?year=2026\|all&userId=me\|<id>` | → `{ ok, report, availableUsers: [{ id, fullName, email, avatarUrl, totalPlays }] }` |
+| POST | `/admin/conclude/send` | `{ year, targetUserId: "all"\|<id> }` → `201 { ok, year, sentCount, results: [{ userId, fullName, email, totalPlays, totalHours, topTrack }] }`: one `update` notice per approved account. The web app sends years only. |
+| GET | `/admin/settings` | → `{ listenRequiresAccount: bool }` |
+| PATCH | `/admin/settings` | `{ listenRequiresAccount }` → the same; kept in the database |
 | GET | `/admin/server-health` | → see below |
 | GET | `/admin/audio` | → see below |
 
@@ -485,7 +524,7 @@ rejectReason, createdAt, lastSignInAt, avatarUrl, totalPlays, distinctSongs,
 totalHours, lastPlayedAt }`. The owner's `email` is `null` and `username` is set;
 for everyone else the reverse.
 
-**Wrap-Up report** (`report`), built from the server's plays of one account:
+**Conclude report** (`report`, the admin preview), built from the server's plays of one account:
 `{ year, periodLabel, isEmpty, user: { id, fullName, email, avatarUrl }, overview:
 { totalPlays, totalSeconds, totalMinutes, totalHours, distinctSongs, distinctArtists,
 activeDays, longestStreakDays, avgPlaysPerActiveDay, firstListenAt, peakDay: { date,

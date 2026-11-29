@@ -11,7 +11,8 @@ import { toast } from '@/design/toast';
 import { updateGlassSettings, useGlassMode, useGlassSettings } from '@/glass';
 import { useLibrary } from '@/library/store';
 import { exportLibrary, importSummary, parseLibraryFile } from '@/library/transfer';
-import { SLEEP_CHOICES, sleepSummary } from '@/player/SleepButton';
+import { EqualizerButton } from '@/player/EqualizerPanel';
+import { SleepTimerPanel } from '@/player/SleepButton';
 import { usePlayer } from '@/player/store';
 import { Appearance } from './Appearance';
 
@@ -28,8 +29,8 @@ const SHORTCUTS: [string, string][] = [
   ['↑ ↓', 'Âm lượng'],
   ['M', 'Tắt / bật tiếng'],
   ['/', 'Tìm kiếm'],
-  ['C', 'Chế độ Chill'],
-  ['Esc', 'Đóng trình phát, thoát Chế độ Chill'],
+  ['T', 'Chế độ thư giãn'],
+  ['Esc', 'Đóng trình phát, thoát Chế độ thư giãn'],
 ];
 
 const ACTION =
@@ -87,11 +88,15 @@ function GlassMaterial() {
 function Playback() {
   const autoplay = usePlayer((state) => state.autoplay);
   const setAutoplay = usePlayer((state) => state.setAutoplay);
-  const sleep = usePlayer((state) => state.sleep);
-  const setSleep = usePlayer((state) => state.setSleep);
 
   return (
     <Section title="Phát nhạc">
+      <div>
+        <h3 className="text-xs text-ink-2">Âm thanh</h3>
+        <div className="mt-2">
+          <EqualizerButton variant="button" />
+        </div>
+      </div>
       <div>
         <Segmented
           label="Khi hết hàng chờ"
@@ -103,33 +108,12 @@ function Playback() {
           onChange={(value) => setAutoplay(value === 'on')}
         />
       </div>
-      <fieldset>
-        <legend className="text-xs text-ink-2">Hẹn giờ tắt</legend>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {SLEEP_CHOICES.map((choice) => (
-            <button
-              key={choice.label}
-              type="button"
-              onClick={() => setSleep(choice.value)}
-              className="rounded-full bg-wash px-4 py-2 text-sm font-medium transition-colors hover:bg-wash-strong"
-            >
-              {choice.label}
-            </button>
-          ))}
-          {sleep !== null && (
-            <button
-              type="button"
-              onClick={() => setSleep(null)}
-              className="rounded-full bg-wash px-4 py-2 text-sm font-medium text-danger transition-colors hover:bg-wash-strong"
-            >
-              Tắt hẹn giờ
-            </button>
-          )}
+      <div>
+        <h3 className="text-xs text-ink-2">Hẹn giờ tắt</h3>
+        <div className="mt-2 max-w-xs">
+          <SleepTimerPanel />
         </div>
-        <p role="status" className="mt-2 text-xs text-ink-3">
-          {sleepSummary(sleep)}
-        </p>
-      </fieldset>
+      </div>
     </Section>
   );
 }

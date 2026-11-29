@@ -7,6 +7,7 @@
  * framework-agnostic; `Glass.tsx` is the React wrapper.
  */
 
+import { scheduleContrast, watchContrast } from './contrast';
 import { acquireFilter, releaseFilter } from './filters';
 import { getGlassMode, subscribeGlassMode } from './mode';
 import { getGlassTrial, subscribeGlassTrial, tunedOptics } from './tuning';
@@ -207,8 +208,12 @@ export function attachGlass(element: HTMLElement, initial: Partial<GlassOptics> 
     render();
   };
 
-  const observer = new ResizeObserver(schedule);
+  const observer = new ResizeObserver(() => {
+    schedule();
+    scheduleContrast();
+  });
   observer.observe(element);
+  const stopContrast = watchContrast(element);
   const unsubscribe = subscribeGlassMode(render);
   const unsubscribeTrial = subscribeGlassTrial(retune);
   render();
@@ -221,6 +226,7 @@ export function attachGlass(element: HTMLElement, initial: Partial<GlassOptics> 
     destroy() {
       destroyed = true;
       observer.disconnect();
+      stopContrast();
       unsubscribe();
       unsubscribeTrial();
       if (timer !== undefined) window.clearTimeout(timer);

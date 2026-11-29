@@ -1,19 +1,9 @@
-/** The account page's own calls: what the server offers, the profile, devices, password reset. */
+/** The account page's own calls: the profile, devices, password reset. */
 
 import { api } from '@/lib/api';
 import { parseProfile, parseSessions, type DeviceSession, type Profile } from '@/account/model';
 
 const JSON_BODY = { 'Content-Type': 'application/json' };
-
-export interface ServerOptions {
-  /** The server can send reset codes by e-mail. */
-  passwordReset: boolean;
-}
-
-export async function fetchOptions(signal?: AbortSignal): Promise<ServerOptions> {
-  const answer = await api<{ passwordReset?: unknown }>('/auth/options', { signal });
-  return { passwordReset: answer.passwordReset === true };
-}
 
 export async function fetchProfile(signal?: AbortSignal): Promise<Profile | null> {
   return parseProfile((await api<{ profile?: unknown }>('/me', { signal })).profile);

@@ -179,7 +179,10 @@ pub async fn logout(
 
 /// What this server offers, so the app shows only what works.
 pub async fn options(State(state): State<AppState>) -> Json<serde_json::Value> {
-    Json(json!({ "passwordReset": state.accounts.mailer.is_on() }))
+    Json(json!({
+        "passwordReset": state.accounts.mailer.is_on(),
+        "listenRequiresAccount": state.accounts.listening_needs_account(),
+    }))
 }
 
 #[derive(Deserialize, Default)]

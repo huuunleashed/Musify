@@ -424,6 +424,56 @@ pub async fn record_play(
     Ok(Json(json!({ "ok": true })))
 }
 
+/// Most plays one request returns: years of heavy listening, a few MB at most.
+const PLAYS_LIMIT: i64 = 60_000;
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct PlayRange {
+    from: Option<i64>,
+    to: Option<i64>,
+}
+
+/// The caller's own plays in a range, for Musify Conclude on any device, with
+/// the tracks and artists heard before it (to tell what was new).
+pub async fn my_plays(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(range): Query<PlayRange>,
+) -> ApiResult<Json<Value>> {
+    let from = range.from.unwrap_or(0).max(0);
+    let to = range.to.unwrap_or(i64::MAX).max(from);
+    let user_id = caller.user.id;
+    let (plays, (tracks, artists)) = state
+        .accounts
+        .db
+        .run(move |c| {
+            Ok((
+                store::plays_between(c, &user_id, from, to, PLAYS_LIMIT)?,
+                store::heard_before(c, &user_id, from)?,
+            ))
+        })
+        .await?;
+    let plays: Vec<Value> = plays
+        .into_iter()
+        .map(|play| {
+            json!({
+                "trackId": play.track_id,
+                "title": play.title,
+                "artist": play.artist,
+                "thumbnail": play.thumbnail,
+                "duration": play.duration,
+                "at": play.played_at,
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "ok": true,
+        "plays": plays,
+        "earlier": { "tracks": tracks, "artists": artists },
+    })))
+}
+
 // --- Notices -------------------------------------------------------------------
 
 pub async fn public_notices(State(state): State<AppState>) -> ApiResult<Json<Value>> {

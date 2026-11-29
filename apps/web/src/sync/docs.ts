@@ -8,6 +8,7 @@
  *   Refraction stays per device: it is turned off where the lens is too slow.
  */
 
+import { parseMotionSettings, useMotion } from '@/design/motion';
 import { CUSTOM_WALLPAPER, parseWallpaperSettings } from '@/design/wallpaper';
 import { useWallpaper } from '@/design/wallpaperStore';
 import { WALLPAPER_PRESETS } from '@/design/wallpapers';
@@ -76,6 +77,11 @@ function readSettings(): SyncedSettings {
     'glass.transparency': glass.transparency,
     'glass.clarity': glass.clarity,
   };
+  const motion = useMotion.getState();
+  settings['motion.backdrop'] = motion.backdrop;
+  settings['motion.player'] = motion.player;
+  settings['motion.speed'] = motion.speed;
+  settings['motion.strength'] = motion.strength;
   if (wallpaper.id !== CUSTOM_WALLPAPER) {
     settings['wallpaper.id'] = wallpaper.id;
     settings['wallpaper.blur'] = wallpaper.blur;
@@ -112,6 +118,29 @@ function applySettings(settings: SyncedSettings): void {
   const before = getGlassSettings();
   if (glass.transparency !== before.transparency || glass.clarity !== before.clarity) {
     updateGlassSettings({ transparency: glass.transparency, clarity: glass.clarity });
+  }
+
+  // "Reduce motion" stays with the device: it is about this screen and this person's setup.
+  const motion = useMotion.getState();
+  const synced = parseMotionSettings({
+    ...motion,
+    backdrop: settings['motion.backdrop'] ?? motion.backdrop,
+    player: settings['motion.player'] ?? motion.player,
+    speed: settings['motion.speed'] ?? motion.speed,
+    strength: settings['motion.strength'] ?? motion.strength,
+  });
+  if (
+    synced.backdrop !== motion.backdrop ||
+    synced.player !== motion.player ||
+    synced.speed !== motion.speed ||
+    synced.strength !== motion.strength
+  ) {
+    motion.update({
+      backdrop: synced.backdrop,
+      player: synced.player,
+      speed: synced.speed,
+      strength: synced.strength,
+    });
   }
 
   const store = useWallpaper.getState();
@@ -151,6 +180,16 @@ export const settingsDoc: SyncDoc<SyncedSettings> = {
         }
       }),
       subscribeGlassSettings(onChange),
+      useMotion.subscribe((state, previous) => {
+        if (
+          state.backdrop !== previous.backdrop ||
+          state.player !== previous.player ||
+          state.speed !== previous.speed ||
+          state.strength !== previous.strength
+        ) {
+          onChange();
+        }
+      }),
       useWallpaper.subscribe((state, previous) => {
         if (
           state.id !== previous.id ||

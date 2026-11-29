@@ -6,7 +6,7 @@ import {
   parseNotice,
   parseNotices,
   withoutTags,
-  wrapUpYearOf,
+  concludeYearOf,
 } from './notices';
 
 describe('parseNotice', () => {
@@ -55,10 +55,11 @@ describe('maintenance', () => {
   });
 });
 
-describe('wrapUpYearOf', () => {
-  it('finds the year of a Wrap-Up notice', () => {
-    expect(wrapUpYearOf({ title: 'Musify Wrap-Up · Tổng kết năm 2026 của Hữu' })).toBe(2026);
-    expect(wrapUpYearOf({ title: 'Musify Wrap-Up · Hành trình âm nhạc của Hữu' })).toBe('all');
-    expect(wrapUpYearOf({ title: 'Cập nhật năm 2026' })).toBeNull();
+describe('concludeYearOf', () => {
+  it('finds the year of a Conclude notice, old titles included', () => {
+    expect(concludeYearOf({ title: 'Musify Conclude · Tổng kết năm 2026 của Hữu' })).toBe(2026);
+    expect(concludeYearOf({ title: 'Musify Wrap-Up · Tổng kết năm 2025 của Hữu' })).toBe(2025);
+    expect(concludeYearOf({ title: 'Musify Wrap-Up · Hành trình âm nhạc của Hữu' })).toBeNull();
+    expect(concludeYearOf({ title: 'Cập nhật năm 2026' })).toBeNull();
   });
 });

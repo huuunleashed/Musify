@@ -1,12 +1,13 @@
 /**
- * The Wrap-Up poster: a 1080 × 1920 picture to save or share. Drawn on a
+ * The Musify Conclude poster: a 1080 × 1920 picture to save or share. Drawn on a
  * canvas; the layout is fixed, so it reads the same wherever it is posted.
  * It is its own dark canvas whatever the app's scheme, which is why it may use
  * literal colours.
  */
 
 import { artworkSource } from '@/design/Artwork';
-import { PERSONA_MIN_PLAYS, periodLabel, type WrapUpReport } from './report';
+import { periodLabel } from '@/library/periods';
+import { PERSONA_MIN_PLAYS, type ConcludeReport } from './report';
 
 const WIDTH = 1080;
 const HEIGHT = 1920;
@@ -72,7 +73,7 @@ function drawSquare(
   context.restore();
 }
 
-export async function drawPoster(report: WrapUpReport, owner: string | null): Promise<Blob> {
+export async function drawPoster(report: ConcludeReport, owner: string | null): Promise<Blob> {
   const canvas = document.createElement('canvas');
   canvas.width = WIDTH;
   canvas.height = HEIGHT;
@@ -99,15 +100,26 @@ export async function drawPoster(report: WrapUpReport, owner: string | null): Pr
   context.fillStyle = INK_2;
   context.font = `600 38px ${SANS}`;
   context.fillText(
-    fit(context, owner ? `Musify Wrap-Up · ${owner}` : 'Musify Wrap-Up', WIDTH - MARGIN * 2),
+    fit(context, owner ? `Musify Conclude · ${owner}` : 'Musify Conclude', WIDTH - MARGIN * 2),
     MARGIN,
     y,
   );
 
   y += 250;
   context.fillStyle = INK;
-  context.font = `800 ${report.period === 'all' ? 150 : 270}px ${DISPLAY}`;
-  context.fillText(report.period === 'all' ? 'Hành trình' : String(report.period), MARGIN - 8, y);
+  const { period } = report;
+  if (period.level === 'year') {
+    context.font = `800 270px ${DISPLAY}`;
+    context.fillText(String(period.year), MARGIN - 8, y);
+  } else {
+    context.font = `800 200px ${DISPLAY}`;
+    context.fillText(`Tháng ${period.month}`, MARGIN - 8, y - 40);
+    context.fillStyle = INK_2;
+    context.font = `600 64px ${SANS}`;
+    context.fillText(String(period.year), MARGIN, y + 30);
+    context.fillStyle = INK;
+    y += 50;
+  }
 
   y += 90;
   context.font = `800 96px ${DISPLAY}`;
@@ -126,7 +138,11 @@ export async function drawPoster(report: WrapUpReport, owner: string | null): Pr
     const room = WIDTH - MARGIN - left;
     context.fillStyle = INK_3;
     context.font = `600 32px ${SANS}`;
-    context.fillText('Bài hát của năm', left, y + 50);
+    context.fillText(
+      period.level === 'year' ? 'Bài hát của năm' : 'Bài hát của tháng',
+      left,
+      y + 50,
+    );
     context.fillStyle = INK;
     context.font = `800 64px ${DISPLAY}`;
     context.fillText(fit(context, top.track.title, room), left, y + 132);
@@ -198,7 +214,7 @@ export async function sharePoster(blob: Blob, name: string): Promise<'shared' | 
   const file = new File([blob], name, { type: 'image/png' });
   if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
     try {
-      await navigator.share({ files: [file], title: 'Musify Wrap-Up' });
+      await navigator.share({ files: [file], title: 'Musify Conclude' });
       return 'shared';
     } catch (error) {
       // Closing the sheet is not a failure; anything else falls back to saving.

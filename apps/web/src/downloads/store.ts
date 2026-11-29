@@ -9,7 +9,7 @@
 
 import { create } from 'zustand';
 import { toast } from '@/design/toast';
-import { fetchLyrics, type Lyrics, type Track } from '@/lib/api';
+import { fetchLyrics, getAuthToken, type Lyrics, type Track } from '@/lib/api';
 import { setLocalAudio } from '@/player/store';
 import { listSaved, readAudio, removeAll, removeTrack, saveTrack } from './db';
 import {
@@ -73,8 +73,11 @@ export const useDownloads = create<DownloadsState>((set, get) => {
   };
 
   const fetchAudio = async (track: Track, signal: AbortSignal): Promise<Blob> => {
+    const token = getAuthToken();
     const response = await fetch(serverUrl(`/api/stream/${encodeURIComponent(track.id)}`), {
       signal,
+      // Listening may need an account; a download is listening later.
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     });
     if (!response.ok) throw new Error(`stream answered ${response.status}`);
     const mime = response.headers.get('content-type')?.split(';')[0]?.trim() || 'audio/mp4';

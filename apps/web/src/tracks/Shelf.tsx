@@ -26,8 +26,11 @@ export function Shelf({
         </div>
         {action}
       </div>
-      {/* Bleeds to the page edge so cards scroll under the gutter instead of being clipped by it. */}
-      <ul className="bleed scrollbar-none mt-4 flex snap-x snap-mandatory gap-4 overflow-x-auto pb-2 xl:gap-5">
+      {/*
+        Bleeds to the page edge so cards scroll under the gutter instead of being clipped
+        by it, with room above and below: a scroller clips both ways, and covers grow on hover.
+      */}
+      <ul className="bleed scrollbar-none mt-2 flex snap-x snap-mandatory gap-4 overflow-x-auto py-2 xl:gap-5">
         {children}
       </ul>
     </section>

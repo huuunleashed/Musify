@@ -81,14 +81,32 @@
   pointer-events: none;
 }
 
+/*
+ * Four light sources. They move with the individual `translate` and `scale`
+ * properties, so a drift and a swell run side by side, on the compositor.
+ * `data-backdrop` on <html> picks the tempo (motion.ts): still, breathing
+ * (slow drift, slower swell) or flowing (wider and quicker).
+ */
 .aurora-light {
   position: absolute;
   width: 70vmax;
   height: 70vmax;
   border-radius: 50%;
   opacity: 0.5;
-  will-change: transform;
-  animation: aurora-drift 48s ease-in-out infinite alternate;
+  will-change: translate, scale;
+  --drift: 38s;
+  --swell: 11s;
+}
+
+html[data-backdrop='breathe'] .aurora-light {
+  animation:
+    aurora-drift var(--drift) ease-in-out infinite alternate,
+    aurora-breathe var(--swell) ease-in-out infinite alternate;
+}
+html[data-backdrop='flow'] .aurora-light {
+  animation:
+    aurora-wander calc(var(--drift) * 0.5) ease-in-out infinite alternate,
+    aurora-breathe calc(var(--swell) * 0.6) ease-in-out infinite alternate;
 }
 
 .aurora-light:nth-child(1) {
@@ -100,24 +118,33 @@
   top: -34vmax;
   right: -22vmax;
   background: radial-gradient(closest-side, var(--aurora-2), transparent);
-  animation-duration: 61s;
-  animation-delay: -20s;
+  --drift: 47s;
+  --swell: 13s;
+  animation-delay:
+    -20s,
+    -5s;
 }
 .aurora-light:nth-child(3) {
   bottom: -40vmax;
   left: 12vmax;
   background: radial-gradient(closest-side, var(--aurora-3), transparent);
   opacity: 0.34;
-  animation-duration: 73s;
-  animation-delay: -41s;
+  --drift: 53s;
+  --swell: 9s;
+  animation-delay:
+    -41s,
+    -3s;
 }
 .aurora-light:nth-child(4) {
   bottom: -36vmax;
   right: -8vmax;
   background: radial-gradient(closest-side, var(--aurora-4), transparent);
   opacity: 0.3;
-  animation-duration: 55s;
-  animation-delay: -9s;
+  --drift: 43s;
+  --swell: 15s;
+  animation-delay:
+    -9s,
+    -8s;
 }
 
 /*
@@ -166,19 +193,50 @@
 
 @keyframes aurora-drift {
   from {
-    transform: translate3d(-4vmax, -2vmax, 0) scale(1);
+    translate: -4vmax -2vmax;
   }
   to {
-    transform: translate3d(7vmax, 5vmax, 0) scale(1.18);
+    translate: 9vmax 6vmax;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .aurora-light,
-  .wallpaper-image {
-    animation: none;
+@keyframes aurora-wander {
+  0% {
+    translate: -12vmax -6vmax;
   }
-  :root {
-    transition: none;
+  50% {
+    translate: 14vmax 3vmax;
   }
+  100% {
+    translate: 2vmax 15vmax;
+  }
+}
+
+@keyframes aurora-breathe {
+  from {
+    scale: 0.92;
+  }
+  to {
+    scale: 1.3;
+  }
+}
+
+/* A wallpaper drifts too, slowly enough to be felt rather than seen. */
+html:is([data-backdrop='breathe'], [data-backdrop='flow']) .wallpaper-image {
+  animation:
+    wallpaper-in 700ms var(--ease-out-soft) backwards,
+    wallpaper-drift 46s ease-in-out infinite alternate;
+}
+@keyframes wallpaper-drift {
+  to {
+    scale: 1.07;
+    translate: -1.5% -1%;
+  }
+}
+
+html[data-motion='reduced'] :is(.aurora-light, .wallpaper-image) {
+  animation: none;
+}
+html[data-motion='reduced'] {
+  transition: none;
 }

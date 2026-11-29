@@ -77,13 +77,13 @@ export function markMaintenance(title: string): string {
 }
 
 /**
- * The year a Wrap-Up notice is about. The server titles them
- * "Musify Wrap-Up · Tổng kết năm 2026 của …", or "… · Hành trình âm nhạc của …"
- * for all time.
+ * The year a Conclude notice is about. The server titles them
+ * "Musify Conclude · Tổng kết năm 2026 của …" ("Musify Wrap-Up · …" before the
+ * rename), or "… · Hành trình âm nhạc của …" for all time, which has no page of
+ * its own and so no year.
  */
-export function wrapUpYearOf(notice: Pick<Notice, 'title'>): number | 'all' | null {
-  if (!notice.title.startsWith('Musify Wrap-Up')) return null;
+export function concludeYearOf(notice: Pick<Notice, 'title'>): number | null {
+  if (!/^Musify (Conclude|Wrap-Up)/.test(notice.title)) return null;
   const year = /năm (\d{4})/.exec(notice.title)?.[1];
-  if (year) return Number(year);
-  return notice.title.includes('Hành trình âm nhạc') ? 'all' : null;
+  return year ? Number(year) : null;
 }

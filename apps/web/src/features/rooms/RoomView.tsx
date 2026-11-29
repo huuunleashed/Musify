@@ -1,6 +1,7 @@
 import { Check, Link2, LogOut, ThumbsUp, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode, type SubmitEvent } from 'react';
 import { Artwork } from '@/design/Artwork';
+import { motionIsReduced } from '@/design/motion';
 import { Page } from '@/design/Page';
 import { Switch } from '@/design/Switch';
 import { toast } from '@/design/toast';
@@ -461,7 +462,7 @@ export function RoomView({ live }: { live: RoomState }) {
   const tabRow = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (tab !== 'chat' || !tabRow.current) return;
-    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const calm = motionIsReduced();
     window.scrollTo({
       top: tabRow.current.getBoundingClientRect().top + window.scrollY - 12,
       behavior: calm ? 'auto' : 'smooth',

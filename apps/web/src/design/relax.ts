@@ -1,19 +1,20 @@
 /**
- * Chill mode: the page and the navigation step aside, leaving the backdrop
- * (wallpaper or aurora) and the player. A screen to leave on while listening.
+ * Relax mode (Chế độ thư giãn): the page and the navigation step aside and a
+ * screen of widgets takes their place (features/relax). A screen to leave on
+ * while listening.
  *
- * Hiding is done by CSS from `data-chill` on <html> (any element marked
- * `data-chill-hide` goes), so the page stays mounted: its state, and the scroll
- * position remembered here, are there when it comes back. Not remembered across
- * reloads: a reload always shows the app.
+ * The page is hidden by CSS from `data-relax` on <html> (anything marked
+ * `data-relax-hide` goes), so it stays mounted: its state, and the scroll
+ * position remembered here, are there when it comes back. Not remembered
+ * across reloads: a reload always shows the app.
  */
 
 import { create } from 'zustand';
 import { revealChange, type Point } from './reveal';
 
-interface ChillState {
+interface RelaxState {
   on: boolean;
-  /** Hides the page, opening from `origin` (the control that asked). */
+  /** Opens relax mode, revealed from `origin` (the control that asked). */
   enter: (origin?: Point) => void;
   /** Brings the page back; `animate: false` for a change the listener did not make (navigation). */
   leave: (options?: { origin?: Point; animate?: boolean }) => void;
@@ -23,7 +24,7 @@ interface ChillState {
 /** Where the page was, and what had focus, when it stepped aside. */
 let saved: { scroll: number; focus: HTMLElement | null } = { scroll: 0, focus: null };
 
-export const useChill = create<ChillState>((set, get) => ({
+export const useRelax = create<RelaxState>((set, get) => ({
   on: false,
 
   enter: (origin) => {
@@ -33,7 +34,7 @@ export const useChill = create<ChillState>((set, get) => ({
       focus: document.activeElement instanceof HTMLElement ? document.activeElement : null,
     };
     revealChange(() => {
-      document.documentElement.dataset.chill = '';
+      document.documentElement.dataset.relax = '';
       set({ on: true });
     }, origin);
   },
@@ -41,7 +42,8 @@ export const useChill = create<ChillState>((set, get) => ({
   leave: ({ origin, animate = true } = {}) => {
     if (!get().on) return;
     const change = () => {
-      delete document.documentElement.dataset.chill;
+      delete document.documentElement.dataset.relax;
+      delete document.documentElement.dataset.relaxIdle;
       set({ on: false });
       // The page is laid out again as soon as the attribute goes; put it back where it was.
       window.scrollTo(0, saved.scroll);

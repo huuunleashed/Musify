@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { addLightnessSource, gridAt, lightnessGrid, scheduleContrast } from '@/glass';
 
 const GOOGLE_IMAGE = /^https?:\/\/[^/]*(googleusercontent\.com|ggpht\.com)\//;
 const YT_VIDEO_THUMB = /^(https?:\/\/i\.ytimg\.com\/vi(?:_webp)?\/[^/]+\/)[^/.]+(\.\w+)/;
@@ -32,10 +33,32 @@ interface ArtworkProps {
 /** Square album art. Decorative: the track title is always next to it. */
 export function Artwork({ url, size = 'sm', className = '' }: ArtworkProps) {
   const source = url ? artworkSource(url, size) : null;
+  const box = useRef<HTMLDivElement>(null);
+
+  // Large art is what glass most often floats over: tell it how light the art is.
+  useEffect(() => {
+    if (size !== 'lg' || !url) return;
+    let grid: Float32Array | null = null;
+    let gone = false;
+    void lightnessGrid(artworkSource(url, 'sm').src).then((found) => {
+      if (gone || !found) return;
+      grid = found;
+      scheduleContrast();
+    });
+    const stop = addLightnessSource({
+      z: 20,
+      bounds: () => box.current?.getBoundingClientRect() ?? new DOMRect(),
+      sample: (fx, fy) => (grid ? gridAt(grid, fx, fy) : null),
+    });
+    return () => {
+      gone = true;
+      stop();
+    };
+  }, [size, url]);
   // The URL that failed, so a new URL gets a fresh attempt.
   const [failed, setFailed] = useState<string | null>(null);
   return (
-    <div className={`aspect-square overflow-hidden bg-wash ${className}`}>
+    <div ref={box} className={`aspect-square overflow-hidden bg-wash ${className}`}>
       {source && failed !== source.src && (
         <img
           src={source.src}

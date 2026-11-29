@@ -8,6 +8,7 @@ import {
   type CSSProperties,
   type RefObject,
 } from 'react';
+import { useReducedMotion } from '@/design/motion';
 import { Page, PageTitle } from '@/design/Page';
 import { Range } from '@/design/Range';
 import { Segmented } from '@/design/Segmented';
@@ -28,7 +29,6 @@ import {
   type GlassTuning,
 } from '@/glass';
 import { fetchChart, type Track } from '@/lib/api';
-import { useMediaQuery } from '@/lib/useMediaQuery';
 
 type OpticKey = 'bezel' | 'refraction' | 'dispersion' | 'specular' | 'lightAngle';
 
@@ -183,7 +183,7 @@ export default function GlassLab() {
   const mode = useGlassMode();
   const trial = useSyncExternalStore(subscribeGlassTrial, getGlassTrial);
   const tuning = trial ?? SHIPPED;
-  const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
+  const reducedMotion = useReducedMotion();
   const [drift, setDrift] = useState(!reducedMotion);
   const scroller = useRef<HTMLDivElement>(null);
   useDrift(scroller, drift);

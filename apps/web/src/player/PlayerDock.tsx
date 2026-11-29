@@ -1,6 +1,4 @@
 import {
-  Eye,
-  EyeOff,
   LoaderCircle,
   Pause,
   Play,
@@ -8,10 +6,11 @@ import {
   RotateCw,
   SkipBack,
   SkipForward,
+  Sofa,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Artwork } from '@/design/Artwork';
-import { useChill } from '@/design/chill';
+import { useRelax } from '@/design/relax';
 import { originOf } from '@/design/reveal';
 import { Glass } from '@/glass';
 import { usePlayer } from './store';
@@ -46,8 +45,7 @@ export function PlayerDock() {
   const previous = usePlayer((state) => state.previous);
   const setExpanded = usePlayer((state) => state.setExpanded);
   const sharing = usePlayer((state) => state.sharing);
-  const chill = useChill((state) => state.on);
-  const toggleChill = useChill((state) => state.toggle);
+  const enterRelax = useRelax((state) => state.enter);
 
   const toggleLabel = status === 'error' ? 'Thử lại' : status === 'playing' ? 'Tạm dừng' : 'Phát';
 
@@ -124,19 +122,13 @@ export function PlayerDock() {
             </button>
             <button
               type="button"
-              onClick={(event) => toggleChill(originOf(event))}
-              aria-pressed={chill}
-              aria-label={chill ? 'Hiện giao diện' : 'Chế độ Chill: chỉ giữ ảnh nền và trình phát'}
-              title={chill ? 'Hiện giao diện (Esc)' : 'Chế độ Chill (C)'}
-              // On a phone the dock is full; there the way in is the settings panel,
-              // and the way out shows only while Chill mode is on.
-              className={`${SECONDARY} ${chill ? 'grid' : 'hidden sm:grid'} text-ink-2`}
+              onClick={(event) => enterRelax(originOf(event))}
+              aria-label="Chế độ thư giãn"
+              title="Chế độ thư giãn (T)"
+              // On a phone the dock is full; there the way in is the settings panel.
+              className={`${SECONDARY} hidden text-ink-2 sm:grid`}
             >
-              {chill ? (
-                <Eye aria-hidden="true" className="size-5" />
-              ) : (
-                <EyeOff aria-hidden="true" className="size-5" />
-              )}
+              <Sofa aria-hidden="true" className="size-5" />
             </button>
 
             <Progress />

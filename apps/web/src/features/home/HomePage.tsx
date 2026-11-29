@@ -3,13 +3,19 @@ import { ArrowRight, Gift, RefreshCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { usePageArt } from '@/design/ambient';
+import { useAccount } from '@/account/store';
+import { displayName } from '@/account/model';
 import { ErrorNotice, Page, PageTitle } from '@/design/Page';
 import { fetchChart, fetchPersonalized, fetchRecommendations, type ChartRegion } from '@/lib/api';
 import { readPlays } from '@/library/playLog';
-import { mostPlayed, wrapUpSeason } from '@/library/stats';
+import { concludeSeason, periodKey, periodRange, type Period } from '@/library/periods';
+import { mostPlayed } from '@/library/stats';
+import { usePlayStats } from '@/library/statsStore';
 import { useLibrary } from '@/library/store';
 import { buildTaste, describeTaste } from '@/library/taste';
 import { Shelf, TrackCard } from '@/tracks/Shelf';
+import { MixShelf, MoodShelf, NewReleasesShelf, WeekSummary } from './HomeExtras';
+import { greeting, mixCards } from './mixes';
 
 const RECENT_COUNT = 12;
 const SUGGESTION_COUNT = 20;
@@ -31,29 +37,30 @@ function ShelfSkeleton() {
 }
 
 /**
- * In December and January: the year's most played songs, and the way into
- * Wrap-Up. A shelf of music like the others, not a banner above them.
+ * When a Conclude is in season (the year through December and January, last
+ * month in the first week of the others): its most played songs, and the way
+ * in. A shelf of music like the others, not a banner above them.
  */
-function WrapUpShelf({ year }: { year: number }) {
+function ConcludeShelf({ period }: { period: Period }) {
+  const { from, to } = periodRange(period);
   const plays = useQuery({
-    queryKey: ['plays', 'year', year],
-    queryFn: () =>
-      readPlays(new Date(year, 0, 1).getTime(), new Date(year + 1, 0, 1).getTime() - 1),
+    queryKey: ['plays', 'period', periodKey(period)],
+    queryFn: () => readPlays(from, to - 1),
     staleTime: 0,
   });
   const tracks = mostPlayed(plays.data ?? [], 12);
   if (tracks.length < 3) return null;
   return (
     <Shelf
-      title={`Năm ${year} của bạn`}
+      title={`${period.level === 'year' ? `Năm ${period.year}` : `Tháng ${period.month}`} của bạn`}
       subtitle="Những bài bạn nghe nhiều nhất"
       action={
         <Link
-          to={`/wrap-up?year=${year}`}
+          to={`/conclude?p=${periodKey(period)}`}
           className="inline-flex shrink-0 items-center gap-1.5 text-sm font-medium text-ink-2 hover:text-ink"
         >
           <Gift aria-hidden="true" className="size-4" />
-          Xem Wrap-Up
+          Xem Musify Conclude
         </Link>
       }
     >
@@ -95,13 +102,15 @@ function RegionShelf({ region, title }: { region: ChartRegion; title: string }) 
 export default function HomePage() {
   const history = useLibrary((state) => state.history);
   const favorites = useLibrary((state) => state.favorites);
+  const stats = usePlayStats((state) => state.stats);
+  const user = useAccount((state) => state.user);
   const recent = history.slice(0, RECENT_COUNT).map((entry) => entry.track);
   const seed = recent[0];
 
   // What the listener likes, from this device's history and favourites.
   // Recency is judged from when the page opened; it need not tick while it is open.
   const [openedAt] = useState(Date.now);
-  const [season] = useState(() => wrapUpSeason(new Date()));
+  const [season] = useState(() => concludeSeason(new Date()));
   const taste = useMemo(
     () => buildTaste(history, favorites, openedAt),
     [history, favorites, openedAt],
@@ -138,13 +147,28 @@ export default function HomePage() {
     enabled: seed !== undefined,
   });
 
+  const mixes = useMemo(() => {
+    const seeds = taste
+      ? history.map((entry) => entry.track).filter((track) => taste.seeds.includes(track.id))
+      : [];
+    return mixCards(favorites, stats, seeds, openedAt);
+  }, [favorites, stats, history, taste, openedAt]);
+  const hello = greeting(new Date(openedAt));
+
   const top = trending.data?.results.slice(0, 20) ?? [];
   const suggestions = forYou.data?.results ?? [];
   usePageArt(seed?.thumbnail ?? top[0]?.thumbnail ?? null);
 
   return (
     <Page title="Trang chủ">
-      <PageTitle>{seed ? 'Nghe tiếp' : 'Đang thịnh hành'}</PageTitle>
+      <PageTitle eyebrow={seed ? 'Nghe tiếp' : undefined}>
+        {user
+          ? `${hello}, ${displayName(user).split(' ').at(-1) ?? ''}`
+          : seed
+            ? hello
+            : 'Đang thịnh hành'}
+      </PageTitle>
+      <WeekSummary />
 
       {recent.length > 0 && (
         <Shelf
@@ -164,7 +188,9 @@ export default function HomePage() {
         </Shelf>
       )}
 
-      {season !== null && <WrapUpShelf year={season} />}
+      {season !== null && <ConcludeShelf period={season} />}
+
+      <MixShelf mixes={mixes} />
 
       {taste && personal.isPending && <ShelfSkeleton />}
       {personalTracks.length > 0 && taste && (
@@ -201,6 +227,8 @@ export default function HomePage() {
         </Shelf>
       )}
 
+      <MoodShelf />
+
       {trending.isPending && <ShelfSkeleton />}
       {trending.isError && (
         <ErrorNotice
@@ -227,6 +255,8 @@ export default function HomePage() {
           ))}
         </Shelf>
       )}
+
+      <NewReleasesShelf />
 
       {MORE_REGIONS.map((item) => (
         <RegionShelf key={item.region} {...item} />

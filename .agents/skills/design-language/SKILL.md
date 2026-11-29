@@ -116,11 +116,17 @@ and text is never wrapped at a fixed width smaller than the room it has.
 - Animate `transform` and, for non-glass elements, `opacity`. Never animate layout
   properties, and never fade an ancestor of glass. A dialog holds a glass panel,
   so it moves in and only its backdrop fades (`design/Dialog.tsx`).
-- An appearance change (scheme, wallpaper, a look, Chill mode) opens as a circle
+- An appearance change (scheme, wallpaper, a look, relax mode) opens as a circle
   from the control that made it (`design/reveal.ts`, View Transitions). Use it
   for changes to the whole page, not for small ones.
-- Chill mode (`design/chill.ts`) hides whatever carries `data-chill-hide`. New
-  chrome that is not the player or the backdrop gets that attribute.
+- Relax mode (`design/relax.ts`, widgets in `features/relax`) hides whatever
+  carries `data-relax-hide`, and the dock. New chrome that is not the backdrop gets
+  that attribute.
+- Big glass over moving content is redrawn every frame. Keep one large lens on
+  screen at a time (Conclude's front card; the cards beside it are flat), no
+  dispersion on large surfaces, and never move a large glass surface with the
+  pointer: the owner found a hover tilt on Conclude's card laggy (2026-11-29).
+  Soft lights behind glass are gradients, not `filter: blur`.
 - Everything respects `prefers-reduced-motion`.
 - Ambient motion (the aurora) is slow enough to go unnoticed.
 

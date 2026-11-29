@@ -389,6 +389,54 @@ pub fn plays_of(conn: &Connection, user_id: &str) -> rusqlite::Result<Vec<Play>>
         .collect()
 }
 
+/// One account's plays from `from` (inclusive) to `to` (exclusive), oldest
+/// first, at most `limit` of them.
+pub fn plays_between(
+    conn: &Connection,
+    user_id: &str,
+    from: i64,
+    to: i64,
+    limit: i64,
+) -> rusqlite::Result<Vec<Play>> {
+    let mut statement = conn.prepare(
+        "SELECT user_id, track_id, title, artist, thumbnail, duration, played_at
+         FROM plays WHERE user_id = ?1 AND played_at >= ?2 AND played_at < ?3
+         ORDER BY played_at LIMIT ?4",
+    )?;
+    statement
+        .query_map(rusqlite::params![user_id, from, to, limit], |row| {
+            Ok(Play {
+                user_id: row.get(0)?,
+                track_id: row.get(1)?,
+                title: row.get(2)?,
+                artist: row.get(3)?,
+                thumbnail: row.get(4)?,
+                duration: row.get(5)?,
+                played_at: row.get(6)?,
+            })
+        })?
+        .collect()
+}
+
+/// What one account had heard before a moment: the distinct track ids, and
+/// the distinct artist credits as they were written.
+pub fn heard_before(
+    conn: &Connection,
+    user_id: &str,
+    before: i64,
+) -> rusqlite::Result<(Vec<String>, Vec<String>)> {
+    let distinct = |column: &str| -> rusqlite::Result<Vec<String>> {
+        let mut statement = conn.prepare(&format!(
+            "SELECT DISTINCT {column} FROM plays
+             WHERE user_id = ?1 AND played_at < ?2 AND {column} <> ''"
+        ))?;
+        statement
+            .query_map(rusqlite::params![user_id, before], |row| row.get(0))?
+            .collect()
+    };
+    Ok((distinct("track_id")?, distinct("artist")?))
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Listening {
     pub plays: i64,
@@ -946,6 +994,46 @@ pub mod tests {
             let doc = sync_doc(c, "u1", "library")?.unwrap();
             assert_eq!((doc.revision, doc.data.as_str()), (2, "two"));
             assert!(sync_doc(c, "u1", "settings")?.is_none());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn plays_are_read_by_range_with_what_came_before() {
+        let db = Db::in_memory();
+        db.run_now(|c| {
+            insert_user(c, &member("u1", "a@b.vn", Status::Approved))?;
+            insert_user(c, &member("u2", "c@d.vn", Status::Approved))?;
+            for (user, track, artist, at) in [
+                ("u1", "a", "Đen", 1),
+                ("u1", "b", "MIN", 5),
+                ("u1", "a", "Đen", 6),
+                ("u1", "c", "", 9),
+                ("u2", "z", "Other", 5),
+            ] {
+                insert_play(
+                    c,
+                    &Play {
+                        user_id: user.into(),
+                        track_id: track.into(),
+                        title: String::new(),
+                        artist: artist.into(),
+                        thumbnail: String::new(),
+                        duration: 100.0,
+                        played_at: at,
+                    },
+                )?;
+            }
+            let range = plays_between(c, "u1", 5, 9, 10)?;
+            let ids: Vec<&str> = range.iter().map(|p| p.track_id.as_str()).collect();
+            assert_eq!(ids, ["b", "a"]);
+            assert_eq!(plays_between(c, "u1", 0, 100, 2)?.len(), 2);
+            let (tracks, artists) = heard_before(c, "u1", 6)?;
+            let mut tracks = tracks;
+            tracks.sort();
+            assert_eq!(tracks, ["a", "b"]);
+            assert_eq!(artists.len(), 2);
             Ok(())
         })
         .unwrap();

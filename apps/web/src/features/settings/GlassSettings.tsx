@@ -1,19 +1,12 @@
-import {
-  Bell,
-  ChevronRight,
-  EyeOff,
-  ShieldCheck,
-  SlidersHorizontal,
-  UserRound,
-} from 'lucide-react';
+import { Bell, ChevronRight, ShieldCheck, SlidersHorizontal, Sofa, UserRound } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router';
 import { displayName } from '@/account/model';
 import { useNotices } from '@/account/noticeStore';
 import { useAccount } from '@/account/store';
-import { useChill } from '@/design/chill';
 import { Range } from '@/design/Range';
+import { useRelax } from '@/design/relax';
 import { originOf } from '@/design/reveal';
 import { Segmented } from '@/design/Segmented';
 import { Glass, updateGlassSettings, useGlassMode, useGlassSettings } from '@/glass';
@@ -31,7 +24,7 @@ export function GlassSettings() {
   const mode = useGlassMode();
   const user = useAccount((state) => state.user);
   const unread = useNotices((state) => state.unread.length);
-  const enterChill = useChill((state) => state.enter);
+  const enterRelax = useRelax((state) => state.enter);
   const panelId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement | null>(null);
@@ -135,14 +128,14 @@ export function GlassSettings() {
               type="button"
               onClick={(event) => {
                 setOpen(false);
-                enterChill(originOf(event));
+                enterRelax(originOf(event));
               }}
               className="flex min-h-11 w-full items-center gap-3 rounded-2xl bg-wash px-3 text-left text-sm font-medium transition-colors hover:bg-wash-strong"
             >
-              <EyeOff aria-hidden="true" className="size-4 shrink-0 text-ink-2" />
-              <span className="min-w-0 flex-1 truncate">Chế độ Chill</span>
+              <Sofa aria-hidden="true" className="size-4 shrink-0 text-ink-2" />
+              <span className="min-w-0 flex-1 truncate">Chế độ thư giãn</span>
               <kbd className="hidden rounded-md bg-wash px-1.5 font-sans text-xs text-ink-3 md:block">
-                C
+                T
               </kbd>
             </button>
             <Segmented

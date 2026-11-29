@@ -19,7 +19,7 @@ import { Overview } from './Overview';
 import { Requests } from './Requests';
 import { Server } from './Server';
 import { Users } from './Users';
-import { WrapUpAdmin } from './WrapUpAdmin';
+import { ConcludeAdmin } from './ConcludeAdmin';
 
 interface Tab {
   path: string;
@@ -32,7 +32,7 @@ const TABS: Tab[] = [
   { path: 'requests', label: 'Duyệt đăng ký', icon: UserCheck },
   { path: 'users', label: 'Người dùng', icon: UsersIcon },
   { path: 'notices', label: 'Thông báo', icon: Megaphone },
-  { path: 'wrap-up', label: 'Wrap-Up', icon: Gift },
+  { path: 'conclude', label: 'Conclude', icon: Gift },
   { path: 'server', label: 'Máy chủ', icon: ServerIcon },
 ];
 
@@ -145,7 +145,7 @@ export default function AdminPage() {
         {tab === 'requests' && <Requests />}
         {tab === 'users' && <Users />}
         {tab === 'notices' && <Announcements />}
-        {tab === 'wrap-up' && <WrapUpAdmin />}
+        {tab === 'conclude' && <ConcludeAdmin />}
         {tab === 'server' && <Server />}
         {!current && (
           <EmptyState

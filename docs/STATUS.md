@@ -19,8 +19,8 @@ The owner's brief for the rewrite, still the yardstick for every change:
 
 | Area | State | Where |
 | --- | --- | --- |
-| Search, charts, artists, home shelves | Done | `features/{search,charts,artist,home}`, Rust |
-| Player, queue, lyrics, sleep timer, autoplay | Done | `player`, Rust `/lyrics` |
+| Search, charts, artists, home, playlists and albums, moods and genres | Done | `features/{search,charts,artist,home,collection}`, Rust `browse` |
+| Player, queue, lyrics, sleep timer, autoplay, equalizer | Done | `player`, Rust `/lyrics` |
 | Library, playlists, history, import, export | Done, synced to the account | `library`, `sync`, Rust `/import/resolve`, `/me/sync` |
 | Audio streaming and cache | Done | Rust `stream` |
 | Personalised suggestions | Done | `library/taste.ts`, Rust `/recommendations/personalized` |
@@ -28,13 +28,15 @@ The owner's brief for the rewrite, still the yardstick for every change:
 | Listen Together | Done | `rooms`, Express `routes/rooms.js` (the last thing on Express) |
 | Accounts: sign-in, registration, password reset, devices, profile pictures | Done | `account`, `features/account`, Rust `accounts`, SQLite |
 | Settings sync (scheme, accent, glass, wallpaper) | Done | `sync`, Rust `/me/sync` |
-| Admin area, announcements, Wrap-Up, server health | Done | `features/{admin,notices,wrapup}`, Rust |
-| Appearance: schemes, accents, wallpapers, looks, Chill mode | Done | `design`, `features/settings` |
+| Admin area, announcements, server health, listening rule | Done | `features/{admin,notices}`, Rust |
+| Musify Conclude (monthly and yearly) | Done | `features/conclude`, `library/periods.ts`, Rust `/me/plays` |
+| Appearance: schemes, accents, wallpapers, looks, motion | Done | `design`, `features/settings` |
+| Relax mode (widget grid) | Done | `design/relax.ts`, `features/relax` |
 | Liquid Glass | Refraction in Chromium, frost elsewhere | `glass` |
 | Deployment | Live: web app on GitHub Pages, server on Railway | `.github/workflows/pages.yml`, `Dockerfile`, `deploy/`, `docs/DEPLOY.md` |
 | Android and desktop shells | Removed; to be rebuilt on `apps/web` | — |
 
-Tests: 306 in the web app, 227 in Rust, 5 in Express. The smoke test checks 37
+Tests: 351 in the web app, 234 in Rust, 5 in Express. The smoke test checks 39
 things end to end.
 
 ## Decisions
@@ -96,9 +98,25 @@ Each of these was made on purpose. Change one only with a reason, and record it 
   synced copy, its own, the server's) and writes with the revision it read, retrying
   on a conflict. A device that never synced merges into the first account it signs
   in to; another account on the same device replaces the local copy. Not synced:
-  recent searches, downloads, custom wallpapers, refraction settings, Wrap-Up's
-  local play log. The server also records plays for the admin figures and the
-  Wrap-Up the admin sends.
+  recent searches, downloads, custom wallpapers, refraction settings, the device's
+  play log, the equalizer (it depends on the headphones), relax-mode layouts (they
+  depend on the screen). The server also records plays: for the admin figures, the
+  yearly Conclude the admin sends, and the listener's own Conclude on any device.
+- **Musify Conclude** (was Wrap-Up) has two levels, a month and a year, as the owner
+  asked; the all-time page is gone. Signed in it reads the server's plays
+  (`/me/plays`, every device), else the device's log. It is a deck of glass cards in
+  3D, turned by swipe, wheel, arrows or the dots; only the front card is a lens.
+  The home page offers it in December and January (the year) and in the first week
+  of a month (the month before). Old `/wrap-up` links and old notice titles still work.
+- **Relax mode** (Chế độ thư giãn) replaced Chill mode entirely: a fixed grid whose
+  size follows the screen's shape (12×8 wide, 8×8 square, 4×8 tall), one layout per
+  shape, kept per device. Widgets are edited by dragging, a corner grip, or the
+  keyboard; presets give a start. Notes are deliberately not saved.
+- **Mood and genre tiles are glass** (owner, 2026-11-29), each with its colour lit
+  behind it; YouTube is asked for their names in Vietnamese.
+- **Large glass and frame rate:** one big lens at a time, no dispersion on large
+  surfaces, no pointer-driven tilt of glass (it lagged), gradient lights instead of
+  blur filters behind glass.
 - **A play counts after 30 s** (or half a short track). History records at the
   first sound.
 - **Listen Together:** followers cannot change track, seek or skip; a follower may
@@ -122,8 +140,13 @@ Each of these was made on purpose. Change one only with a reason, and record it 
 
 Behaviour the original app had that is not here yet. Enough detail to rebuild each.
 
-- **Player:** crossfade, EQ, a shared-element morph from the dock into the
-  full-screen player.
+- **Player:** crossfade, a shared-element morph from the dock into the full-screen
+  player.
+- **Wrap-Up's all-time view** ("Toàn hành trình"): Conclude is a month or a year now,
+  as asked. The server still writes all-time summaries if `/admin/conclude/send` is
+  given `year: "all"`; the admin page no longer offers it. The admin preview is a
+  year only, from the server's summary, so it lacks the opener, discoveries,
+  sessions and weekdays that a listener's own Conclude has.
 - **Mobile audio:** Aurora's Android background-playback fixes. (The iOS MP4 header
   fix is done, on the server and for saved copies.)
 - **Accounts:** Supabase sign-in and its device envelope for native shells, the
@@ -137,8 +160,8 @@ Behaviour the original app had that is not here yet. Enough detail to rebuild ea
   offline-only mode; it now shows the same banner as a plain maintenance notice. No
   full-page view when the server cannot be reached.
 - **Announcements:** system notifications on the device for new notices.
-- **Wrap-Up:** the admin-only 3D presentation and its demo mode; the "top N% fan"
-  figure. Wrap-Up counts this device only.
+- **Conclude:** Aurora's admin-only 3D presentation and its demo mode; the "top N%
+  fan" figure.
 - **Playlist import:** Spotify's Web API for playlists past 100 tracks; importing
   into an existing playlist.
 - **Downloads:** choosing a lower quality (the server supports `q=low`).
@@ -151,6 +174,45 @@ Behaviour the original app had that is not here yet. Enough detail to rebuild ea
   server, the ffmpeg "faststart" remux, a warm yt-dlp worker, stream figures in the
   admin diagnostics.
 
+## Milestone 13 (owner's batch of 2026-11-29): done, not pushed
+
+Asked before the accounts deploy: the push and the Railway variables waited for it.
+Details are in the log.
+
+Refinements:
+
+- [x] Now Playing cover reaches the column's width on large screens (it was capped at
+      40dvh); container query on `lg`.
+- [x] The mute button keeps its circle (`shrink-0`).
+- [x] Shelf covers are not clipped at the top when they grow on hover.
+- [x] "Tiếp theo" becomes "Hàng chờ": what played, what is playing, what is next.
+- [x] Text on glass follows what is behind it (dark or light), not only the scheme:
+      `glass/contrast.ts` samples known backdrops (canvas, aurora, wallpaper, artwork).
+- [x] Sleep timer as a timer: a scroll wheel of minutes, presets, a countdown.
+
+Features:
+
+- [x] Listening needs an account by default: server setting (admin can turn it off),
+      enforced on `/api/stream` and `/api/resolve`; the web app asks to sign in.
+- [x] Volume: default 60 % on a squared curve (was 100 % linear); stored levels reset once.
+- [x] Equalizer: 10 bands, preamp, presets, response curve, glass sliders; in the
+      player and in Settings. Web Audio graph made only when needed (iOS background).
+      Kept per device, not synced (it depends on the headphones). Dialog backdrop blur
+      lowered from 6 px to 2 px at the owner's request.
+- [x] Breathing backgrounds everywhere, a livelier Now Playing background with styles,
+      speed and strength; an in-app "reduce motion" setting.
+- [x] Home: generated mixes, YouTube Music moods and genres (glass tiles), a stats
+      strip. Playlist and album pages. Search: filters (songs, artists, playlists,
+      albums) and suggestions. Charts: top, trending, artists, playlists, more countries.
+- [x] Library: grid, list and detailed views; sort by date added, title, artist, last
+      played, play count, length; filter by text and "downloaded"; per list, remembered.
+- [x] Chill mode replaced by "Chế độ thư giãn": a widget grid (clock with world time
+      zones and the lunar date, waveform, player, artwork, lyrics, queue, calendar,
+      notes, focus timer, breathing guide, today's listening), laid out per screen
+      shape, edited by dragging, presets.
+- [x] Wrap-Up becomes Musify Conclude, monthly and yearly, from the server's plays
+      when signed in: a horizontal deck (swipe, wheel, keys), 3D, glass, interactive.
+
 ## Next up
 
 1. Audio on the live server: the owner sets `YTDLP_COOKIES_TXT` from a throwaway
@@ -159,8 +221,8 @@ Behaviour the original app had that is not here yet. Enough detail to rebuild ea
    hosts (at 0.1 CPU yt-dlp needs about 60 s against a fixed 25 s), so a free
    0.1-CPU host becomes an option again.
 3. Rooms to Rust, then delete Express and the second process in the container.
-4. Wrap-Up and the listener's own statistics from the server's plays, so they cover
-   every device.
+4. The listener's own statistics (Tài khoản, Thư viện) from the server's plays, as
+   Conclude already is, so they cover every device.
 5. Import into an existing playlist; a quality setting; crossfade.
 6. A WebGL lens so Safari and iOS get refraction on the Now Playing sheet.
 7. Android and desktop shells on `apps/web`.
@@ -168,7 +230,8 @@ Behaviour the original app had that is not here yet. Enough detail to rebuild ea
 ## Not verified yet
 
 - Safari, Firefox and a real phone. iOS above all: the MP4 header fix, background
-  audio, sharing the Wrap-Up poster, dragging the queue by touch.
+  audio, sharing the Conclude poster, dragging the queue and relax-mode widgets by
+  touch, the equalizer's audio graph with the screen locked.
 - Two real browsers with audio in one room (the second member was always scripted).
 - A 1000-track import against the rate limit; Spotify short links.
 - Accounts on the live deployment: the cookie between Pages and Railway, the import
@@ -294,3 +357,24 @@ Newest last. One entry per milestone or owner request.
     which broke local image builds (the image now strips them).
   - Everyone signs in again once after this deploys (Express sessions are not
     carried over). The owner must set `ADMIN_PASSWORD` on Railway.
+- 2026-11-29 — **Milestone 13: the owner's batch.** Refinements: the Now Playing cover
+  fills its column on large screens; the mute button stays round; shelf covers no
+  longer clip on hover; "Hàng chờ" shows what played, what plays and what is next;
+  text on glass follows the lightness behind it; the sleep timer is a wheel with
+  presets. Features: listening needs an account by default (an admin setting;
+  `/stream` and `/resolve` take the session as `?t=`); a quieter default volume on a
+  squared curve; a 10-band Liquid Glass equalizer in the player and Settings;
+  breathing backgrounds and a livelier, configurable player backdrop, with an in-app
+  "less motion"; home mixes, moods and genres, stats, playlist and album pages,
+  search filters and suggestions, richer charts (`browse.rs`); library grid, list and
+  detail views with sorting and filters; relax mode replacing Chill mode; Musify
+  Conclude replacing Wrap-Up, with `/me/plays` on the server. Mid-way requests from
+  the owner: a lighter dialog blur, a readable "ĐANG PHÁT", glass mood tiles, and a
+  laggy hover on Conclude's card (the tilt is gone, side cards are flat, the lights
+  are gradients; measured at 60 fps idle and under the pointer).
+  - Verified: `npm run check` (351 web, 234 Rust, Express tests); smoke test 39/39
+    (adds the listening rule and `/me/plays`); in the browser at 1440×900 and phone
+    size: sign-in prompt, cover, queue, timer, equalizer, backdrops, glass mood tiles,
+    library views, relax mode (presets, drag, resize, remove, add, phone layout,
+    waveform and lyrics while playing), Conclude (month and year, keys, wheel, slides).
+  - Not verified: touch dragging on a real phone, Safari, the poster on iOS.

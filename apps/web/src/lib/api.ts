@@ -296,3 +296,76 @@ export function fetchLyrics(track: Track, signal?: AbortSignal) {
     { signal },
   );
 }
+
+// --- Browsing: playlists, albums, moods and genres ---------------------------
+
+export interface Collection {
+  id: string;
+  kind: 'playlist' | 'album';
+  name: string;
+  /** Who made it; empty when unknown. */
+  subtitle: string;
+  thumbnail: string | null;
+  trackCount: number | null;
+  year: number | null;
+}
+
+export interface CollectionPage extends Collection {
+  description: string | null;
+  tracks: Track[];
+  related: Collection[];
+}
+
+export function fetchCollection(kind: Collection['kind'], id: string, signal?: AbortSignal) {
+  return api<CollectionPage>(`/${kind}/${encodeURIComponent(id)}`, { signal });
+}
+
+export function searchCollections(q: string, kind: 'playlists' | 'albums', signal?: AbortSignal) {
+  return api<{ query: string; results: Collection[] }>(
+    `/search/collections?${query({ q, kind })}`,
+    { signal },
+  );
+}
+
+export function fetchSuggestions(q: string, signal?: AbortSignal) {
+  return api<{ suggestions: string[] }>(`/search/suggestions?${query({ q })}`, { signal });
+}
+
+export interface GenreChip {
+  id: string;
+  name: string;
+  /** `#rrggbb`. */
+  color: string;
+}
+
+export function fetchGenres(signal?: AbortSignal) {
+  return api<{ moods: GenreChip[]; genres: GenreChip[] }>('/browse/genres', { signal });
+}
+
+export interface GenrePage {
+  id: string;
+  name: string;
+  sections: { title: string; items: Collection[] }[];
+}
+
+export function fetchGenre(id: string, signal?: AbortSignal) {
+  return api<GenrePage>(`/browse/genre/${encodeURIComponent(id)}`, { signal });
+}
+
+export function fetchNewReleases(signal?: AbortSignal) {
+  return api<{ albums: Collection[] }>('/browse/new', { signal });
+}
+
+export interface ChartsOverview {
+  country: string;
+  /** ISO codes YouTube Music has charts for. */
+  countries: string[];
+  top: Track[];
+  trending: Track[];
+  artists: ArtistSummary[];
+  playlists: Collection[];
+}
+
+export function fetchChartsOverview(country: string, signal?: AbortSignal) {
+  return api<ChartsOverview>(`/charts/overview?${query({ country })}`, { signal });
+}

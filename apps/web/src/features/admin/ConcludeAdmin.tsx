@@ -5,7 +5,7 @@ import { Link } from 'react-router';
 import { Dialog } from '@/design/Dialog';
 import { ErrorNotice } from '@/design/Page';
 import { toast } from '@/design/toast';
-import { fetchWrapUpPreview, sendWrapUp } from './api';
+import { fetchConcludePreview, sendConclude } from './api';
 import { COUNT } from './model';
 import { BUTTON, PRIMARY, Problem, Section, Select } from './ui';
 
@@ -16,31 +16,31 @@ function yearChoices(now: number): number[] {
   return years;
 }
 
-export function WrapUpAdmin() {
+export function ConcludeAdmin() {
   const client = useQueryClient();
   const [now] = useState(() => new Date().getFullYear());
-  const [year, setYear] = useState<number | 'all'>(now);
+  const [year, setYear] = useState(now);
   const [target, setTarget] = useState('all');
   const [confirming, setConfirming] = useState(false);
   // The preview's list of recipients does not depend on the year.
   const preview = useQuery({
-    queryKey: ['admin', 'wrap-up', 'recipients'],
-    queryFn: ({ signal }) => fetchWrapUpPreview(now, 'me', signal),
+    queryKey: ['admin', 'conclude', 'recipients'],
+    queryFn: ({ signal }) => fetchConcludePreview(now, 'me', signal),
   });
   const recipients = preview.data?.recipients ?? [];
   const count = target === 'all' ? recipients.length : 1;
   const send = useMutation({
-    mutationFn: () => sendWrapUp(year, target),
+    mutationFn: () => sendConclude(year, target),
     onSuccess: (sent) => {
       setConfirming(false);
       void client.invalidateQueries({ queryKey: ['admin', 'announcements'] });
-      toast(`Đã gửi Wrap-Up tới ${COUNT.format(sent)} người`);
+      toast(`Đã gửi Musify Conclude tới ${COUNT.format(sent)} người`);
     },
   });
   const chosen = recipients.find((person) => person.id === target);
   const previewUser = chosen?.id ?? recipients[0]?.id;
   const previewLink = previewUser
-    ? `/wrap-up?${new URLSearchParams({ user: previewUser, year: String(year) }).toString()}`
+    ? `/conclude?${new URLSearchParams({ user: previewUser, p: String(year) }).toString()}`
     : null;
 
   if (preview.isError) {
@@ -55,21 +55,18 @@ export function WrapUpAdmin() {
 
   return (
     <div className="grid gap-x-12 gap-y-10 xl:grid-cols-[minmax(0,28rem)_minmax(0,1fr)]">
-      <Section title="Gửi Wrap-Up">
+      <Section title="Gửi Musify Conclude năm">
         <div className="space-y-4 rounded-3xl bg-wash p-5 sm:p-6">
           <Select
-            label="Giai đoạn"
+            label="Năm"
             value={String(year)}
-            onChange={(event) =>
-              setYear(event.target.value === 'all' ? 'all' : Number(event.target.value))
-            }
+            onChange={(event) => setYear(Number(event.target.value))}
           >
             {yearChoices(now).map((choice) => (
               <option key={choice} value={choice}>
                 Năm {choice}
               </option>
             ))}
-            <option value="all">Toàn hành trình</option>
           </Select>
           <Select
             label="Người nhận"
@@ -112,16 +109,16 @@ export function WrapUpAdmin() {
       <Section title="Người nhận thấy gì">
         <div className="space-y-3 text-ink-2">
           <p>
-            Mỗi người nhận một thông báo riêng tóm tắt giai đoạn đã chọn: số lượt nghe, thời gian
-            nghe, bài và nghệ sĩ nghe nhiều nhất. Thông báo có nút mở Wrap-Up trong ứng dụng.
+            Mỗi người nhận một thông báo riêng tóm tắt năm đã chọn: số lượt nghe, thời gian nghe,
+            bài và nghệ sĩ nghe nhiều nhất. Thông báo có nút mở Musify Conclude của năm đó.
           </p>
           <p>
-            Bản tóm tắt được tính từ lượt nghe máy chủ ghi nhận khi họ đã đăng nhập. Trang Wrap-Up
-            trong ứng dụng tính từ lượt nghe trên thiết bị đang dùng, nên hai bên có thể chênh nhau.
+            Cả bản tóm tắt lẫn trang Musify Conclude đều tính từ lượt nghe máy chủ ghi nhận khi họ
+            đã đăng nhập, trên mọi thiết bị. Người nghe còn xem được Conclude từng tháng.
           </p>
           <p>
-            “Xem trước” mở Wrap-Up dựng từ số liệu của máy chủ cho người được chọn, đúng như khi
-            gửi.
+            “Xem trước” mở Conclude của năm đó dựng từ bản tóm tắt của máy chủ cho người được chọn,
+            đúng như khi gửi.
           </p>
         </div>
       </Section>
@@ -130,8 +127,8 @@ export function WrapUpAdmin() {
         open={confirming}
         onClose={() => setConfirming(false)}
         dismissable={!send.isPending}
-        title={`Gửi Wrap-Up tới ${COUNT.format(count)} người?`}
-        description={`${year === 'all' ? 'Toàn hành trình' : `Năm ${year}`}. Mỗi người nhận một thông báo, không thu hồi hàng loạt được.`}
+        title={`Gửi Musify Conclude tới ${COUNT.format(count)} người?`}
+        description={`Năm ${year}. Mỗi người nhận một thông báo, không thu hồi hàng loạt được.`}
       >
         <Problem error={send.error} />
         <div className="flex flex-wrap justify-end gap-2 pt-2">

@@ -177,16 +177,6 @@ export function sanitizeStats(raw: unknown): PlayStat[] {
   return stats.slice(0, STATS_LIMIT);
 }
 
-/**
- * The year Wrap-Up is in season for: December shows the year ending, January
- * the one just ended. Null the rest of the time.
- */
-export function wrapUpSeason(now: Date): number | null {
-  if (now.getMonth() === 11) return now.getFullYear();
-  if (now.getMonth() === 0) return now.getFullYear() - 1;
-  return null;
-}
-
 /** The tracks heard most often in a list of timed plays, most first; ties go to the latest heard. */
 export function mostPlayed(plays: readonly { track: Track; at: number }[], limit: number): Track[] {
   const tally = new Map<string, { track: Track; count: number; last: number }>();

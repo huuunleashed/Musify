@@ -1,7 +1,7 @@
 //! Times as the database keeps them (milliseconds since the epoch) and as the
 //! API sends them (ISO 8601 in UTC, as JavaScript's `toISOString`).
 //!
-//! Reports that speak of days, months and hours (Wrap-Up) read times in
+//! Reports that speak of days, months and hours (Conclude) read times in
 //! Vietnam's zone, UTC+7 all year: the app is Vietnamese, and a server's own
 //! zone (UTC on most hosts) would put a 6 a.m. listen in the "night" bucket.
 

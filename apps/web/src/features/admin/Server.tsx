@@ -1,7 +1,17 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useServerOptions } from '@/account/serverOptions';
+import { Switch } from '@/design/Switch';
+import { toast } from '@/design/toast';
 import { AlertTriangle, CheckCircle2, OctagonAlert } from 'lucide-react';
 import { ErrorNotice } from '@/design/Page';
-import { fetchAudio, fetchHealth, type Health, type HealthPoint } from './api';
+import {
+  fetchAudio,
+  fetchHealth,
+  fetchSettings,
+  saveSettings,
+  type Health,
+  type HealthPoint,
+} from './api';
 import { COUNT, formatBytes, formatUptime, formatWhen } from './model';
 import { Figure, Meter, Section } from './ui';
 
@@ -201,6 +211,50 @@ function Audio() {
   );
 }
 
+/** Switches that change how the server treats everyone. */
+function Rules() {
+  const client = useQueryClient();
+  const settings = useQuery({
+    queryKey: ['admin', 'settings'],
+    queryFn: ({ signal }) => fetchSettings(signal),
+  });
+  const save = useMutation({
+    mutationFn: saveSettings,
+    onSuccess: (saved) => {
+      client.setQueryData(['admin', 'settings'], saved);
+      useServerOptions.setState({ listenRequiresAccount: saved.listenRequiresAccount });
+      toast(
+        saved.listenRequiresAccount
+          ? 'Từ giờ cần đăng nhập để nghe nhạc'
+          : 'Ai cũng nghe được, không cần đăng nhập',
+      );
+    },
+    onError: () => toast('Không lưu được thay đổi'),
+  });
+  return (
+    <Section title="Quy định">
+      {settings.isPending ? (
+        <div aria-hidden="true" className="h-14 animate-pulse rounded-2xl bg-wash" />
+      ) : settings.isError ? (
+        <ErrorNotice
+          title="Không đọc được quy định"
+          error={settings.error}
+          onRetry={() => void settings.refetch()}
+        />
+      ) : (
+        <div className="max-w-xl">
+          <Switch
+            label="Cần đăng nhập để nghe nhạc"
+            hint="Khách vẫn xem và tìm được nhạc, nhưng phải đăng nhập mới phát được. Máy chủ kiểm tra từng lần phát."
+            checked={save.variables?.listenRequiresAccount ?? settings.data.listenRequiresAccount}
+            onChange={(checked) => save.mutate({ listenRequiresAccount: checked })}
+          />
+        </div>
+      )}
+    </Section>
+  );
+}
+
 export function Server() {
   const health = useQuery({
     queryKey: ['admin', 'health'],
@@ -209,6 +263,7 @@ export function Server() {
   });
   return (
     <div className="space-y-16">
+      <Rules />
       <Audio />
       {health.isPending ? (
         <div aria-hidden="true" className="h-64 animate-pulse rounded-3xl bg-wash" />

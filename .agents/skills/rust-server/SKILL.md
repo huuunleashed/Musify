@@ -49,7 +49,7 @@ The web dev server chooses its API target with `MUSIFY_BACKEND_PORT`.
 | --- | --- |
 | `main.rs` | Startup, router assembly, security headers, graceful shutdown. |
 | `db.rs` | The SQLite connection (one, behind a mutex, used through `Db::run` on a blocking thread) and the migrations (`MIGRATIONS`, numbered by `user_version`). |
-| `accounts/` | Accounts: `store.rs` (all SQL), `model.rs` (rows and validation), `password.rs` (Argon2id, Express's scrypt), `token.rs` (access tokens, the device cookie), `mod.rs` (`Accounts`, sign-in, the `Caller`/`AdminCaller` extractors), `reset.rs` + `mail.rs`, `notices.rs`, `wrapup.rs`, `clock.rs` (UTC+7), `import.rs` (Express's store, once). |
+| `accounts/` | Accounts: `store.rs` (all SQL), `model.rs` (rows and validation), `password.rs` (Argon2id, Express's scrypt), `token.rs` (access tokens, the device cookie), `mod.rs` (`Accounts`, sign-in, the `Caller`/`AdminCaller` extractors), `reset.rs` + `mail.rs`, `notices.rs`, `conclude.rs` (the yearly summary and its notices), `clock.rs` (UTC+7), `import.rs` (Express's store, once). |
 | `identity.rs` | Puts the verified caller into `x-musify-user` for Express and strips a client's copy. |
 | `system.rs` | Host health (sysinfo), sampled every 10 s. |
 | `error.rs`, `extract.rs` | `ApiError` (`{ error, code }` + `Retry-After`); `JsonBody`, which takes an empty body as the default. |
@@ -111,7 +111,7 @@ The web dev server chooses its API target with `MUSIFY_BACKEND_PORT`.
 
 Order so far: health and static files, lyrics, charts, search and artists,
 recommendations, the stream path, personalised recommendations, playlist import,
-accounts with statistics, announcements, Wrap-Up and admin. Left: rooms and the
+accounts with statistics, announcements, Conclude and admin. Left: rooms and the
 WebSocket, then removing Express and the proxy.
 
 ## What porting lyrics taught

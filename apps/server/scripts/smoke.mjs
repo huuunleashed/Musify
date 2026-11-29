@@ -341,8 +341,23 @@ const json = async (path, init) => {
       !after.body?.announcements?.some((item) => item.id === noticeId),
   );
 
-  const preview = await json(`/api/admin/wrap-up/preview?year=all&userId=${userId}`, { headers: admin });
-  check('Wrap-Up previews the listener', preview.body?.report?.overview?.totalPlays === 1);
+  const year = new Date().getFullYear();
+  const preview = await json(`/api/admin/conclude/preview?year=${year}&userId=${userId}`, {
+    headers: admin,
+  });
+  check('Conclude previews the listener', preview.body?.report?.overview?.totalPlays === 1);
+
+  const plays = await json(`/api/me/plays?from=${Date.now() - 3_600_000}&to=${Date.now() + 1000}`, {
+    headers: listener,
+  });
+  const anonymousPlays = await json('/api/me/plays');
+  check(
+    'a listener reads their own plays for Conclude, and only signed in',
+    plays.body?.plays?.length === 1 &&
+      Array.isArray(plays.body?.earlier?.tracks) &&
+      anonymousPlays.response.status === 401,
+    `plays=${plays.body?.plays?.length} anonymous=${anonymousPlays.response.status}`,
+  );
 
   const room = await json('/api/rooms', {
     method: 'POST',
@@ -379,11 +394,27 @@ const json = async (path, init) => {
   check('deleting the account ends its sessions', removed.response.ok && gone.response.status === 401);
 }
 
-// 6. Audio, served by Rust: the start, a seek far past it, and the edges of Range.
+// 6. Audio, served by Rust: only for a session (by default), then the start, a
+// seek far past it, and the edges of Range.
 {
   const id = 'hGu7BVQy5G0';
-  const url = `${base}/api/stream/${id}`;
   const native = (response) => response.headers.get('x-musify-served-by') === 'rust';
+  const owner = await json('/api/admin/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD }),
+  });
+  const token = owner.body?.token ?? '';
+  const options = await json('/api/auth/options');
+  const anonymous = await json(`/api/stream/${id}`);
+  check(
+    'audio needs a session while the server asks for one',
+    options.body?.listenRequiresAccount === false ||
+      (anonymous.response.status === 401 && anonymous.body?.code === 'SIGN_IN_TO_LISTEN'),
+    `listenRequiresAccount=${options.body?.listenRequiresAccount} status=${anonymous.response.status}`,
+  );
+  // The element cannot send headers, so the token rides in the query.
+  const url = `${base}/api/stream/${id}?t=${encodeURIComponent(token)}`;
 
   const started = Date.now();
   const first = await fetch(url, { headers: { Range: 'bytes=0-65535' } });
@@ -422,7 +453,7 @@ const json = async (path, init) => {
       `status=${beyond.status}`,
     );
 
-    const ready = await json(`/api/resolve/${id}`);
+    const ready = await json(`/api/resolve/${id}`, { headers: { Authorization: `Bearer ${token}` } });
     check(
       'resolve reports the track as ready',
       ready.response.ok && native(ready.response) && ready.body?.ok === true && ['disk', 'progressive'].includes(ready.body?.cached),
@@ -435,6 +466,10 @@ const json = async (path, init) => {
     'an invalid video id is a 400 from Rust',
     invalid.response.status === 400 && native(invalid.response) && typeof invalid.body?.error === 'string',
   );
+  await fetch(`${base}/api/auth/logout`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'X-Requested-With': 'XMLHttpRequest' },
+  });
 }
 
 const failed = results.filter((pass) => !pass).length;

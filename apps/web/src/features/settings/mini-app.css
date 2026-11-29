@@ -208,8 +208,8 @@
   }
 
   /* A card being hovered drifts its backdrop, as the real one drifts. */
-  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-    .choice:hover .mini-backdrop {
+  @media (hover: hover) {
+    html[data-motion='full'] .choice:hover .mini-backdrop {
       scale: 1.08;
     }
   }
@@ -226,8 +226,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .choice-check {
-    animation: none;
-  }
+html[data-motion='reduced'] .choice-check {
+  animation: none;
 }

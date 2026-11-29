@@ -1,6 +1,6 @@
 /**
  * Listening statistics for this device, kept in localStorage. The arithmetic is
- * in `stats.ts`. Each play also goes to the timed log in `playLog.ts` (Wrap-Up).
+ * in `stats.ts`. Each play also goes to the timed log in `playLog.ts` (Musify Conclude).
  */
 
 import { create } from 'zustand';

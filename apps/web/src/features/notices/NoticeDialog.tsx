@@ -4,7 +4,7 @@ import { LevelBadge } from '@/account/LevelBadge';
 import { useNotices } from '@/account/noticeStore';
 import { noticeTitle, withoutTags } from '@/account/notices';
 import { Dialog } from '@/design/Dialog';
-import { wrapUpLink } from './NoticeList';
+import { concludeLink } from './NoticeList';
 
 /**
  * New announcements, one at a time, when they arrive. "Để sau" keeps one in
@@ -19,7 +19,7 @@ export function NoticeDialog() {
   const waiting = unread.filter((notice) => !snoozed.includes(notice.id));
   const notice = waiting[0];
   if (!notice) return null;
-  const link = wrapUpLink(notice);
+  const link = concludeLink(notice);
 
   return (
     <Dialog
@@ -56,7 +56,7 @@ export function NoticeDialog() {
             className="inline-flex min-h-10 items-center gap-2 rounded-full bg-ink px-5 text-sm font-semibold text-on-ink"
           >
             <Gift aria-hidden="true" className="size-4" />
-            Xem Wrap-Up
+            Xem Musify Conclude
           </button>
         ) : (
           <button

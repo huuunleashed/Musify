@@ -51,7 +51,7 @@ In `apps/server/src` unless marked Express:
 | Recommendations, import | `routes/recommend.rs`, `recommend.rs`, `routes/import.rs`, `import.rs` |
 | Sign-in, sessions, registration, password reset | `routes/auth.rs`, `accounts/` |
 | Your own account, sync, pictures, plays, notices | `routes/me.rs`, `accounts/store.rs` |
-| Admin | `routes/admin.rs`, `accounts/wrapup.rs`, `system.rs` |
+| Admin | `routes/admin.rs`, `accounts/conclude.rs`, `system.rs` |
 | Listen Together | Express: `backend/src/routes/rooms.js`, `lib/roomManager.js` (WebSocket at `/ws/rooms`) |
 
 ## Checking a live response

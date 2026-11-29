@@ -1,8 +1,8 @@
-import { useQuery } from '@tanstack/react-query';
 import { Check, ImageUp, LogOut, Pencil, Trash2, X } from 'lucide-react';
 import { useRef, useState, type ChangeEvent, type SubmitEvent } from 'react';
 import { Avatar } from '@/account/Picture';
 import { displayName, registrationProblem, MIN_PASSWORD_LENGTH } from '@/account/model';
+import { useServerOptions } from '@/account/serverOptions';
 import { useAccount } from '@/account/store';
 import { Page, PageTitle } from '@/design/Page';
 import { toast } from '@/design/toast';
@@ -10,7 +10,6 @@ import { useDownloads } from '@/downloads/store';
 import { Glass } from '@/glass';
 import { useLibrary } from '@/library/store';
 import { useSyncStatus } from '@/sync/engine';
-import { fetchOptions } from './api';
 import { ForgotPassword } from './ForgotPassword';
 import { Listening } from './Listening';
 import { Security } from './Security';
@@ -159,12 +158,7 @@ function SignedOut() {
   const [mode, setMode] = useState<'sign-in' | 'register' | 'reset'>('sign-in');
   const [sent, setSent] = useState<string | null>(null);
   // Offered only when the server can send the codes.
-  const options = useQuery({
-    queryKey: ['auth', 'options'],
-    queryFn: ({ signal }) => fetchOptions(signal),
-    staleTime: Infinity,
-  });
-  const canReset = options.data?.passwordReset === true;
+  const canReset = useServerOptions((state) => state.passwordReset);
 
   return (
     <div>

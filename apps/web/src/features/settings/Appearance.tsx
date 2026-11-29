@@ -1,4 +1,4 @@
-import { Check, EyeOff, ImagePlus, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react';
+import { Check, ImagePlus, LoaderCircle, RefreshCw, Sofa, Trash2 } from 'lucide-react';
 import {
   useEffect,
   useMemo,
@@ -8,7 +8,8 @@ import {
   type ReactNode,
 } from 'react';
 import { artworkSource } from '@/design/Artwork';
-import { useChill } from '@/design/chill';
+import { useMotion, useReducedMotion } from '@/design/motion';
+import { useRelax } from '@/design/relax';
 import { Range } from '@/design/Range';
 import { Segmented } from '@/design/Segmented';
 import { originOf, revealChange, type Point } from '@/design/reveal';
@@ -34,6 +35,7 @@ import {
 import { WALLPAPER_PRESETS, wallpaperPreset } from '@/design/wallpapers';
 import { useWallpaper, useWallpaperDim, type CustomPicture } from '@/design/wallpaperStore';
 import { useLibrary } from '@/library/store';
+import { PlayerBackdropControls } from '@/player/BackdropControls';
 import { usePlayer } from '@/player/store';
 import { LOOKS, activeLook, type Look } from './looks';
 import { MiniApp, type MiniPicture } from './MiniApp';
@@ -493,21 +495,61 @@ function Wallpapers({ current }: { current: Preview }) {
   );
 }
 
-function Chill() {
-  const enter = useChill((state) => state.enter);
+function Relax() {
+  const enter = useRelax((state) => state.enter);
   return (
     <Group
-      title="Chế độ Chill"
-      hint="Ẩn trang và thanh điều hướng, chỉ giữ ảnh nền và trình phát. Phím C để bật hoặc tắt, Esc để quay lại."
+      title="Chế độ thư giãn"
+      hint="Một màn hình tiện ích trên nền chuyển động: đồng hồ, sóng nhạc, lời bài hát, lịch, ghi chú, hẹn giờ tập trung và nhiều hơn. Tự sắp xếp trên lưới, mỗi kiểu màn hình một bố cục. Phím T để mở, Esc để quay lại."
     >
       <button
         type="button"
         onClick={(event) => enter(originOf(event))}
         className="inline-flex items-center gap-2 rounded-full bg-wash px-5 py-2.5 text-sm font-semibold transition-colors hover:bg-wash-strong"
       >
-        <EyeOff aria-hidden="true" className="size-4" />
-        Bật Chế độ Chill
+        <Sofa aria-hidden="true" className="size-4" />
+        Mở Chế độ thư giãn
       </button>
+    </Group>
+  );
+}
+
+/** How much the backdrops move, here and in the player, and the app-wide "less motion". */
+function Motion() {
+  const reduce = useMotion((state) => state.reduce);
+  const backdrop = useMotion((state) => state.backdrop);
+  const update = useMotion((state) => state.update);
+  const reduced = useReducedMotion();
+  return (
+    <Group
+      title="Chuyển động"
+      hint="Nền của ứng dụng và của trình phát. Giảm chuyển động giữ mọi thứ đứng yên và tắt các hiệu ứng chuyển cảnh."
+    >
+      <div className="grid gap-6 lg:grid-cols-2">
+        <div className="space-y-4">
+          <Segmented
+            label="Giảm chuyển động"
+            value={reduce}
+            options={[
+              { value: 'system', label: 'Theo hệ thống' },
+              { value: 'on', label: 'Bật' },
+              { value: 'off', label: 'Tắt' },
+            ]}
+            onChange={(value) => update({ reduce: value })}
+          />
+          <Segmented
+            label="Nền ứng dụng"
+            value={reduced ? 'still' : backdrop}
+            options={[
+              { value: 'still', label: 'Tĩnh' },
+              { value: 'breathe', label: 'Thở' },
+              { value: 'flow', label: 'Trôi' },
+            ]}
+            onChange={(value) => update({ backdrop: value })}
+          />
+        </div>
+        <PlayerBackdropControls />
+      </div>
     </Group>
   );
 }
@@ -531,7 +573,8 @@ export function Appearance() {
         <Schemes current={current} />
         <Accents accent={accent} />
         <Wallpapers current={current} />
-        <Chill />
+        <Motion />
+        <Relax />
       </div>
     </section>
   );

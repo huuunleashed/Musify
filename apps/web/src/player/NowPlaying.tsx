@@ -22,9 +22,12 @@ import { Glass } from '@/glass';
 import type { Track } from '@/lib/api';
 import { formatDuration } from '@/lib/format';
 import { RoomQueue } from '@/rooms/RoomQueue';
-import { FavoriteButton } from '@/tracks/TrackRow';
+import { FavoriteButton, PlayingBars } from '@/tracks/TrackRow';
 import { TrackMenu } from '@/tracks/TrackMenu';
+import { BackdropButton } from './BackdropControls';
+import { EqualizerButton } from './EqualizerPanel';
 import { Lyrics } from './Lyrics';
+import { PlayerBackdrop } from './PlayerBackdrop';
 import { Scrubber } from './Scrubber';
 import { shouldDismiss } from './sheet';
 import { SleepButton } from './SleepButton';
@@ -147,7 +150,8 @@ function Volume() {
         onClick={toggleMuted}
         aria-pressed={muted}
         aria-label={muted ? 'Bật tiếng' : 'Tắt tiếng'}
-        className={`${QUIET_BUTTON} text-ink-2`}
+        // A flex item next to the slider: without this it gives up width and stops being round.
+        className={`${QUIET_BUTTON} shrink-0 text-ink-2`}
       >
         <Icon aria-hidden="true" className="size-5" />
       </button>
@@ -237,7 +241,7 @@ function UpNext() {
 
   if (tracks.length === 0) {
     return (
-      <p className="text-ink-2">
+      <p className="text-sm text-ink-2">
         {autoplay
           ? 'Hết hàng chờ. Khi bài này kết thúc, Musify sẽ phát tiếp những bài tương tự.'
           : 'Hết hàng chờ. Thêm bài từ menu của bất kỳ bài hát nào.'}
@@ -247,7 +251,9 @@ function UpNext() {
   return (
     <>
       <div className="mb-2 flex items-center justify-between">
-        <span className="text-sm text-ink-2">{tracks.length} bài đang chờ</span>
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-2">
+          Tiếp theo · {tracks.length}
+        </h3>
         <button
           type="button"
           onClick={clearUpcoming}
@@ -277,6 +283,100 @@ function UpNext() {
   );
 }
 
+/** A track that has already played in this queue: tapping it plays it again. */
+function PlayedRow({ track }: { track: Track }) {
+  const play = usePlayer((state) => state.play);
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => play(track)}
+        className="grid w-full grid-cols-[2.75rem_minmax(0,1fr)_auto] items-center gap-3 rounded-xl py-1.5 pl-8 pr-12 text-left opacity-60 transition-opacity hover:bg-wash hover:opacity-100 focus-visible:opacity-100"
+      >
+        <Artwork url={track.thumbnail} className="rounded-art" />
+        <span className="min-w-0">
+          <span className="block truncate text-sm font-medium">{track.title}</span>
+          <span className="block truncate text-xs text-ink-2">{track.artist}</span>
+        </span>
+        <span className="tabular text-xs text-ink-3">{formatDuration(track.duration)}</span>
+      </button>
+    </li>
+  );
+}
+
+const QUEUE_HISTORY = 50;
+/** Height of the panel's faded top edge (2.5rem). */
+const QUEUE_FADE_PX = 40;
+
+/**
+ * The whole queue: what has played (above, dimmed), what is playing, and what
+ * is next. It opens scrolled to the current track, so "next" is what shows first.
+ */
+function Queue() {
+  const queue = usePlayer((state) => state.queue);
+  const current = usePlayer((state) => state.current);
+  const playing = usePlayer((state) => state.status === 'playing');
+  const nowSection = useRef<HTMLElement>(null);
+  const index = current ? queue.findIndex((track) => track.id === current.id) : -1;
+  const played = index > 0 ? queue.slice(Math.max(0, index - QUEUE_HISTORY), index) : [];
+  const currentId = current?.id;
+
+  // The panel fades its top 2.5rem (`.scroll-fade`): the heading lands just below it.
+  useEffect(() => {
+    const section = nowSection.current;
+    const scroller = section?.closest<HTMLElement>('[data-panel-scroller]');
+    if (section && scroller) scroller.scrollTop = Math.max(0, section.offsetTop - QUEUE_FADE_PX);
+  }, [currentId]);
+
+  return (
+    <div className="pt-10">
+      {played.length > 0 && (
+        <section aria-label="Đã phát">
+          <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-2">
+            Đã phát · {played.length}
+          </h3>
+          <ol>
+            {played.map((track) => (
+              <PlayedRow key={track.id} track={track} />
+            ))}
+          </ol>
+        </section>
+      )}
+      {current && (
+        <section
+          ref={nowSection}
+          aria-label="Đang phát"
+          className={played.length > 0 ? 'mt-5' : ''}
+        >
+          <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-2">
+            Đang phát
+          </h3>
+          <ol>
+            <li
+              aria-current="true"
+              className="grid grid-cols-[2.75rem_minmax(0,1fr)_auto] items-center gap-3 rounded-xl bg-wash py-1.5 pl-8 pr-4"
+            >
+              <Artwork url={current.thumbnail} className="rounded-art" />
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-semibold text-accent">
+                  {current.title}
+                </span>
+                <span className="block truncate text-xs text-ink-2">{current.artist}</span>
+              </span>
+              <span className={playing ? '' : '[&_span]:[animation-play-state:paused]'}>
+                <PlayingBars />
+              </span>
+            </li>
+          </ol>
+        </section>
+      )}
+      <section aria-label="Tiếp theo" className="mt-5">
+        <UpNext />
+      </section>
+    </div>
+  );
+}
+
 /** In a shared session the room's queue comes first; a leader's own queue follows it. */
 function SharedUpNext() {
   const leading = usePlayer((state) => state.sharing === 'leading');
@@ -300,7 +400,7 @@ function SharedUpNext() {
 type Panel = 'lyrics' | 'queue';
 const PANELS: { id: Panel; label: string }[] = [
   { id: 'lyrics', label: 'Lời bài hát' },
-  { id: 'queue', label: 'Tiếp theo' },
+  { id: 'queue', label: 'Hàng chờ' },
 ];
 
 /**
@@ -363,8 +463,9 @@ export function NowPlaying() {
           dragConstraints={{ top: 0, bottom: 0 }}
           dragElastic={{ top: 0, bottom: 0.7 }}
           onDragEnd={dismissIfPulled}
-          className="now-playing fixed inset-0 z-50 overflow-y-auto overscroll-contain lg:overflow-hidden"
+          className="now-playing fixed inset-0 z-50 overflow-hidden"
         >
+          <PlayerBackdrop />
           <div
             onPointerDown={(event) => dragControls.start(event)}
             aria-hidden="true"
@@ -372,103 +473,115 @@ export function NowPlaying() {
           >
             <span className="h-1 w-10 rounded-full bg-ink-3" />
           </div>
-          <div className="mx-auto grid max-w-[120rem] gap-10 px-6 pb-10 pt-[max(2rem,env(safe-area-inset-top))] lg:h-full lg:pt-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-16 lg:px-12">
-            <section className="mx-auto flex w-full max-w-md flex-col lg:justify-center 2xl:max-w-xl">
-              <div className="flex items-center justify-between">
-                <Glass
-                  as="button"
-                  type="button"
-                  variant="clear"
-                  ref={(node: HTMLElement | null) => {
-                    closeButton.current = node;
-                  }}
-                  onClick={() => setExpanded(false)}
-                  aria-label="Thu nhỏ trình phát"
-                  optics={{ bezel: 10, refraction: 14 }}
-                  className="grid size-11 place-items-center rounded-full"
-                >
-                  <ChevronDown aria-hidden="true" className="size-6" />
-                </Glass>
-                <span className="flex items-center">
-                  <SleepButton />
-                  <TrackMenu track={current} />
-                </span>
-              </div>
-
-              {/* Art breathes with playback: full size while playing, settled back when paused. */}
-              <motion.div
-                animate={{ scale: status === 'playing' ? 1 : 0.86 }}
-                transition={ART_SPRING}
-                // Sized by the shorter of width and height so the controls stay on screen.
-                className="mx-auto mt-6 w-[min(100%,40dvh)]"
-              >
-                <Artwork
-                  url={current.thumbnail}
-                  size="lg"
-                  className="w-full rounded-[2rem] shadow-[0_40px_100px_-30px_rgb(0_0_0/0.85)]"
-                />
-              </motion.div>
-
-              <div className="mt-8 flex items-start gap-2">
-                <div className="min-w-0 flex-1">
-                  <h2 className="font-display text-3xl font-bold leading-tight text-balance sm:text-4xl">
-                    {current.title}
-                  </h2>
-                  {status === 'error' ? (
-                    <p role="alert" className="mt-2 text-warn">
-                      {error}
-                    </p>
-                  ) : (
-                    <p className="mt-2 truncate text-lg text-ink-2">{current.artist}</p>
-                  )}
-                </div>
-                <FavoriteButton track={current} className="mt-1" />
-              </div>
-
-              <div className="mt-6">
-                <Scrubber />
-              </div>
-              <div className="mt-3">
-                <Transport />
-              </div>
-              <Volume />
-            </section>
-
-            <section className="flex min-h-0 min-w-0 flex-col lg:py-6">
-              <div
-                role="group"
-                aria-label="Nội dung kèm theo"
-                className="inline-flex gap-1 self-start rounded-full bg-wash p-1"
-              >
-                {PANELS.map((item) => (
-                  <button
-                    key={item.id}
+          {/* The sheet stays put while this scrolls (phones), so the backdrop does not scroll away. */}
+          <div className="absolute inset-0 overflow-y-auto overscroll-contain lg:overflow-hidden">
+            <div className="mx-auto grid max-w-[120rem] gap-10 px-6 pb-10 pt-[max(2rem,env(safe-area-inset-top))] lg:h-full lg:pt-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-16 lg:px-12">
+              <section className="mx-auto flex w-full max-w-md flex-col lg:min-h-0 lg:justify-center 2xl:max-w-xl">
+                <div className="flex items-center justify-between">
+                  <Glass
+                    as="button"
                     type="button"
-                    aria-pressed={panel === item.id}
-                    onClick={() => setPanel(item.id)}
-                    className={`rounded-full px-4 py-2 text-sm font-medium transition-colors ${
-                      panel === item.id ? 'bg-ink text-on-ink' : 'text-ink-2 hover:text-ink'
-                    }`}
+                    variant="clear"
+                    ref={(node: HTMLElement | null) => {
+                      closeButton.current = node;
+                    }}
+                    onClick={() => setExpanded(false)}
+                    aria-label="Thu nhỏ trình phát"
+                    optics={{ bezel: 10, refraction: 14 }}
+                    className="grid size-11 place-items-center rounded-full"
                   >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-              <motion.div
-                // Its own scroller at every width, so following the lyrics never moves the sheet.
-                // `layoutScroll`: rows rearranged inside it animate from where they really were.
-                layoutScroll
-                className="scroll-fade scrollbar-none relative mt-4 min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pr-3 max-lg:h-[64dvh] max-lg:flex-none"
-              >
-                {panel === 'lyrics' ? (
-                  <Lyrics key={current.id} track={current} />
-                ) : shared ? (
-                  <SharedUpNext />
-                ) : (
-                  <UpNext />
-                )}
-              </motion.div>
-            </section>
+                    <ChevronDown aria-hidden="true" className="size-6" />
+                  </Glass>
+                  <span className="flex items-center">
+                    <BackdropButton />
+                    <EqualizerButton />
+                    <SleepButton />
+                    <TrackMenu track={current} />
+                  </span>
+                </div>
+
+                {/*
+                Art breathes with playback: full size while playing, settled back when paused.
+                On a phone the sheet scrolls and the art is held to 40% of the height. On a
+                wide screen the column is the height of the window: the art takes the room
+                the controls leave, up to the column's width (a size container measures both).
+              */}
+                <div className="mt-6 lg:min-h-0 lg:max-h-[28rem] lg:flex-1 lg:[container-type:size] 2xl:max-h-[36rem]">
+                  <motion.div
+                    animate={{ scale: status === 'playing' ? 1 : 0.86 }}
+                    transition={ART_SPRING}
+                    className="mx-auto w-[min(100%,40dvh)] lg:w-[min(100cqw,100cqh)]"
+                  >
+                    <Artwork
+                      url={current.thumbnail}
+                      size="lg"
+                      className="w-full rounded-[2rem] shadow-[0_40px_100px_-30px_rgb(0_0_0/0.85)]"
+                    />
+                  </motion.div>
+                </div>
+
+                <div className="mt-8 flex items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="font-display text-3xl font-bold leading-tight text-balance sm:text-4xl">
+                      {current.title}
+                    </h2>
+                    {status === 'error' ? (
+                      <p role="alert" className="mt-2 text-warn">
+                        {error}
+                      </p>
+                    ) : (
+                      <p className="mt-2 truncate text-lg text-ink-2">{current.artist}</p>
+                    )}
+                  </div>
+                  <FavoriteButton track={current} className="mt-1" />
+                </div>
+
+                <div className="mt-6">
+                  <Scrubber />
+                </div>
+                <div className="mt-3">
+                  <Transport />
+                </div>
+                <Volume />
+              </section>
+
+              <section className="flex min-h-0 min-w-0 flex-col lg:py-6">
+                <div
+                  role="group"
+                  aria-label="Nội dung kèm theo"
+                  className="inline-flex gap-1 self-start rounded-full bg-wash p-1"
+                >
+                  {PANELS.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={panel === item.id}
+                      onClick={() => setPanel(item.id)}
+                      className={`rounded-full px-4 py-2 text-sm font-medium transition-colors ${
+                        panel === item.id ? 'bg-ink text-on-ink' : 'text-ink-2 hover:text-ink'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                <motion.div
+                  // Its own scroller at every width, so following the lyrics never moves the sheet.
+                  // `layoutScroll`: rows rearranged inside it animate from where they really were.
+                  layoutScroll
+                  data-panel-scroller=""
+                  className="scroll-fade scrollbar-none relative mt-4 min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pr-3 max-lg:h-[64dvh] max-lg:flex-none"
+                >
+                  {panel === 'lyrics' ? (
+                    <Lyrics key={current.id} track={current} />
+                  ) : shared ? (
+                    <SharedUpNext />
+                  ) : (
+                    <Queue />
+                  )}
+                </motion.div>
+              </section>
+            </div>
           </div>
         </motion.div>
       )}

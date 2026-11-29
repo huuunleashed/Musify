@@ -3,6 +3,7 @@
 //! the routes share.
 
 pub mod clock;
+pub mod conclude;
 pub mod import;
 pub mod mail;
 pub mod model;
@@ -11,11 +12,11 @@ pub mod password;
 mod reset;
 pub mod store;
 pub mod token;
-pub mod wrapup;
 
 use std::{
     net::IpAddr,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -134,7 +135,13 @@ pub struct Accounts {
     pub limits: Limits,
     pub trusted_proxies: usize,
     pub cors_origins: Vec<String>,
+    /// Whether audio is only for signed-in listeners. Kept in memory because every
+    /// range request of every song asks; the database has the lasting copy.
+    listening_needs_account: AtomicBool,
 }
+
+/// `meta` key of the "listening needs an account" setting: "1" or "0", "1" when absent.
+const LISTEN_SETTING: &str = "listen_requires_account";
 
 /// A sign-in that worked: what the browser keeps.
 pub struct SignIn {
@@ -244,6 +251,8 @@ impl Accounts {
         mailer: mail::Mailer,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let username = settings.owner_username.clone();
+        let needs_account =
+            db.run_now(|c| Ok(store::meta(c, LISTEN_SETTING)?.as_deref() != Some("0")))?;
         let key = db.run_now(|c| {
             store::ensure_owner(
                 c,
@@ -273,7 +282,45 @@ impl Accounts {
             limits: Limits::new(trusted_proxies),
             trusted_proxies,
             cors_origins,
+            listening_needs_account: AtomicBool::new(needs_account),
         })
+    }
+
+    pub fn listening_needs_account(&self) -> bool {
+        self.listening_needs_account.load(Ordering::Relaxed)
+    }
+
+    pub async fn set_listening_needs_account(&self, on: bool) -> ApiResult<()> {
+        self.db
+            .run(move |c| {
+                Ok(store::set_meta(
+                    c,
+                    LISTEN_SETTING,
+                    if on { "1" } else { "0" },
+                )?)
+            })
+            .await?;
+        self.listening_needs_account.store(on, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Whether this request may have audio: always when the setting is off,
+    /// otherwise with a live session, from `Authorization` or, for an `<audio>`
+    /// element (which cannot send headers), the `t` query parameter.
+    pub async fn may_listen(
+        &self,
+        headers: &HeaderMap,
+        query_token: Option<&str>,
+    ) -> ApiResult<()> {
+        if !self.listening_needs_account() {
+            return Ok(());
+        }
+        if let Some(token) = bearer(headers).or(query_token)
+            && self.caller(token).await?.is_some()
+        {
+            return Ok(());
+        }
+        Err(ApiError::unauthorized("Đăng nhập để nghe nhạc.").with_code("SIGN_IN_TO_LISTEN"))
     }
 
     #[cfg(test)]
@@ -678,6 +725,47 @@ mod tests {
             .unwrap();
         assert_eq!(wrong, unknown);
         assert_eq!(wrong.status, axum::http::StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn listening_needs_a_session_until_the_admin_says_otherwise() {
+        let accounts = Accounts::for_tests(None);
+        with_member(&accounts, Status::Approved).await;
+        let empty = HeaderMap::new();
+        let refused = accounts.may_listen(&empty, None).await.err().unwrap();
+        assert_eq!(refused.code, Some("SIGN_IN_TO_LISTEN"));
+        assert!(
+            accounts
+                .may_listen(&empty, Some("not-a-token"))
+                .await
+                .is_err()
+        );
+
+        let signed = accounts
+            .sign_in_member("lan@example.vn", "mật khẩu dài", String::new())
+            .await
+            .unwrap();
+        assert!(
+            accounts
+                .may_listen(&empty, Some(&signed.token))
+                .await
+                .is_ok()
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {}", signed.token).parse().unwrap(),
+        );
+        assert!(accounts.may_listen(&headers, None).await.is_ok());
+
+        accounts.set_listening_needs_account(false).await.unwrap();
+        assert!(accounts.may_listen(&empty, None).await.is_ok());
+        let kept = accounts
+            .db
+            .run(|c| Ok(store::meta(c, LISTEN_SETTING)?))
+            .await
+            .unwrap();
+        assert_eq!(kept.as_deref(), Some("0"));
     }
 
     #[tokio::test]

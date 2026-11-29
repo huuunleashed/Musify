@@ -2,7 +2,7 @@ import { Check, Gift } from 'lucide-react';
 import { Link } from 'react-router';
 import { LevelBadge } from '@/account/LevelBadge';
 import { useNotices } from '@/account/noticeStore';
-import { noticeTitle, withoutTags, wrapUpYearOf, type Notice } from '@/account/notices';
+import { concludeYearOf, noticeTitle, withoutTags, type Notice } from '@/account/notices';
 
 const DAY = new Intl.DateTimeFormat('vi-VN', { day: 'numeric', month: 'long' });
 const TIME = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit' });
@@ -10,15 +10,15 @@ const TIME = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digi
 /** "28 tháng 11, 16:52": the combined format reads "lúc 16:52 28 tháng 11". */
 const when = (at: number) => `${DAY.format(at)}, ${TIME.format(at)}`;
 
-/** Where a Wrap-Up notice leads: the listener's own Wrap-Up for that year. */
-export function wrapUpLink(notice: Notice): string | null {
-  const year = wrapUpYearOf(notice);
-  return year === null ? null : `/wrap-up?year=${year}`;
+/** Where a Conclude notice leads: the listener's own Conclude for that year. */
+export function concludeLink(notice: Notice): string | null {
+  const year = concludeYearOf(notice);
+  return year === null ? null : `/conclude?p=${year}`;
 }
 
 export function NoticeItem({ notice, onLeave }: { notice: Notice; onLeave?: () => void }) {
   const markRead = useNotices((state) => state.markRead);
-  const link = wrapUpLink(notice);
+  const link = concludeLink(notice);
   return (
     <article className="rounded-3xl bg-wash p-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -44,7 +44,7 @@ export function NoticeItem({ notice, onLeave }: { notice: Notice; onLeave?: () =
             className="inline-flex min-h-9 items-center gap-2 rounded-full bg-ink px-4 text-sm font-semibold text-on-ink"
           >
             <Gift aria-hidden="true" className="size-4" />
-            Xem Wrap-Up
+            Xem Musify Conclude
           </Link>
         )}
         <button

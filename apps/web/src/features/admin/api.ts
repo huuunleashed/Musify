@@ -102,27 +102,27 @@ export async function deleteAnnouncement(id: string): Promise<void> {
   await send(`/admin/announcements/${encodeURIComponent(id)}`, 'DELETE');
 }
 
-export interface WrapUpRecipient {
+export interface ConcludeRecipient {
   id: string;
   fullName: string;
   email: string;
   totalPlays: number;
 }
 
-export interface WrapUpPreview {
-  /** The server's report, read by the Wrap-Up page. */
+export interface ConcludePreview {
+  /** The server's summary of the year, read by the Conclude page's admin preview. */
   report: unknown;
-  recipients: WrapUpRecipient[];
+  recipients: ConcludeRecipient[];
 }
 
-export async function fetchWrapUpPreview(
+export async function fetchConcludePreview(
   year: number | 'all',
   userId: string,
   signal?: AbortSignal,
-): Promise<WrapUpPreview> {
+): Promise<ConcludePreview> {
   const params = new URLSearchParams({ year: String(year), userId });
   const answer = await api<{ report?: unknown; availableUsers?: unknown }>(
-    `/admin/wrap-up/preview?${params.toString()}`,
+    `/admin/conclude/preview?${params.toString()}`,
     { signal },
   );
   const recipients = (Array.isArray(answer.availableUsers) ? answer.availableUsers : []).flatMap(
@@ -136,8 +136,8 @@ export async function fetchWrapUpPreview(
   return { report: answer.report, recipients };
 }
 
-export async function sendWrapUp(year: number | 'all', targetUserId: string): Promise<number> {
-  const answer = await send<{ sentCount?: unknown }>('/admin/wrap-up/send', 'POST', {
+export async function sendConclude(year: number, targetUserId: string): Promise<number> {
+  const answer = await send<{ sentCount?: unknown }>('/admin/conclude/send', 'POST', {
     year,
     targetUserId,
   });
@@ -265,4 +265,25 @@ export async function fetchAudio(signal?: AbortSignal): Promise<AudioFigures> {
     dataDir: str(raw.dataDir),
     uptimeSeconds: num(raw.uptimeSeconds),
   };
+}
+
+export interface ServerSettings {
+  /** Audio only for signed-in listeners. */
+  listenRequiresAccount: boolean;
+}
+
+export async function fetchSettings(signal?: AbortSignal): Promise<ServerSettings> {
+  const raw = object(await api<unknown>('/admin/settings', { signal }));
+  return { listenRequiresAccount: raw.listenRequiresAccount !== false };
+}
+
+export async function saveSettings(changes: Partial<ServerSettings>): Promise<ServerSettings> {
+  const raw = object(
+    await api<unknown>('/admin/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(changes),
+    }),
+  );
+  return { listenRequiresAccount: raw.listenRequiresAccount !== false };
 }
