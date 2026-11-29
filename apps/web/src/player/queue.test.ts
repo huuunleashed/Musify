@@ -20,11 +20,14 @@ const queue = [a, b, c, d];
 const ids = (tracks: Track[]) => tracks.map((item) => item.id).join('');
 
 describe('fetching the next track ahead', () => {
-  it('waits until the current track is nearly over', () => {
-    expect(trackToWarm(queue, a, 'off', 100, 200)).toBeNull();
+  it('waits until the current track has played a little, or is nearly over', () => {
+    expect(trackToWarm(queue, a, 'off', 4, 200)).toBeNull();
+    expect(trackToWarm(queue, a, 'off', 10, 200)).toBe(b);
     expect(trackToWarm(queue, a, 'off', 171, 200)).toBe(b);
     // A track shorter than the window is "nearly over" from its first second.
     expect(trackToWarm(queue, a, 'off', 1, 20)).toBe(b);
+    // Its length still unknown, the time played is enough.
+    expect(trackToWarm(queue, a, 'off', 12, Number.NaN)).toBe(b);
   });
 
   it('follows the same order playback will', () => {
@@ -33,7 +36,7 @@ describe('fetching the next track ahead', () => {
     expect(trackToWarm(queue, e, 'off', 199, 200)).toBeNull();
   });
 
-  it('fetches nothing for a track on repeat, alone in its queue, or of unknown length', () => {
+  it('fetches nothing for a track on repeat, alone in its queue, or only just begun', () => {
     expect(trackToWarm(queue, a, 'one', 199, 200)).toBeNull();
     expect(trackToWarm([a], a, 'all', 199, 200)).toBeNull();
     expect(trackToWarm(queue, a, 'off', 5, Number.NaN)).toBeNull();

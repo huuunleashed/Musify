@@ -4,8 +4,10 @@
  */
 
 import { create } from 'zustand';
+import { appleTouch } from '@/lib/device';
 import { applyGains, connectGraph, currentGraph, onGraph } from './audioGraph';
 import { clampGain, EQ_BANDS, EQ_LIMIT_DB, EQ_PRESETS, FLAT_GAINS, headroomFor } from './equalizer';
+import { analyserReader, imitationReader, type SpectrumReader } from './spectrum';
 import { usePlayer } from './store';
 
 const STORAGE_KEY = 'musify.equalizer.v1';
@@ -80,9 +82,17 @@ export const useEqualizer = create<EqualizerState>((set, get) => {
   };
 });
 
-/** The analyser behind the music, making the audio graph if it can. */
-export function requestAnalyser(): AnalyserNode | null {
-  return connectGraph(usePlayer.getState().audioElement())?.analyser ?? null;
+/**
+ * What visuals read: the music itself, making the audio graph if it can.
+ * Not on iPhone and iPad, where the graph stops the music once the app is
+ * left: there they get an imitation, unless the equalizer has made the graph
+ * already.
+ */
+export function requestSpectrum(): SpectrumReader {
+  const analyser = appleTouch
+    ? currentGraph()?.analyser
+    : connectGraph(usePlayer.getState().audioElement())?.analyser;
+  return analyser ? analyserReader(analyser) : imitationReader();
 }
 
 let started = false;

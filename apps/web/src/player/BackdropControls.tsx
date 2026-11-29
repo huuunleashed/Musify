@@ -15,7 +15,7 @@ const STYLES: { value: PlayerBackdrop; label: string; hint: string }[] = [
   {
     value: 'pulse',
     label: 'Theo nhịp',
-    hint: 'Màu phồng lên theo tiếng trầm và giọng. Dùng Web Audio; trên iPhone nhạc có thể dừng khi khóa màn hình.',
+    hint: 'Màu phồng lên theo tiếng trầm và giọng. Trên iPhone và iPad là nhịp mô phỏng, để nhạc vẫn phát khi khóa màn hình.',
   },
   { value: 'still', label: 'Tĩnh', hint: 'Màu của ảnh bìa, không chuyển động.' },
 ];

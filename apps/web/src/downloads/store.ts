@@ -74,7 +74,9 @@ export const useDownloads = create<DownloadsState>((set, get) => {
 
   const fetchAudio = async (track: Track, signal: AbortSignal): Promise<Blob> => {
     const token = getAuthToken();
-    const response = await fetch(serverUrl(`/api/stream/${encodeURIComponent(track.id)}`), {
+    // `ahead`: when the server is busy, someone pressing play goes first.
+    const path = `/api/stream/${encodeURIComponent(track.id)}?ahead=1`;
+    const response = await fetch(serverUrl(path), {
       signal,
       // Listening may need an account; a download is listening later.
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,

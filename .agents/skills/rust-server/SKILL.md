@@ -29,7 +29,8 @@ browser ──► Rust (MUSIFY_PORT, default 4000) ──► native routes
 | `MUSIFY_WEB_DIST` | `../web/dist` | Built web app to serve, with SPA fallback. |
 | `MUSIFY_DATA_DIR` | the system temp folder, `musify-server` | The server's own files: YouTube client cache, yt-dlp cache, audio (`audio/`). |
 | `SEARCH_CACHE_TTL` | `600` | Seconds searches, radios and suggestion leads are kept. |
-| `AUDIO_CACHE_MAX_MB` | `4096` | Audio kept on disk; the least recently played tracks go first. |
+| `AUDIO_CACHE_MAX_MB` | `4096` | Audio kept on disk; the least recently played tracks go first. The container sets 3000. |
+| `YTDLP_CONCURRENCY` | `4` | yt-dlp lookups at once, 1 to 16. Work ahead may hold half (`stream/priority.rs`). |
 | `YTDLP_PATH` | first `yt-dlp` on `PATH` | The yt-dlp binary. **Needed**: without it most tracks stop after their first minute. |
 | `YTDLP_COOKIES`, `YTDLP_PROXY`, `YTDLP_PLAYER_CLIENTS`, `POT_PROVIDER_URL` | unset | Passed to yt-dlp when YouTube starts refusing the server. The container sets `YTDLP_PLAYER_CLIENTS=visionos`: with Deno installed yt-dlp picks the TV client, whose addresses refuse about half of all ranged requests past the start of a file (measured), which breaks the whole-file continuation. |
 | `HTTPS_PROXY`, `NO_PROXY` | unset | Honoured by every reqwest client here and by rustypipe (system proxies are on by default; keep it that way, never call `no_proxy()`). The container points them at Cloudflare WARP when `MUSIFY_WARP=1`, so resolving and downloading a track share one address. |
@@ -59,7 +60,7 @@ The web dev server chooses its API target with `MUSIFY_BACKEND_PORT`.
 | `routes/` | Native routes, one module per area: `health`, `lyrics`, `charts`, `search` (search + artists), `recommend` (radio + personalised), `import`, `stream` (stream + resolve), `auth`, `me` (own account, sync, pictures, plays, notices), `admin`. |
 | `recommend.rs` | Personalised suggestions: taste → plan → leads → blend. Blend is pure and tested. |
 | `import.rs` | Playlist import: link parsing, YouTube through `ListSource`, Spotify embed parsing. Pure apart from `from_youtube`. |
-| `stream/` | Audio. `format` (which encoding a listener gets), `resolver` (where it is on the CDN: the `AudioResolver` trait, InnerTube and yt-dlp behind it), `cache` (the file on disk, readable while it downloads, LRU), `mp4` (header fix for Apple devices), `range` (the `Range` header), `mod.rs` (the cache's source: joins the two addresses). |
+| `stream/` | Audio. `format` (which encoding a listener gets), `resolver` (where it is on the CDN: the `AudioResolver` trait, InnerTube and yt-dlp behind it), `priority` (yt-dlp's slots: plays before work ahead), `cache` (the file on disk, readable while it downloads, LRU), `mp4` (header fix for Apple devices), `range` (the `Range` header), `mod.rs` (the cache's source: joins the two addresses). |
 | `../examples/player_spike.rs` | Probes what the CDN serves from an InnerTube address. Run it when streams start failing. |
 | `../examples/list_probe.rs` | Asks each of rustypipe's playlist readers about a list id. Run it when imports start failing. |
 | `search/` | Search flow (`mod.rs`) and the relevance ranker (`rank.rs`). |
@@ -192,6 +193,23 @@ Measured on 2026-11-28; YouTube changes this side often, so measure again
   the container that youtube.com answers `"LOGGED_IN":true` with them (curl
   `-b` the cookie file, grep the page), and that the file has `SID`,
   `__Secure-1PSID` and `LOGIN_INFO`. Print names and flags only, never values.
+- **When InnerTube refuses the server** (a bot check comes as `IpBan`), the quick
+  lookup is skipped for ten minutes (`Pause` in `resolver.rs`, logged once at
+  info): the refusal takes about a second, and every play waited for it before
+  yt-dlp was asked. The log line `innertube refuses this server` says when.
+- **Plays go first.** yt-dlp has `YTDLP_CONCURRENCY` slots (4); `/resolve` and
+  `/stream?ahead=1` (the next track, downloads) may hold half of them. Opening a
+  track with `Need::Now` that is downloading ahead raises its `Urgency`, which
+  lets a lookup still waiting for the ahead share through at once. Every lookup
+  logs `yt-dlp lookup` at info with `queued_ms` and `ms`; every open logs which
+  address it came from and how long it took.
+- **The image uses yt-dlp's unpacked build** (`yt-dlp_linux.zip`, linked from
+  `/usr/local/bin/yt-dlp`): it starts in 0.38 s against 0.75 s for the one-file
+  build, and loads the bgutil plugin the same way (measured in Docker,
+  2026-11-29). A resolve with cookies and a token takes 4.5–5 s on Railway.
+- A request for any container is served from the AAC (`m4a_`) copy when there is
+  no copy of its own (`cache_keys`); never the other way, since the other copy
+  may be Opus, which Apple devices cannot play.
 - The source logic is tested against a fake CDN (an axum server on a free port)
   and a scripted resolver in `stream/mod.rs`; add a case there for every new
   rule about what the CDN accepts.

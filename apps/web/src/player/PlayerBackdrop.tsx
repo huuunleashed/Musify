@@ -1,7 +1,7 @@
 import { useEffect, useRef, type CSSProperties } from 'react';
 import { useMotion, useReducedMotion, type PlayerBackdrop as Style } from '@/design/motion';
 import { addLightnessSource, canvasLightness, parseColor } from '@/glass';
-import { requestAnalyser } from './equalizerStore';
+import { requestSpectrum } from './equalizerStore';
 import { usePlayer } from './store';
 
 const BLOBS = 5;
@@ -23,11 +23,10 @@ function usePulse(active: boolean, strength: number) {
       reset();
       return;
     }
-    const analyser = requestAnalyser();
-    if (!analyser) return;
-    const bins = new Uint8Array(analyser.frequencyBinCount);
-    // Bin width is sampleRate / fftSize: about 23 Hz at 48 kHz.
-    const hz = analyser.context.sampleRate / analyser.fftSize;
+    const source = requestSpectrum();
+    const bins = new Uint8Array(source.bins);
+    // About 23 Hz a bin at 48 kHz.
+    const hz = source.binHz;
     const bassEnd = Math.max(2, Math.round(160 / hz));
     const midEnd = Math.max(bassEnd + 2, Math.round(2000 / hz));
     let bass = 0;
@@ -41,7 +40,7 @@ function usePulse(active: boolean, strength: number) {
     const tick = () => {
       frame = requestAnimationFrame(tick);
       if (document.visibilityState !== 'visible') return;
-      analyser.getByteFrequencyData(bins);
+      source.read(bins);
       // Quick to rise, slower to fall, like a meter.
       const nextBass = average(1, bassEnd);
       const nextMid = average(bassEnd, midEnd);

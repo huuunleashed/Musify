@@ -269,6 +269,7 @@ Query, both routes:
 | `q` | `low`; anything else is best | Quality. Best is about 130 kbit/s, low 50–65 kbit/s. |
 | `fmt` | `m4a` (`mp4`, `aac`); `webm` (`opus`, `auto`) | Container. Without it the `User-Agent` decides: iPhone, iPad and Safari get AAC in MP4, everything else whichever sounds best (usually Opus in WebM). |
 | `t` | a session token | The listener's session, for `<audio>`, which cannot send headers. A Bearer header works too. The server never logs query strings. |
+| `ahead` | `1` | `/stream` only: nobody is waiting to hear this (a download for later). When yt-dlp is busy, plays go first. `/resolve` is always treated so. |
 
 **Who may listen.** While the server setting "listening needs an account" is on (the
 default; `GET|PATCH /admin/settings`), both routes need a session, from `t` or a
@@ -276,7 +277,14 @@ Bearer header: without one they answer `401 { "error": "Đăng nhập để nghe
 "code": "SIGN_IN_TO_LISTEN" }`. `/auth/options` tells the web app whether to ask
 first.
 
-Each (id, quality, container) is a separate file in the server's cache.
+Each (id, quality, container) is a separate file in the server's cache. A request
+that takes any container is also served from the AAC copy made for an Apple
+device, when there is one and no copy of its own.
+
+**Who goes first.** Finding the whole-file address takes yt-dlp about five
+seconds, and only a few lookups run at once (`YTDLP_CONCURRENCY`). Work ahead
+(`/resolve`, `ahead=1`) may hold half of them; the rest are kept for plays. A
+track being fetched ahead that someone then plays moves up at once.
 
 **`GET /stream/:id`** (also `HEAD`)
 

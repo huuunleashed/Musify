@@ -480,3 +480,38 @@ Newest last. One entry per milestone or owner request.
   - Verified at 375×812: the switch scrolled to the end, lit across; the sign-in
     dialog; the top fade with a 59 px inset imitated (Chrome has no notch); typecheck,
     lint, web tests. Not verified: on a real iPhone.
+- 2026-11-29 — **Music on with the iPhone app left, and plays first on a busy
+  server.** The owner asked for the best route to background audio on iOS (they
+  pointed at the Audio Session API) and for several speed-ups at once.
+  - iOS: the player claims `navigator.audioSession.type = 'playback'` (iOS 17+),
+    so WebKit treats the page as a music player. Visuals no longer route the
+    player through Web Audio on iPhone and iPad (`lib/device.ts`): iOS stops an
+    AudioContext with the screen locked, and an element routed into one is heard
+    only through it. The relax waveform and the "Theo nhịp" backdrop read
+    `requestSpectrum()`, the real analyser elsewhere, an imitation there
+    (`player/spectrum.ts`: a beat, phrases, off-beat ticks; it does not follow the
+    song, and both controls say so). The equalizer still needs the graph; on Apple
+    devices its note says it stops background music until Musify is reopened. The
+    next downloaded track is opened ahead, so the change of track has no silent
+    gap (the moment iOS takes the audio back). The lock screen gets the position
+    (`setPositionState`), and its play and pause no longer toggle blindly.
+  - Server: plays before work ahead (`stream/priority.rs`): yt-dlp has
+    `YTDLP_CONCURRENCY` slots (default 4, was 2), the next track and downloads
+    (`/resolve`, `/stream?ahead=1`) may hold half, and a track fetched ahead that
+    someone plays moves up at once. When InnerTube refuses the server (as on
+    Railway), the quick lookup is skipped for ten minutes instead of costing every
+    play a refused request first. A request for any container is served from the
+    AAC copy made for an Apple device. The image uses yt-dlp's unpacked build
+    (0.38 s to start against 0.75 s, measured in Docker), and keeps 3000 MB of
+    audio (was 1024). Every lookup and open logs its time at info.
+  - Client: the next track is fetched once the current one has played 10 s (was 30
+    s before its end), so the server has minutes to get it ready.
+  - Verified locally: `npm run check` (369 web, 242 Rust tests); five tracks
+    fetched ahead and one played at once: the play's lookup started at once while
+    three ahead waited 4–7.6 s; a track waiting ahead that was then played was
+    moved up and looked up with no wait. In Chrome posing as an iPhone (user agent
+    and touch): playback, the media session reporting "playing", relax mode's wave
+    drawn and moving, and no AudioContext made; on desktop the wave still makes
+    one and reads the music. The unpacked yt-dlp with the bgutil plugin in Docker.
+  - Not verified: on a real iPhone (lock screen, app switch, a track change in the
+    background, downloads), and the speed-up on Railway under load.

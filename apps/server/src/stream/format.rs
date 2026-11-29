@@ -76,6 +76,19 @@ pub fn cache_key(id: &str, quality: Quality, container: Container) -> String {
     format!("{prefix}{}_{id}", quality.label())
 }
 
+/// The copies that can serve a request, best first. Every browser that takes
+/// any container also plays the AAC copy made for Apple devices, so a track one
+/// of those has fetched is not fetched again; the reverse does not hold.
+pub fn cache_keys(id: &str, quality: Quality, container: Container) -> Vec<String> {
+    match container {
+        Container::Any => vec![
+            cache_key(id, quality, Container::Any),
+            cache_key(id, quality, Container::M4a),
+        ],
+        Container::M4a => vec![cache_key(id, quality, Container::M4a)],
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Codec {
     Opus,
@@ -234,6 +247,18 @@ mod tests {
         assert_eq!(
             cache_key("hGu7BVQy5G0", Quality::Low, Container::M4a),
             "m4a_low_hGu7BVQy5G0"
+        );
+    }
+
+    #[test]
+    fn a_listener_who_takes_anything_can_have_the_apple_copy() {
+        assert_eq!(
+            cache_keys("abc", Quality::Best, Container::Any),
+            ["best_abc", "m4a_best_abc"]
+        );
+        assert_eq!(
+            cache_keys("abc", Quality::Low, Container::M4a),
+            ["m4a_low_abc"]
         );
     }
 

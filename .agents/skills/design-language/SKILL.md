@@ -135,7 +135,10 @@ and text is never wrapped at a fixed width smaller than the room it has.
 - Sound made visible (relax mode's wave, orb) is a made shape whose size follows
   eased band levels, as Siri's is. The raw or filtered waveform jitters from frame to
   frame however it is smoothed; the owner found it jerky (2026-11-29). Judge
-  smoothness by measuring frame-to-frame change, not from a screenshot.
+  smoothness by measuring frame-to-frame change, not from a screenshot. Visuals read
+  `requestSpectrum()`, never an analyser of their own: on iPhone and iPad it hands
+  out an imitation, because routing the player through Web Audio there stops the
+  music in the background. A control that offers such a visual says so in its hint.
 - On phones the page fades out under the status bar (`.top-fade`, owner's choice
   2026-11-29) instead of being smeared by iOS's own blur there. A new top-level
   screen that scrolls starts below it (`Page` does this).

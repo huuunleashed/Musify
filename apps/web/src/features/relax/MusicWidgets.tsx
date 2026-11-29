@@ -4,7 +4,7 @@ import { Artwork } from '@/design/Artwork';
 import { motionIsReduced } from '@/design/motion';
 import { readPlays } from '@/library/playLog';
 import { useLibrary } from '@/library/store';
-import { requestAnalyser } from '@/player/equalizerStore';
+import { requestSpectrum } from '@/player/equalizerStore';
 import { parseLyricFont } from '@/player/lyricFont';
 import { Lyrics } from '@/player/Lyrics';
 import { upcoming } from '@/player/queue';
@@ -374,10 +374,10 @@ export function WaveformWidget({ placement, box }: WidgetProps) {
 
     memory.current ??= freshWave();
     const wave = memory.current;
-    const analyser = playing ? requestAnalyser() : null;
+    const source = playing ? requestSpectrum() : null;
     const spectral = style === 'bars' || style === 'mirror';
-    const spectrum = new Uint8Array(analyser?.frequencyBinCount ?? 1024);
-    const hz = analyser ? analyser.context.sampleRate / analyser.fftSize : 23.4;
+    const spectrum = new Uint8Array(source?.bins ?? 1024);
+    const hz = source?.binHz ?? 23.4;
     const bars = Math.max(12, Math.min(96, Math.floor(width / (style === 'mirror' ? 9 : 11))));
     const edges = bandEdges(bars);
     const meters = new Float32Array(bars);
@@ -418,18 +418,18 @@ export function WaveformWidget({ placement, box }: WidgetProps) {
 
     /** Each band's level, eased: quick to rise, slow to fall, and never in jumps. */
     const listen = (seconds: number) => {
-      if (analyser) analyser.getByteFrequencyData(spectrum);
+      source?.read(spectrum);
       const rise = 1 - Math.exp(-seconds / 0.09);
       const fall = 1 - Math.exp(-seconds / 0.4);
       BANDS.forEach(([from, to], index) => {
-        const raw = analyser ? bandLevel(spectrum, hz, from, to) : 0;
+        const raw = source ? bandLevel(spectrum, hz, from, to) : 0;
         const loud = Math.max(0.08, raw, (wave.loud[index] ?? 0.25) * Math.exp(-seconds / 6));
         wave.loud[index] = loud;
         wave.levels[index] = ease(wave.levels[index] ?? 0, Math.min(1, raw / loud), rise, fall);
       });
       const level = overall();
       wave.phase += seconds * (2.2 + 3.5 * level);
-      if (analyser) wave.turn += seconds * (0.35 + 0.9 * level);
+      if (source) wave.turn += seconds * (0.35 + 0.9 * level);
       return level;
     };
 
@@ -554,11 +554,11 @@ export function WaveformWidget({ placement, box }: WidgetProps) {
 
     /** Bars: quick to rise, slower to fall, like a meter. Returns the loudest bar. */
     const meter = () => {
-      if (analyser) analyser.getByteFrequencyData(spectrum);
+      source?.read(spectrum);
       let energy = 0;
       for (let index = 0; index < bars; index += 1) {
         let target = 0;
-        if (analyser) {
+        if (source) {
           const from = Math.max(1, Math.floor((edges[index] ?? 0) / hz));
           const to = Math.max(from + 1, Math.ceil((edges[index + 1] ?? 0) / hz));
           let top = 0;
@@ -571,7 +571,7 @@ export function WaveformWidget({ placement, box }: WidgetProps) {
         meters[index] = target > level ? target * 0.7 + level * 0.3 : level * 0.86 + target * 0.14;
         energy = Math.max(energy, meters[index] ?? 0);
       }
-      if (analyser) loudest = Math.max(0.12, energy, loudest * 0.997);
+      if (source) loudest = Math.max(0.12, energy, loudest * 0.997);
       return energy;
     };
 
@@ -610,7 +610,7 @@ export function WaveformWidget({ placement, box }: WidgetProps) {
       else if (style === 'orb') drawOrb();
       else drawWaves(seconds);
       // Paused and still: nothing left to animate.
-      if (!analyser && motion < (spectral ? 0.01 : 0.003)) cancelAnimationFrame(frame);
+      if (!source && motion < (spectral ? 0.01 : 0.003)) cancelAnimationFrame(frame);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);

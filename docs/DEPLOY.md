@@ -185,7 +185,7 @@ Everything the servers write goes under `/data`:
 | `/data/musify.db` | The database (SQLite): accounts, sessions, plays, announcements, pictures, synced libraries and settings. With `-wal` and `-shm` files beside it while the server runs. |
 | `/data/accounts`, `/data/avatars` | Express's old account store and pictures, imported into the database on the first start after the move and then left alone as a backup. |
 | `/data/secrets` | The YouTube cookies file, when `YTDLP_COOKIES_TXT` is set. |
-| `/data/server` | The Rust server's caches, audio included (`AUDIO_CACHE_MAX_MB`, default 1024 here). |
+| `/data/server` | The Rust server's caches, audio included (`AUDIO_CACHE_MAX_MB`, default 3000 here). |
 | `/data/cache`, `/data/deno` | yt-dlp's and Deno's caches. |
 | `/data/warp` | The WARP registration and the generated WireGuard and proxy settings. |
 
@@ -201,7 +201,8 @@ Environment variables on the service. The image's defaults are in the `Dockerfil
 | `MUSIFY_DB_PATH` | `/data/musify.db` | The database file. |
 | `ADMIN_DATA_DIR`, `AVATARS_DIR` | `/data/accounts`, `/data/avatars` | Where the import looks for Express's old store. |
 | `CORS_ORIGIN` | `https://huuunleashed.github.io` | Sites allowed to call the API with credentials. Localhost is always allowed. |
-| `AUDIO_CACHE_MAX_MB` | `1024` | Audio kept on disk. |
+| `AUDIO_CACHE_MAX_MB` | `3000` | Audio kept on disk; the least recently played tracks go first. Leave room on the volume for the database and yt-dlp's cache: 3000 of Railway's 4.6 GB. |
+| `YTDLP_CONCURRENCY` | `4` | yt-dlp lookups at once (1 to 16). Each is a Python process of about 60 MB for five seconds, mostly waiting on YouTube. Work ahead (the next track, downloads) may hold half; the rest are kept for plays. The log's `yt-dlp lookup` lines give `queued_ms`: raise this when it is often above zero for plays (`now=true`). |
 | `MUSIFY_TRUSTED_PROXIES` | `1` | Proxies in front of the Rust server whose `X-Forwarded-For` entries are believed. |
 | `TRUST_PROXY` | `2` | The same for Express, which sits behind the Rust server too. |
 | `MUSIFY_WARP` | unset | `1` routes the server's outbound HTTPS and yt-dlp through Cloudflare WARP. |

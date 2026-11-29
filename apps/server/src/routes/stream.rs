@@ -26,6 +26,7 @@ use crate::{
     stream::{
         cache::{Handle, IngestState, Meta},
         format::{Container, Quality, extension},
+        priority::Need,
         range::{RangeRequest, parse_range},
     },
     ytmusic::is_video_id,
@@ -37,6 +38,8 @@ pub struct StreamQuery {
     fmt: Option<String>,
     /// The access token, for an `<audio>` element that cannot send headers.
     t: Option<String>,
+    /// `ahead=1`: a download for later, which lets plays go first.
+    ahead: Option<String>,
 }
 
 const DURATION: HeaderName = HeaderName::from_static("x-musify-duration");
@@ -108,7 +111,12 @@ pub async fn stream(
             .into_response()
     };
 
-    let handle = match state.stream.open(&id, quality, container) {
+    let need = if query.ahead.as_deref() == Some("1") {
+        Need::Ahead
+    } else {
+        Need::Now
+    };
+    let handle = match state.stream.open(&id, quality, container, need) {
         Ok(handle) => handle,
         Err(reason) => return unavailable(reason),
     };
@@ -212,7 +220,8 @@ pub async fn resolve(
         None => {}
     }
 
-    let handle = match state.stream.open(&id, quality, container) {
+    // The player asks this for the track after the one playing.
+    let handle = match state.stream.open(&id, quality, container, Need::Ahead) {
         Ok(handle) => handle,
         Err(reason) => return failed(reason),
     };

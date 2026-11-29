@@ -4,6 +4,7 @@ import { Dialog } from '@/design/Dialog';
 import { Range } from '@/design/Range';
 import { Switch } from '@/design/Switch';
 import { Glass } from '@/glass';
+import { appleTouch } from '@/lib/device';
 import {
   bandLabel,
   EQ_BANDS,
@@ -185,7 +186,9 @@ export function EqualizerPanel() {
         label="Bộ chỉnh âm"
         hint={
           enabled
-            ? 'Đang chỉnh âm trên thiết bị này. Trên iPhone, nhạc có thể dừng khi khóa màn hình.'
+            ? appleTouch
+              ? 'Đang chỉnh âm trên máy này. Trên iPhone và iPad, nhạc sẽ dừng khi khóa màn hình hoặc rời ứng dụng; muốn nghe nền thì tắt chỉnh âm rồi mở lại Musify.'
+              : 'Đang chỉnh âm trên thiết bị này.'
             : 'Tắt: nhạc phát nguyên bản.'
         }
         checked={enabled}

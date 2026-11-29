@@ -4,6 +4,7 @@
 //! - `resolver` — where that stream lives on the CDN: a quick address that may
 //!   cover only the start of the file, and a slower one for all of it.
 //! - `cache` — the track on disk, readable while it downloads. Knows no source.
+//! - `priority` — who waits when yt-dlp is busy: a play before work ahead.
 //! - `mp4` — the header fix Apple devices need. Pure.
 //! - `range` — the `Range` header. Pure.
 //!
@@ -15,13 +16,15 @@
 pub mod cache;
 pub mod format;
 pub mod mp4;
+pub mod priority;
 pub mod range;
 pub mod resolver;
 
 use std::{
+    collections::HashMap,
     io,
     path::Path,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex as StdMutex, OnceLock, PoisonError, Weak},
     time::{Duration, Instant},
 };
 
@@ -34,7 +37,8 @@ use tokio::{sync::Mutex, task::JoinHandle};
 
 use crate::cache::TtlCache;
 use cache::{AudioCache, ByteStream, Handle, Opened, Opener, SourceError};
-use format::{Container, Quality, cache_key};
+use format::{Container, Quality, cache_key, cache_keys};
+use priority::{Need, Urgency};
 use resolver::{AudioResolver, ResolveError, ResolvedAudio};
 
 /// How long the CDN gets to start answering.
@@ -64,6 +68,10 @@ pub struct StreamService<R> {
     http: reqwest::Client,
     failures: TtlCache<String, String>,
     slow: Arc<TtlCache<String, ()>>,
+    /// How urgent each running download is, by cache key, so a play can move
+    /// up a track that was being fetched ahead. A download's entry lives as
+    /// long as its source.
+    urgencies: StdMutex<HashMap<String, Weak<Urgency>>>,
 }
 
 /// The size of the whole file, from a `Content-Range: bytes a-b/total` header.
@@ -202,6 +210,7 @@ struct Source<R> {
     quality: Quality,
     container: Container,
     slow: Arc<TtlCache<String, ()>>,
+    urgency: Arc<Urgency>,
     shape: OnceLock<Shape>,
     /// The quick address, once found. It also names the encoding (`itag`) the
     /// whole-file lookup asks for.
@@ -210,7 +219,13 @@ struct Source<R> {
 }
 
 impl<R: AudioResolver> Source<R> {
-    fn new(service: &StreamService<R>, id: &str, quality: Quality, container: Container) -> Self {
+    fn new(
+        service: &StreamService<R>,
+        id: &str,
+        quality: Quality,
+        container: Container,
+        urgency: Arc<Urgency>,
+    ) -> Self {
         Self {
             resolver: service.resolver.clone(),
             http: service.http.clone(),
@@ -219,6 +234,7 @@ impl<R: AudioResolver> Source<R> {
             quality,
             container,
             slow: service.slow.clone(),
+            urgency,
             shape: OnceLock::new(),
             quick: OnceLock::new(),
             whole: Mutex::new(Lookup::NotAsked),
@@ -232,8 +248,9 @@ impl<R: AudioResolver> Source<R> {
         if offset == 0 && self.shape.get().is_none() && self.slow.get(&self.key).is_none() {
             match self.start_quickly().await {
                 Ok(Some(opened)) => {
-                    tracing::debug!(
+                    tracing::info!(
                         id = self.id,
+                        now = self.urgency.is_now(),
                         ms = started.elapsed().as_millis(),
                         "audio opened from the quick address"
                     );
@@ -244,9 +261,10 @@ impl<R: AudioResolver> Source<R> {
             }
         }
         let rest = self.rest(offset, quick_error).await?;
-        tracing::debug!(
+        tracing::info!(
             id = self.id,
             offset,
+            now = self.urgency.is_now(),
             ms = started.elapsed().as_millis(),
             "audio opened from the whole-file address"
         );
@@ -316,7 +334,12 @@ impl<R: AudioResolver> Source<R> {
         let id = self.id.clone();
         let (quality, container) = (self.quality, self.container);
         let itag = self.quick.get().and_then(|quick| quick.itag);
-        tokio::spawn(async move { resolver.whole(&id, quality, container, itag).await })
+        let urgency = self.urgency.clone();
+        tokio::spawn(async move {
+            resolver
+                .whole(&id, quality, container, itag, &urgency)
+                .await
+        })
     }
 
     /// The whole-file address, waiting for its lookup if that is still running.
@@ -538,32 +561,81 @@ impl<R: AudioResolver> StreamService<R> {
             http,
             failures: TtlCache::new(FAILURE_MEMORY, 512),
             slow: Arc::new(TtlCache::new(SLOW_MEMORY, 512)),
+            urgencies: StdMutex::new(HashMap::new()),
         })
+    }
+
+    /// The track if it is already on disk or downloading, and the key of the
+    /// copy that has it.
+    fn find(&self, id: &str, quality: Quality, container: Container) -> Option<(String, Handle)> {
+        cache_keys(id, quality, container)
+            .into_iter()
+            .find_map(|key| self.cache.peek(&key).map(|handle| (key, handle)))
     }
 
     /// The track if it is already on disk or downloading.
     pub fn peek(&self, id: &str, quality: Quality, container: Container) -> Option<Handle> {
-        self.cache.peek(&cache_key(id, quality, container))
+        self.find(id, quality, container).map(|(_, handle)| handle)
     }
 
     /// The track, starting its download if need be. `Err` is the reason a very
-    /// recent attempt failed.
-    pub fn open(&self, id: &str, quality: Quality, container: Container) -> Result<Handle, String> {
-        let key = cache_key(id, quality, container);
-        if let Some(handle) = self.cache.peek(&key) {
-            return Ok(handle);
+    /// recent attempt failed. `need` says whether a listener is waiting for it.
+    pub fn open(
+        &self,
+        id: &str,
+        quality: Quality,
+        container: Container,
+        need: Need,
+    ) -> Result<Handle, String> {
+        let (key, handle) = match self.find(id, quality, container) {
+            Some(found) => found,
+            None => {
+                let key = cache_key(id, quality, container);
+                if let Some(reason) = self.failures.get(&key) {
+                    return Err(reason);
+                }
+                let handle = self.cache.open(&key, || {
+                    let urgency = Urgency::new(need);
+                    self.track_urgency(&key, &urgency);
+                    let source = Arc::new(Source::new(self, id, quality, container, urgency));
+                    let opener: Opener = Box::new(move |offset| {
+                        let source = source.clone();
+                        Box::pin(async move { source.open(offset).await })
+                    });
+                    opener
+                });
+                (key, handle)
+            }
+        };
+        // A download someone else began ahead, which a listener now waits for.
+        if need == Need::Now && matches!(handle, Handle::Ingest(_)) {
+            self.raise(&key);
         }
-        if let Some(reason) = self.failures.get(&key) {
-            return Err(reason);
+        Ok(handle)
+    }
+
+    fn track_urgency(&self, key: &str, urgency: &Arc<Urgency>) {
+        let mut urgencies = self
+            .urgencies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        urgencies.retain(|_, running| running.strong_count() > 0);
+        urgencies.insert(key.to_owned(), Arc::downgrade(urgency));
+    }
+
+    fn raise(&self, key: &str) {
+        let urgency = self
+            .urgencies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key)
+            .and_then(Weak::upgrade);
+        if let Some(urgency) = urgency
+            && !urgency.is_now()
+        {
+            tracing::info!(key, "a track fetched ahead is now playing; moving it up");
+            urgency.raise();
         }
-        Ok(self.cache.open(&key, || {
-            let source = Arc::new(Source::new(self, id, quality, container));
-            let opener: Opener = Box::new(move |offset| {
-                let source = source.clone();
-                Box::pin(async move { source.open(offset).await })
-            });
-            opener
-        }))
     }
 
     /// The cache's figures, for the admin dashboard.
@@ -750,6 +822,7 @@ mod tests {
             _quality: Quality,
             _container: Container,
             itag: Option<u32>,
+            _urgency: &Urgency,
         ) -> Result<ResolvedAudio, ResolveError> {
             self.asked.lock().unwrap().push(itag);
             let mut answers = self.whole.lock().unwrap();
@@ -770,6 +843,7 @@ mod tests {
             quality: Quality::Best,
             container: Container::Any,
             slow,
+            urgency: Urgency::new(Need::Now),
             shape: OnceLock::new(),
             quick: OnceLock::new(),
             whole: Mutex::new(Lookup::NotAsked),
@@ -1008,6 +1082,75 @@ mod tests {
             prefer(Some(blocked()), ResolveError::Temporary("later".into())),
             blocked()
         );
+    }
+
+    fn service(resolver: Arc<Scripted>, name: &str) -> StreamService<Scripted> {
+        let dir =
+            std::env::temp_dir().join(format!("musify-stream-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        StreamService::new(resolver, &dir, 64 * 1024 * 1024).unwrap()
+    }
+
+    fn is_now(service: &StreamService<Scripted>, key: &str) -> Option<bool> {
+        let urgency = service.urgencies.lock().unwrap().get(key)?.upgrade()?;
+        Some(urgency.is_now())
+    }
+
+    #[tokio::test]
+    async fn a_play_moves_up_a_track_that_was_being_fetched_ahead() {
+        let (at, _cdn) = cdn().await;
+        let resolver = Scripted::new(Err(blocked()), vec![Ok(address(at, "whole", None, 251))]);
+        let service = service(resolver, "raise");
+
+        let ahead = service
+            .open("abc", Quality::Best, Container::Any, Need::Ahead)
+            .unwrap();
+        assert!(matches!(ahead, Handle::Ingest(_)));
+        assert_eq!(is_now(&service, "best_abc"), Some(false));
+
+        // The same download, now with a listener waiting for it.
+        let now = service
+            .open("abc", Quality::Best, Container::Any, Need::Now)
+            .unwrap();
+        assert!(matches!(now, Handle::Ingest(_)));
+        assert_eq!(is_now(&service, "best_abc"), Some(true));
+        let (bytes, error) = drain(now.read(0, None)).await;
+        assert_eq!((bytes, error), (track(), None));
+    }
+
+    #[tokio::test]
+    async fn the_copy_made_for_apple_serves_a_listener_who_takes_anything() {
+        let (at, cdn) = cdn().await;
+        // An address that serves the whole file, so the download is one request.
+        let resolver = Scripted::new(Ok(address(at, "whole", None, 140)), vec![Err(blocked())]);
+        let service = service(resolver, "apple");
+
+        let apple = service
+            .open("abc", Quality::Best, Container::M4a, Need::Now)
+            .unwrap();
+        let (bytes, _) = drain(apple.read(0, None)).await;
+        assert_eq!(bytes, track());
+        for _ in 0..200 {
+            if matches!(
+                service.peek("abc", Quality::Best, Container::M4a),
+                Some(Handle::Entry(_))
+            ) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        let any = service
+            .open("abc", Quality::Best, Container::Any, Need::Now)
+            .unwrap();
+        assert!(matches!(any, Handle::Entry(_)));
+        assert_eq!(drain(any.read(0, None)).await.0, track());
+        assert_eq!(cdn.seen.lock().unwrap().len(), 1, "fetched once");
+        // Not the other way: an Apple device is not given a copy that may be Opus.
+        service
+            .open("def", Quality::Best, Container::Any, Need::Now)
+            .unwrap();
+        assert!(service.peek("def", Quality::Best, Container::M4a).is_none());
     }
 
     #[test]

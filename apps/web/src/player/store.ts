@@ -3,8 +3,7 @@
  *
  * Queue rules live in `queue.ts` and session persistence in `session.ts`
  * (both pure, tested); this module owns the element, the OS media session,
- * timers and preferences. The hardened engine from the legacy app (iOS fMP4
- * patching, crossfade, EQ) is not ported yet.
+ * timers and preferences. Crossfade from the legacy app is not ported yet.
  *
  * A shared listening session plugs in through `SessionLink`: the player asks
  * it before acting on the listener's behalf and tells it afterwards, and the
@@ -244,12 +243,57 @@ let link: SessionLink | null = null;
 let awaitingSession = false;
 /** The object URL the element is playing from, when the audio is a local copy. */
 let localUrl: string | null = null;
+/**
+ * The saved copy of the next track, opened ahead. Opening one takes a moment,
+ * and on iOS a moment of silence between tracks while the app is in the
+ * background is the end of playback: the system takes the audio back.
+ */
+let nextLocal: { id: string; url: string } | null = null;
+/** Track id whose saved copy is being opened ahead. */
+let openingNext: string | null = null;
 /** Counts loads, so a local copy that opens late does not replace a newer track. */
 let loads = 0;
 /** Track id whose broken stream has already been picked up again once. */
 let recovered: string | null = null;
 /** Track id the server has already been asked to fetch ahead of its turn. */
 let warmed: string | null = null;
+
+/** Safari's Audio Session API (iOS 17 and later), not yet in TypeScript's DOM types. */
+interface AudioSessionHost {
+  audioSession?: { type: string };
+}
+
+/**
+ * Tells iOS this page plays music, not sound effects: it then carries on with
+ * the screen locked or another app open, as a music app's would, and ignores
+ * the silent switch. Elsewhere there is nothing to tell.
+ */
+function claimPlaybackSession(): void {
+  const host = navigator as Navigator & AudioSessionHost;
+  try {
+    if (host.audioSession) host.audioSession.type = 'playback';
+  } catch {
+    // An older WebKit that knows the object but not this type.
+  }
+}
+
+/** Tells the OS where playback is, so the lock screen's scrubber follows it. */
+function reportPosition(el: HTMLAudioElement): void {
+  if (!('mediaSession' in navigator)) return;
+  const session = navigator.mediaSession;
+  session.playbackState = el.paused ? 'paused' : 'playing';
+  const { duration } = el;
+  if (!Number.isFinite(duration) || duration <= 0 || !('setPositionState' in session)) return;
+  try {
+    session.setPositionState({
+      duration,
+      playbackRate: el.playbackRate || 1,
+      position: Math.min(Math.max(0, el.currentTime), duration),
+    });
+  } catch {
+    // Refused (a position the browser thinks impossible): the scrubber just stays.
+  }
+}
 
 /**
  * Where the element fetches a track. It cannot send headers, so the session
@@ -352,6 +396,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
 
   const element = () => {
     if (audio) return audio;
+    claimPlaybackSession();
     audio = new Audio();
     // CORS mode, so the equalizer can read the samples when the server is on
     // another site (Pages): without it a Web Audio graph only hears silence.
@@ -368,6 +413,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
     });
     el.addEventListener('playing', () => {
       set({ status: 'playing', error: null });
+      reportPosition(el);
       const { current } = get();
       if (current && recorded !== current.id) {
         recorded = current.id;
@@ -377,6 +423,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
     });
     el.addEventListener('waiting', () => set({ status: 'loading' }));
     el.addEventListener('pause', () => {
+      reportPosition(el);
       // Swapping `src` also pauses the element; only a pause the listener asked for counts.
       if (!wantsPlayback && get().status !== 'error') {
         set({ status: 'paused' });
@@ -385,7 +432,10 @@ export const usePlayer = create<PlayerState>((set, get) => {
     });
     el.addEventListener('durationchange', () => {
       if (Number.isFinite(el.duration)) set({ duration: el.duration });
+      reportPosition(el);
     });
+    el.addEventListener('seeked', () => reportPosition(el));
+    el.addEventListener('ratechange', () => reportPosition(el));
     el.addEventListener('timeupdate', () => {
       // The element fires ~4×/s; skip sub-quarter-second changes.
       if (Math.abs(el.currentTime - get().position) < 0.25) return;
@@ -402,7 +452,8 @@ export const usePlayer = create<PlayerState>((set, get) => {
       // Have the server fetch what plays next, so the change of track is not a
       // wait. In a shared session the room decides what is next, not this queue.
       const next = link ? null : trackToWarm(queue, current, repeat, el.currentTime, el.duration);
-      if (next && next.id !== warmed && navigator.onLine && !localAudio?.has(next.id)) {
+      if (next && localAudio?.has(next.id)) openAhead(next.id);
+      else if (next && next.id !== warmed && navigator.onLine) {
         warmed = next.id;
         // If it cannot be fetched, the reason is shown when its turn comes.
         api(`/resolve/${encodeURIComponent(next.id)}`).catch(() => undefined);
@@ -434,8 +485,13 @@ export const usePlayer = create<PlayerState>((set, get) => {
 
     if ('mediaSession' in navigator) {
       const session = navigator.mediaSession;
-      session.setActionHandler('play', () => get().toggle());
-      session.setActionHandler('pause', () => get().toggle());
+      // Separate, so a "play" the system sends while music plays does not pause it.
+      session.setActionHandler('play', () => {
+        if (el.paused) get().toggle();
+      });
+      session.setActionHandler('pause', () => {
+        if (!el.paused) get().toggle();
+      });
       session.setActionHandler('nexttrack', () => get().next());
       session.setActionHandler('previoustrack', () => get().previous());
       session.setActionHandler('seekto', (details) => {
@@ -460,6 +516,27 @@ export const usePlayer = create<PlayerState>((set, get) => {
   const releaseLocal = () => {
     if (localUrl) URL.revokeObjectURL(localUrl);
     localUrl = null;
+  };
+
+  /** Opens the saved copy of the track that plays next, so starting it is instant. */
+  const openAhead = (id: string) => {
+    if (nextLocal?.id === id || openingNext === id || !localAudio) return;
+    openingNext = id;
+    void localAudio.open(id).then((url) => {
+      if (openingNext === id) openingNext = null;
+      if (!url) return;
+      if (nextLocal) URL.revokeObjectURL(nextLocal.url);
+      nextLocal = { id, url };
+    });
+  };
+
+  /** The saved copy opened ahead for `id`, handed over once. Others are let go. */
+  const takeOpened = (id: string): string | null => {
+    const opened = nextLocal;
+    nextLocal = null;
+    if (opened?.id === id) return opened.url;
+    if (opened) URL.revokeObjectURL(opened.url);
+    return null;
   };
 
   /**
@@ -493,7 +570,15 @@ export const usePlayer = create<PlayerState>((set, get) => {
     if (autoplay) resumeAudio();
     loads += 1;
     const load = loads;
-    if (localAudio?.has(track.id)) {
+    const opened = takeOpened(track.id);
+    if (opened) {
+      // Straight on, with no gap: the previous copy is let go once it is replaced.
+      const previous = localUrl;
+      localUrl = opened;
+      el.src = opened;
+      if (previous) URL.revokeObjectURL(previous);
+      if (autoplay) el.play().catch(onPlayRejected);
+    } else if (localAudio?.has(track.id)) {
       // Opening the saved copy takes a moment; the previous track must not play on,
       // and its object URL must not be revoked while the element still points at it.
       el.removeAttribute('src');

@@ -24,13 +24,19 @@ export function trackAfter(
   return queue[index + 1] ?? (repeat === 'all' ? (queue[0] ?? null) : null);
 }
 
-/** How close to its end a track is when the one after it is fetched ahead. */
+/**
+ * How long a track has played when the one after it is fetched ahead. Someone
+ * skipping through a list moves on sooner; past this they usually listen on,
+ * and the server then has minutes, not seconds, to get the next one ready.
+ */
+export const WARM_AFTER_SECONDS = 10;
+/** How close to its end a short track is when the one after it is fetched. */
 export const WARM_AHEAD_SECONDS = 30;
 
 /**
  * The track worth fetching ahead of its turn: the one that follows, once the
- * current track is nearly over. Nothing while a single track is on repeat, or
- * before the length of the current track is known.
+ * current track has played a little or is nearly over. Nothing while a single
+ * track is on repeat.
  */
 export function trackToWarm(
   queue: readonly Track[],
@@ -39,8 +45,10 @@ export function trackToWarm(
   position: number,
   duration: number,
 ): Track | null {
-  if (repeat === 'one' || !Number.isFinite(duration) || duration <= 0) return null;
-  if (duration - position > WARM_AHEAD_SECONDS) return null;
+  if (repeat === 'one') return null;
+  const nearlyOver =
+    Number.isFinite(duration) && duration > 0 && duration - position <= WARM_AHEAD_SECONDS;
+  if (position < WARM_AFTER_SECONDS && !nearlyOver) return null;
   const next = trackAfter(queue, current, repeat);
   return next && next.id !== current?.id ? next : null;
 }

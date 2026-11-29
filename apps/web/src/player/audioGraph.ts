@@ -3,11 +3,11 @@
  * equalizer's ten filters, and an analyser that visualisers read.
  *
  * It is made only when something needs it (the equalizer is on, or a visualiser
- * is showing), because once an element is routed into an AudioContext it is heard
- * only through it: a suspended context means silence, and on iOS a context stops
- * when the screen locks. Browsers start a context only after the person has used
- * the page, so it is made after that, and resumed again on their next tap if it
- * ever stalls.
+ * is showing, except on iPhone and iPad: see `requestSpectrum`), because once an
+ * element is routed into an AudioContext it is heard only through it: a
+ * suspended context means silence, and on iOS a context stops when the screen
+ * locks. Browsers start a context only after the person has used the page, so it
+ * is made after that, and resumed again on their next tap if it ever stalls.
  */
 
 import { bandKind, EQ_BANDS, EQ_Q } from './equalizer';

@@ -163,7 +163,7 @@ export const WIDGETS: Record<WidgetKind, WidgetSpec> = {
   },
   waveform: {
     label: 'Sóng nhạc',
-    hint: 'Âm thanh đang phát, vẽ thành sóng, dải lụa, quả cầu hoặc cột.',
+    hint: 'Âm thanh đang phát, vẽ thành sóng, dải lụa, quả cầu hoặc cột. Trên iPhone và iPad là nhịp mô phỏng, để nhạc vẫn phát khi khóa màn hình.',
     min: { w: 2, h: 1 },
     size: sized([6, 2], [8, 1], [4, 1]),
     options: [

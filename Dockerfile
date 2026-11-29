@@ -39,9 +39,15 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl unzip \
   && rm -rf /var/lib/apt/lists/*
 # yt-dlp, and Deno for the JavaScript YouTube now asks players to run. Latest on
-# purpose: YouTube changes often and yt-dlp follows it.
-RUN curl -fsSL -o /usr/local/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux \
-  && chmod +x /usr/local/bin/yt-dlp \
+# purpose: YouTube changes often and yt-dlp follows it. The unpacked build (a
+# folder, not one file) starts in half the time, about 0.4 s instead of 0.8, and
+# every play that is not cached waits for one start.
+RUN curl -fsSL -o /tmp/yt-dlp.zip https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux.zip \
+  && mkdir -p /opt/yt-dlp \
+  && unzip -q /tmp/yt-dlp.zip -d /opt/yt-dlp \
+  && rm /tmp/yt-dlp.zip \
+  && chmod +x /opt/yt-dlp/yt-dlp_linux \
+  && ln -s /opt/yt-dlp/yt-dlp_linux /usr/local/bin/yt-dlp \
   && curl -fsSL -o /tmp/deno.zip https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip \
   && unzip -q /tmp/deno.zip -d /usr/local/bin \
   && rm /tmp/deno.zip
@@ -86,7 +92,8 @@ ENV NODE_ENV=production \
     MUSIFY_LEGACY_URL=http://127.0.0.1:4001 \
     MUSIFY_WEB_DIST=/app/web \
     MUSIFY_DATA_DIR=/data/server \
-    AUDIO_CACHE_MAX_MB=1024 \
+    # Most of the 4.6 GB volume: a track played again starts from disk.
+    AUDIO_CACHE_MAX_MB=3000 \
     # One hosting proxy in front of the front door; two in front of Express.
     MUSIFY_TRUSTED_PROXIES=1 \
     TRUST_PROXY=2 \

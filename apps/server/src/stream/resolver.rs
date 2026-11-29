@@ -20,7 +20,8 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     process::Stdio,
-    time::Duration,
+    sync::Mutex,
+    time::{Duration, Instant},
 };
 
 use rustypipe::{
@@ -29,9 +30,12 @@ use rustypipe::{
     model::{AudioCodec, AudioStream, AudioTrackType},
     param::Country,
 };
-use tokio::{process::Command, sync::Semaphore};
+use tokio::process::Command;
 
-use super::format::{Candidate, Codec, Container, Quality, content_type_for, pick};
+use super::{
+    format::{Candidate, Codec, Container, Quality, content_type_for, pick},
+    priority::{Slots, Urgency, concurrency},
+};
 
 /// Audio on the CDN, ready to be fetched.
 #[derive(Debug, Clone, PartialEq)]
@@ -99,13 +103,15 @@ pub trait AudioResolver: Send + Sync + 'static {
 
     /// An address for the whole file. `itag` asks for one exact encoding, so
     /// the answer can continue a file begun from a quick address; the resolver
-    /// may still return another when that one is not on offer.
+    /// may still return another when that one is not on offer. `urgency` says
+    /// who goes first when lookups have to queue.
     fn whole(
         &self,
         id: &str,
         quality: Quality,
         container: Container,
         itag: Option<u32>,
+        urgency: &Urgency,
     ) -> impl Future<Output = Result<ResolvedAudio, ResolveError>> + Send;
 }
 
@@ -166,14 +172,80 @@ fn explain(error: &PipeError) -> ResolveError {
     }
 }
 
+/// Whether the error says InnerTube refuses this server, not this video: the
+/// next track would be refused too. A bot check comes as `IpBan`.
+fn refuses_the_server(error: &PipeError) -> bool {
+    matches!(
+        error,
+        PipeError::Extraction(ExtractionError::Unavailable {
+            reason: UnavailabilityReason::IpBan
+                | UnavailabilityReason::VpnBan
+                | UnavailabilityReason::Captcha
+                | UnavailabilityReason::TryAgain
+                | UnavailabilityReason::UnsupportedClient,
+            ..
+        })
+    )
+}
+
+/// How long the quick lookup is left alone once InnerTube refuses this server.
+/// A refusal takes about a second to come, and every play would wait for it
+/// before asking yt-dlp.
+const QUICK_PAUSE: Duration = Duration::from_secs(10 * 60);
+
+/// Stops asking a source that refuses this server, for a while.
+#[derive(Debug)]
+pub struct Pause {
+    until: Mutex<Option<Instant>>,
+    length: Duration,
+}
+
+impl Pause {
+    pub fn new(length: Duration) -> Self {
+        Self {
+            until: Mutex::new(None),
+            length,
+        }
+    }
+
+    pub fn paused(&self, now: Instant) -> bool {
+        self.until
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some_and(|until| now < until)
+    }
+
+    /// Starts a pause; true when there was none already, so it is logged once.
+    pub fn start(&self, now: Instant) -> bool {
+        let mut until = self
+            .until
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let fresh = until.is_none_or(|until| now >= until);
+        *until = Some(now + self.length);
+        fresh
+    }
+}
+
 async fn resolve_with_innertube(
     client: &RustyPipe,
+    pause: &Pause,
     id: &str,
     quality: Quality,
     container: Container,
 ) -> Result<ResolvedAudio, ResolveError> {
+    if pause.paused(Instant::now()) {
+        return Err(ResolveError::Temporary(BLOCKED.into()));
+    }
     let player = client.query().player(id).await.map_err(|error| {
         tracing::debug!(id, %error, "innertube player request failed");
+        if refuses_the_server(&error) && pause.start(Instant::now()) {
+            tracing::info!(
+                %error,
+                minutes = QUICK_PAUSE.as_secs() / 60,
+                "innertube refuses this server; going straight to yt-dlp for a while"
+            );
+        }
         explain(&error)
     })?;
 
@@ -464,13 +536,11 @@ pub fn explain_stderr(stderr: &str) -> ResolveError {
 
 // --- Both, in order ---------------------------------------------------------------
 
-/// How many yt-dlp processes may run at once; each is a Python interpreter.
-const YTDLP_CONCURRENCY: usize = 2;
-
 pub struct Resolvers {
     innertube: RustyPipe,
+    quick_pause: Pause,
     ytdlp: Option<YtDlp>,
-    ytdlp_slots: Semaphore,
+    ytdlp_slots: Slots,
 }
 
 impl Resolvers {
@@ -482,9 +552,14 @@ impl Resolvers {
             .timeout(Duration::from_secs(12))
             .build()
             .map_err(|error| error.to_string())?;
+        let slots = Slots::new(concurrency(get("YTDLP_CONCURRENCY").as_deref()));
         let ytdlp = YtDlp::detect(get, storage_dir.join("ytdlp"));
         match &ytdlp {
-            Some(found) => tracing::info!(bin = %found.bin.display(), "yt-dlp found"),
+            Some(found) => tracing::info!(
+                bin = %found.bin.display(),
+                at_once = slots.size(),
+                "yt-dlp found"
+            ),
             None => tracing::warn!(
                 "yt-dlp not found: most tracks will stop after their first minute. \
                  Install it or set YTDLP_PATH."
@@ -492,8 +567,9 @@ impl Resolvers {
         }
         Ok(Self {
             innertube,
+            quick_pause: Pause::new(QUICK_PAUSE),
             ytdlp,
-            ytdlp_slots: Semaphore::new(YTDLP_CONCURRENCY),
+            ytdlp_slots: slots,
         })
     }
 }
@@ -531,7 +607,7 @@ impl AudioResolver for Resolvers {
         quality: Quality,
         container: Container,
     ) -> Result<ResolvedAudio, ResolveError> {
-        resolve_with_innertube(&self.innertube, id, quality, container).await
+        resolve_with_innertube(&self.innertube, &self.quick_pause, id, quality, container).await
     }
 
     async fn whole(
@@ -540,16 +616,29 @@ impl AudioResolver for Resolvers {
         quality: Quality,
         container: Container,
         itag: Option<u32>,
+        urgency: &Urgency,
     ) -> Result<ResolvedAudio, ResolveError> {
         let Some(ytdlp) = &self.ytdlp else {
             return Err(ResolveError::Temporary(NO_YTDLP.into()));
         };
+        let asked = Instant::now();
         let _slot = self
             .ytdlp_slots
-            .acquire()
+            .take(urgency)
             .await
             .map_err(|_| ResolveError::Temporary(UNREACHABLE.into()))?;
-        ytdlp.resolve(id, quality, container, itag).await
+        let started = Instant::now();
+        let result = ytdlp.resolve(id, quality, container, itag).await;
+        // The figures that say whether there are slots enough.
+        tracing::info!(
+            id,
+            now = urgency.is_now(),
+            queued_ms = started.duration_since(asked).as_millis(),
+            ms = started.elapsed().as_millis(),
+            ok = result.is_ok(),
+            "yt-dlp lookup"
+        );
+        result
     }
 }
 
@@ -666,6 +755,20 @@ ERROR: later";
                 .len()
                 <= 200
         );
+    }
+
+    #[test]
+    fn a_refusal_pauses_the_quick_lookup_for_a_while() {
+        let pause = Pause::new(Duration::from_secs(600));
+        let now = Instant::now();
+        assert!(!pause.paused(now));
+        assert!(pause.start(now));
+        assert!(pause.paused(now + Duration::from_secs(599)));
+        assert!(!pause.paused(now + Duration::from_secs(600)));
+        // Refused again within the pause: it lasts longer but is not news.
+        assert!(!pause.start(now + Duration::from_secs(10)));
+        assert!(pause.paused(now + Duration::from_secs(609)));
+        assert!(pause.start(now + Duration::from_secs(700)));
     }
 
     #[test]
