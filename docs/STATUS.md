@@ -447,3 +447,13 @@ Newest last. One entry per milestone or owner request.
   desktop deck is unchanged.
   - Verified in the browser at 375×812 with the player shown: all eleven pages of a
     month; the desktop deck after it.
+- 2026-11-29 — **Live: "YouTube đang từ chối máy chủ này"** for a friend of the owner,
+  about an hour after the cookie fix. In the container every client, with and
+  without the cookies, got "Sign in to confirm you're not a bot": YouTube is
+  checking Railway's address again. The cookies do not help because they are not a
+  signed-in session: no `SID`, `__Secure-1PSID` or `LOGIN_INFO`, and youtube.com
+  answers `LOGGED_IN: false` with them. They worked earlier only because visionOS
+  needs no sign-in while the address is trusted. Needs a new export, signed in
+  (DEPLOY.md). Meanwhile: yt-dlp's own error now reaches the log at warn (addresses
+  left out; it was debug only), and the start script says when the cookies are not
+  a signed-in session.

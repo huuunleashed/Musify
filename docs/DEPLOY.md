@@ -85,7 +85,12 @@ Use a **throwaway** Google account, never your own: YouTube may flag it.
    save them as `cookies.txt`. Use **Export** on the youtube.com tab, not "Export
    All Cookies": that one writes every site's sign-ins (thousands of cookies, about
    1 MB), which must not go to the server and does not fit in a variable anyway.
-   The right file is a few KB, all youtube.com.
+   The right file is a few KB, all youtube.com, and it must hold the signed-in
+   session: lines named `SID`, `__Secure-1PSID` and `LOGIN_INFO`. Without them
+   YouTube treats the server as signed out (`LOGGED_IN: false`) and the bot check
+   comes back; the start log then says "not a signed-in session". The first live
+   export (2026-11-29) had only the third-party copies (`__Secure-3PSID`…): songs
+   played for an hour, then YouTube asked the server to sign in.
 3. **Close the private window** without signing out, so the browser never touches
    that session again (YouTube rotates cookies in an open session).
 4. Store the file on Railway and delete the local copy (PowerShell):

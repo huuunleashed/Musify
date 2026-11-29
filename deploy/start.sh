@@ -37,7 +37,14 @@ if [ -n "${YTDLP_COOKIES_TXT:-}" ]; then
   if [ -n "${YTDLP_COOKIE_CLIENTS:-}" ]; then
     export YTDLP_PLAYER_CLIENTS="$YTDLP_COOKIE_CLIENTS"
   fi
-  echo "YouTube cookies: in use." >&2
+  # Only a signed-in session gets past YouTube's bot check. An export taken
+  # before signing in, or from the wrong place, lacks these and is no help
+  # (2026-11-29: the live cookies had only the third-party copies).
+  if grep -qE "$(printf '	')(SID|__Secure-1PSID|LOGIN_INFO)$(printf '	')" "$cookie_file"; then
+    echo "YouTube cookies: in use." >&2
+  else
+    echo "YouTube cookies: in use, but not a signed-in session (no SID, __Secure-1PSID or LOGIN_INFO). Export them again while signed in to YouTube." >&2
+  fi
 fi
 
 # Cloudflare WARP (MUSIFY_WARP=1): YouTube refuses many hosting providers'

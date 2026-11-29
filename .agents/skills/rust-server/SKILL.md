@@ -181,6 +181,12 @@ Measured on 2026-11-28; YouTube changes this side often, so measure again
   (the refusal is a debug line), so check a client by asking yt-dlp for the URL
   and fetching a range near the end of the file, inside the container
   (`railway ssh --service musify -i ~/.ssh/railway_musify`).
+- **"YouTube đang từ chối máy chủ này" is YouTube's bot check** ("Sign in to
+  confirm you're not a bot"), now logged at warn as "yt-dlp was refused" with the
+  reason. Cookies only get past it if they are a signed-in session: check inside
+  the container that youtube.com answers `"LOGGED_IN":true` with them (curl
+  `-b` the cookie file, grep the page), and that the file has `SID`,
+  `__Secure-1PSID` and `LOGIN_INFO`. Print names and flags only, never values.
 - The source logic is tested against a fake CDN (an axum server on a free port)
   and a scripted resolver in `stream/mod.rs`; add a case there for every new
   rule about what the CDN accepts.

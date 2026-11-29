@@ -369,6 +369,11 @@ impl YtDlp {
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
         tracing::debug!(id, stderr = %stderr.trim(), "yt-dlp returned no playable url");
+        // YouTube's own words, so the log says why (a bot check, a removed video)
+        // and not only the message the listener sees.
+        if let Some(reason) = error_line(&stderr) {
+            tracing::warn!(id, %reason, "yt-dlp was refused");
+        }
         Err(explain_stderr(&stderr))
     }
 }
@@ -417,6 +422,17 @@ pub fn parse_output(stdout: &str) -> Option<ResolvedAudio> {
         itag: field(5).and_then(|raw| raw.parse().ok()),
         covers: None,
     })
+}
+
+/// yt-dlp's first error, with any address in it left out: those carry signed
+/// tokens. Short enough for one log line.
+pub fn error_line(stderr: &str) -> Option<String> {
+    let line = stderr.lines().find(|line| line.starts_with("ERROR:"))?;
+    let words: Vec<&str> = line
+        .split_whitespace()
+        .map(|word| if word.contains("://") { "<address>" } else { word })
+        .collect();
+    Some(words.join(" ").chars().take(200).collect())
 }
 
 /// Turns what yt-dlp complained about into something a listener can act on.
@@ -626,6 +642,19 @@ mod tests {
             ResolveError::Temporary(_)
         ));
         assert!(matches!(explain_stderr(""), ResolveError::Temporary(_)));
+    }
+
+    #[test]
+    fn logs_youtubes_reason_without_addresses() {
+        let stderr = "WARNING: [youtube] No title found
+ERROR: [youtube] abc: Sign in to confirm you're not a bot. See https://example.test/x?sig=secret for how
+ERROR: later";
+        let line = error_line(stderr).unwrap();
+        assert!(line.starts_with("ERROR: [youtube] abc: Sign in to confirm"));
+        assert!(line.contains("<address>"));
+        assert!(!line.contains("secret"));
+        assert_eq!(error_line("WARNING: only a warning"), None);
+        assert!(error_line(&format!("ERROR: {}", "x".repeat(500))).unwrap().len() <= 200);
     }
 
     #[test]
