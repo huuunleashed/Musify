@@ -434,3 +434,16 @@ Newest last. One entry per milestone or owner request.
     back, the session returns without a reload.
   - Not verified: a downloaded track playing with the network off (no download on
     the test account), the iPhone web app itself.
+- 2026-11-29 — **Conclude on phones** (owner: "not right yet"). At 375×812 the cards
+  were shorter than the room left (200 px kept for a player that may not be there),
+  so pages were cut: the opener lost its last song, the artist page the top of the
+  photo, the rhythm page its dial and last line. The cards beside the front one
+  showed slivers of their text, the count "10 / 11" broke over two lines, and the
+  hint spoke of a mouse and keys. Now, on phones: the deck keeps room for the tab
+  bar, and for the player only when it is shown (`:has(.player-dock)`); the dots are
+  hidden (the count says where you are); side cards show only their edge; pictures
+  and the dial size to the card's height when stacked; pages centre "safely" and
+  scroll inside the card if they are still too tall; the hint says to swipe. The
+  desktop deck is unchanged.
+  - Verified in the browser at 375×812 with the player shown: all eleven pages of a
+    month; the desktop deck after it.

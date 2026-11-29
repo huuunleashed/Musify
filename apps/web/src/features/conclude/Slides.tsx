@@ -115,7 +115,7 @@ export function IntroSlide({
 }: SlideProps & { owner: string | null; source: 'device' | 'server'; since: number | null }) {
   const { period } = report;
   return (
-    <div className="flex h-full flex-col justify-center p-[clamp(1.5rem,5cqw,4rem)]">
+    <div className="flex h-full flex-col justify-center-safe p-[clamp(1.5rem,5cqw,4rem)]">
       <Eyebrow>{owner ? `Musify Conclude · ${owner}` : 'Musify Conclude'}</Eyebrow>
       <h1 className="font-display mt-3 font-extrabold leading-[0.85] text-[clamp(3.5rem,19cqw,12rem)]">
         {period.level === 'year' ? period.year : `Tháng ${period.month}`}
@@ -135,7 +135,10 @@ export function IntroSlide({
       </p>
       {report.plays > 0 && (
         <p className="conclude-hint mt-10 inline-flex items-center gap-2 text-sm font-semibold text-ink-2">
-          Vuốt sang trái, cuộn chuột hoặc nhấn →
+          <span className="pointer-coarse:hidden">
+            Cuộn chuột hoặc nhấn phím mũi tên để xem tiếp
+          </span>
+          <span className="hidden pointer-coarse:inline">Vuốt sang trái để xem tiếp</span>
           <ArrowRight aria-hidden="true" className="size-4" />
         </p>
       )}
@@ -145,7 +148,7 @@ export function IntroSlide({
 
 export function EmptySlide({ report }: SlideProps) {
   return (
-    <div className="flex h-full flex-col justify-center p-[clamp(1.5rem,5cqw,4rem)]">
+    <div className="flex h-full flex-col justify-center-safe p-[clamp(1.5rem,5cqw,4rem)]">
       <Eyebrow>{periodLabel(report.period)}</Eyebrow>
       <p className="font-display mt-3 text-[clamp(2rem,6cqw,3.5rem)] font-extrabold leading-tight">
         Chưa có gì để tổng kết.
@@ -176,7 +179,7 @@ export function MinutesSlide({ report, active }: SlideProps) {
   const minutes = Math.round(report.seconds / 60);
   const change = changeFrom(report.seconds, report.previous?.seconds);
   return (
-    <div className="flex h-full flex-col justify-center p-[clamp(1.5rem,5cqw,4rem)]">
+    <div className="flex h-full flex-col justify-center-safe p-[clamp(1.5rem,5cqw,4rem)]">
       <Eyebrow>Bạn đã nghe</Eyebrow>
       <p className="font-display mt-2 font-extrabold leading-[0.85] text-[clamp(4rem,20cqw,13rem)]">
         <CountUp value={minutes} active={active} />
@@ -211,7 +214,10 @@ export function OpenerSlide({ report }: SlideProps) {
   if (!opener) return null;
   return (
     <div className="grid h-full items-center gap-[clamp(1rem,4cqw,3rem)] p-[clamp(1.5rem,5cqw,4rem)] @[40rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-      <FloatingArt url={opener.track.thumbnail} className="mx-auto w-[min(100%,42cqh)]" />
+      <FloatingArt
+        url={opener.track.thumbnail}
+        className="mx-auto w-[min(100%,30cqh)] @[40rem]:w-[min(100%,42cqh)]"
+      />
       <div className="min-w-0">
         <Eyebrow>Bài mở màn</Eyebrow>
         <p
@@ -245,7 +251,10 @@ export function TopTrackSlide({ report }: SlideProps) {
   if (!top) return null;
   return (
     <div className="grid h-full items-center gap-[clamp(1rem,4cqw,3rem)] p-[clamp(1.5rem,5cqw,4rem)] @[40rem]:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-      <FloatingArt url={top.track.thumbnail} className="mx-auto w-[min(100%,50cqh)]" />
+      <FloatingArt
+        url={top.track.thumbnail}
+        className="mx-auto w-[min(100%,38cqh)] @[40rem]:w-[min(100%,50cqh)]"
+      />
       <div className="min-w-0">
         <Eyebrow>Bài hát của {unit(report.period)}</Eyebrow>
         <p
@@ -313,9 +322,9 @@ export function ArtistsSlide({ report }: SlideProps) {
   const [top, ...rest] = report.topArtists;
   if (!top) return null;
   return (
-    <div className="grid h-full content-center gap-[clamp(1rem,4cqh,2.5rem)] p-[clamp(1.5rem,5cqw,4rem)] @[40rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] @[40rem]:items-center">
+    <div className="grid h-full content-center-safe gap-[clamp(1rem,4cqh,2.5rem)] p-[clamp(1.5rem,5cqw,4rem)] @[40rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] @[40rem]:items-center">
       <div className="min-w-0">
-        <div className="conclude-float w-[clamp(6rem,30cqh,15rem)]">
+        <div className="conclude-float w-[clamp(5rem,22cqh,15rem)] @[40rem]:w-[clamp(6rem,30cqh,15rem)]">
           <Artwork url={top.thumbnail} size="lg" className="rounded-full shadow-2xl" />
         </div>
         <Eyebrow>Nghệ sĩ của {unit(report.period)}</Eyebrow>
@@ -352,7 +361,7 @@ function HourDial({ hours, peak }: { hours: number[]; peak: number }) {
   const most = Math.max(1, ...hours);
   const shown = picked ?? peak;
   return (
-    <div className="relative mx-auto aspect-square w-[min(100%,52cqh)]">
+    <div className="relative mx-auto aspect-square w-[min(100%,34cqh)] @[40rem]:w-[min(100%,52cqh)]">
       <svg
         viewBox="-100 -100 200 200"
         className="size-full"
@@ -419,7 +428,7 @@ export function RhythmSlide({ report }: SlideProps) {
   const busiestDay = weekdays ? weekdays.indexOf(Math.max(...weekdays)) : -1;
   const most = Math.max(1, ...(weekdays ?? []));
   return (
-    <div className="grid h-full content-center gap-[clamp(1rem,4cqw,3rem)] p-[clamp(1.5rem,5cqw,4rem)] @[40rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] @[40rem]:items-center">
+    <div className="grid h-full content-center-safe gap-[clamp(1rem,4cqw,3rem)] p-[clamp(1.5rem,5cqw,4rem)] @[40rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] @[40rem]:items-center">
       <HourDial hours={report.hours} peak={Math.max(0, peakHour)} />
       <div className="min-w-0">
         <Eyebrow>Nhịp nghe</Eyebrow>
@@ -523,7 +532,7 @@ export function DiscoverSlide({ report, active }: SlideProps) {
   const share =
     discoveries && report.tracks > 0 ? Math.round((discoveries.tracks / report.tracks) * 100) : 0;
   return (
-    <div className="grid h-full content-center gap-[clamp(1rem,4cqh,2.5rem)] p-[clamp(1.5rem,5cqw,4rem)] @[40rem]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] @[40rem]:items-center">
+    <div className="grid h-full content-center-safe gap-[clamp(1rem,4cqh,2.5rem)] p-[clamp(1.5rem,5cqw,4rem)] @[40rem]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] @[40rem]:items-center">
       {discoveries && (
         <div>
           <Eyebrow>Khám phá</Eyebrow>
@@ -576,7 +585,7 @@ export function PersonaSlide({ report, active }: SlideProps) {
   if (report.plays < PERSONA_MIN_PLAYS) return null;
   const { persona } = report;
   return (
-    <div className="grid h-full content-center gap-[clamp(1rem,4cqh,2.5rem)] p-[clamp(1.5rem,5cqw,4rem)] @[40rem]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] @[40rem]:items-center">
+    <div className="grid h-full content-center-safe gap-[clamp(1rem,4cqh,2.5rem)] p-[clamp(1.5rem,5cqw,4rem)] @[40rem]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] @[40rem]:items-center">
       <div>
         <Eyebrow>Bạn là</Eyebrow>
         <p className="font-display mt-1 text-[clamp(2.25rem,7cqw,4.75rem)] font-extrabold leading-[0.92]">
@@ -646,7 +655,7 @@ export function ShareSlide({
   };
 
   return (
-    <div className="flex h-full flex-col justify-center p-[clamp(1.5rem,5cqw,4rem)]">
+    <div className="flex h-full flex-col justify-center-safe p-[clamp(1.5rem,5cqw,4rem)]">
       <Eyebrow>{periodLabel(period)}</Eyebrow>
       <p className="font-display mt-1 text-[clamp(2rem,6.5cqw,4.5rem)] font-extrabold leading-[0.92]">
         Mang {unit(period)} nhạc này theo

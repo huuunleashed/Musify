@@ -5,13 +5,34 @@
  */
 
 .conclude-stage {
-  --deck-top: calc(max(0.75rem, env(safe-area-inset-top)) + 4.25rem);
-  /* The phone's tab bar and the player above it. */
-  --deck-bottom: calc(max(0.75rem, env(safe-area-inset-bottom)) + 12.5rem);
+  --deck-top: calc(max(0.75rem, env(safe-area-inset-top)) + 4rem);
+  /* The phone's tab bar… */
+  --deck-bottom: calc(max(0.75rem, env(safe-area-inset-bottom)) + 5rem);
   position: relative;
   height: 100dvh;
   overflow: hidden;
   touch-action: pan-y pinch-zoom;
+}
+@media (max-width: 47.99rem) {
+  /* …and the player above it, when there is one. */
+  :root:has(.player-dock) .conclude-stage {
+    --deck-bottom: calc(max(0.75rem, env(safe-area-inset-bottom)) + 9.75rem);
+  }
+  /*
+   * A phone has no room for the dots under the card: the count in the bar says
+   * where you are, and a swipe moves on. The cards beside the front one show
+   * only their edge, not slivers of their text.
+   */
+  /* Scoped to the stage to win over the dots' own rule further down. */
+  .conclude-stage .conclude-dots {
+    display: none;
+  }
+  .conclude-card-body {
+    transition: opacity 300ms ease;
+  }
+  .conclude-card:not([data-active]) .conclude-card-body {
+    opacity: 0;
+  }
 }
 @media (min-width: 48rem) {
   .conclude-stage {
@@ -108,6 +129,15 @@
   inset: 0;
   overflow: hidden;
   border-radius: inherit;
+}
+/* On a short screen a page may be taller than its card: it scrolls, never cut. */
+.conclude-card[data-active] .conclude-card-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.conclude-card[data-active] .conclude-card-body::-webkit-scrollbar {
+  display: none;
 }
 .conclude-card-loading {
   background: var(--wash);

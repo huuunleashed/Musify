@@ -318,7 +318,7 @@ function Deck({ slides, picker, label }: { slides: Slide[]; picker: ReactNode; l
       <div className="conclude-bar">
         {picker}
         <span className="flex-1" />
-        <span className="tabular text-sm font-semibold text-ink-2">
+        <span className="tabular whitespace-nowrap text-sm font-semibold text-ink-2">
           {index + 1} / {count}
         </span>
       </div>
