@@ -513,5 +513,10 @@ Newest last. One entry per milestone or owner request.
     and touch): playback, the media session reporting "playing", relax mode's wave
     drawn and moving, and no AudioContext made; on desktop the wave still makes
     one and reads the music. The unpacked yt-dlp with the bgutil plugin in Docker.
+  - Verified live (deployment 13beb3b3): 4 yt-dlp slots, cookies and bgutil in use,
+    yt-dlp's unpacked build starting in 0.46–0.51 s (was 0.75–0.85) with the
+    plugin loaded; two songs resolved in 4.4 and 5.2 s and served at 90 % of the
+    file. CI and Pages green.
   - Not verified: on a real iPhone (lock screen, app switch, a track change in the
-    background, downloads), and the speed-up on Railway under load.
+    background, downloads); the speed-up on Railway under load; whether InnerTube
+    refuses Railway now (the log says so on the first play).
