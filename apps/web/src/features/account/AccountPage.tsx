@@ -1,4 +1,4 @@
-import { Check, ImageUp, LogOut, Pencil, Trash2, X } from 'lucide-react';
+import { Check, CloudOff, ImageUp, LogOut, Pencil, Trash2, X } from 'lucide-react';
 import { useRef, useState, type ChangeEvent, type SubmitEvent } from 'react';
 import { Avatar } from '@/account/Picture';
 import { displayName, registrationProblem, MIN_PASSWORD_LENGTH } from '@/account/model';
@@ -151,6 +151,22 @@ function RegisterForm({ onSent }: { onSent: (message: string) => void }) {
         {busy ? 'Đang gửi…' : 'Gửi yêu cầu đăng ký'}
       </Glass>
     </form>
+  );
+}
+
+/** Signed in on this device, but the server cannot be reached to show the account. */
+function Offline() {
+  return (
+    <div>
+      <p className="flex items-center gap-2 font-display text-xl font-bold">
+        <CloudOff aria-hidden="true" className="size-5" />
+        Đang ngoại tuyến
+      </p>
+      <p className="mt-2 text-ink-2">
+        Bạn vẫn đăng nhập trên thiết bị này. Khi có mạng lại, Musify tự kết nối lại tài khoản; trong
+        lúc này nhạc đã tải về vẫn phát được.
+      </p>
+    </div>
   );
 }
 
@@ -447,6 +463,7 @@ export default function AccountPage() {
             <div aria-hidden="true" className="h-24 animate-pulse rounded-3xl bg-wash" />
           )}
           {status === 'signed-out' && <SignedOut />}
+          {status === 'offline' && <Offline />}
           {status === 'signed-in' && <SignedIn />}
         </div>
         <div className="min-w-0">

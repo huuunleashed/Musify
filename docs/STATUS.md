@@ -111,7 +111,25 @@ Each of these was made on purpose. Change one only with a reason, and record it 
 - **Relax mode** (Chế độ thư giãn) replaced Chill mode entirely: a fixed grid whose
   size follows the screen's shape (12×8 wide, 8×8 square, 4×8 tall), one layout per
   shape, kept per device. Widgets are edited by dragging, a corner grip, or the
-  keyboard; presets give a start. Notes are deliberately not saved.
+  keyboard; presets give a start. Notes are deliberately not saved. Widgets come in
+  variants (owner, 2026-11-29): the sound wave (Sóng, Dải lụa, Quả cầu, Cột, Đối
+  xứng), the clock (Số, Mảnh, Xếp chồng, Bằng chữ, Kim, Vòng), the player (Đầy đủ,
+  Gọn, Ảnh bìa, Đĩa than, Chữ lớn) and the lyrics' typeface.
+- **The sound wave is made, not sampled** (owner, 2026-11-29): Siri's way. Soft
+  bumps under a bell swell, ripple, fade and are replaced; the music (three bands,
+  eased) only sets their height; a bell over the width keeps both ends on a straight
+  line. The real waveform was tried first, low-passed and lined up frame to frame:
+  it still changed by about half its size each frame and looked jerky.
+- **Lyrics have a typeface choice** (Hiện đại, Gọn gàng, Cổ điển, Mềm mại, Viết tay),
+  per device, in the player beside the lyrics and in Settings; a relax-mode lyrics
+  widget follows it or picks its own. Every face has Vietnamese glyphs; the files
+  load only when a face is used.
+- **Offline is not signed out** (owner, 2026-11-29: an iPhone web app with no network
+  signed the owner out, and downloads would not play). A device that held a session
+  shows "Đang ngoại tuyến" while the server cannot be reached and picks the session
+  up again when it can (on `online`, on return to the app, every minute); the only
+  thing kept for it is a mark in localStorage, no token. Downloaded tracks play
+  without an account, since they never touch the server.
 - **Mood and genre tiles are glass** (owner, 2026-11-29), each with its colour lit
   behind it; YouTube is asked for their names in Vietnamese.
 - **Large glass and frame rate:** one big lens at a time, no dispersion on large
@@ -231,7 +249,8 @@ Features:
 
 - Safari, Firefox and a real phone. iOS above all: the MP4 header fix, background
   audio, sharing the Conclude poster, dragging the queue and relax-mode widgets by
-  touch, the equalizer's audio graph with the screen locked.
+  touch, the equalizer's audio graph with the screen locked, the web app opened with
+  no network (signed-in state kept, downloads playing).
 - Two real browsers with audio in one room (the second member was always scripted).
 - A 1000-track import against the rate limit; Spotify short links.
 - Accounts on the live deployment: the cookie between Pages and Railway, sending
@@ -400,3 +419,18 @@ Newest last. One entry per milestone or owner request.
   `visionos` when cookies were set. Fixed live with `YTDLP_COOKIE_CLIENTS=visionos`
   on Railway (the running server confirmed); in the repo `start.sh` now keeps
   `visionos` by default and the CDN refusal is logged as a warning. Not pushed yet.
+- 2026-11-29 — **Relax-mode variants, a Siri-like wave, offline sessions.** The
+  owner found the waveform "like an ECG", then the first redesign unimpressive, then
+  the real-waveform one jerky; it is now drawn as Siri draws (`wave.ts`), with a
+  silk-strand style (Siri's older look) and a glowing orb. New variants for the
+  clock (`clockWords.ts` says the time in Vietnamese), the player and the lyrics'
+  typeface (`player/lyricFont.ts`; Lora, Nunito, Dancing Script added). The stacked
+  clock's gradient minutes were cut on the right (painted with the background);
+  fixed with padding. Opening the app offline no longer signs out (see Decisions).
+  - Verified: `npm run check` (362 web, 234 Rust); in the browser while playing:
+    every wave style (frame rate unchanged at the pane's 30 fps), every clock face
+    and player look, lyric faces in the player and in relax mode; the server
+    stopped, a reload shows "Đang ngoại tuyến" and keeps the session; the server
+    back, the session returns without a reload.
+  - Not verified: a downloaded track playing with the network off (no download on
+    the test account), the iPhone web app itself.

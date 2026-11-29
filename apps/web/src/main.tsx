@@ -3,6 +3,10 @@ import '@fontsource-variable/bricolage-grotesque/standard.css';
 import '@fontsource/be-vietnam-pro/400.css';
 import '@fontsource/be-vietnam-pro/500.css';
 import '@fontsource/be-vietnam-pro/600.css';
+// Lyric faces (player/lyricFont.ts): their files load only once a face is chosen.
+import '@fontsource-variable/dancing-script/wght.css';
+import '@fontsource-variable/lora/wght.css';
+import '@fontsource-variable/nunito/wght.css';
 import './design/tokens.css';
 
 import { StrictMode } from 'react';

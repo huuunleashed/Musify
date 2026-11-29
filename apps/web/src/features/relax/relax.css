@@ -76,3 +76,107 @@
   box-shadow: 0 0 70px color-mix(in oklch, var(--art-1, var(--accent)) 45%, transparent);
   opacity: 0.85;
 }
+
+/* The thin clock's colon breathes, slowly. */
+.relax-colon {
+  animation: relax-colon 2s ease-in-out infinite alternate;
+}
+@keyframes relax-colon {
+  to {
+    opacity: 0.25;
+  }
+}
+
+/* Text in the cover's colours: the stacked clock's minutes. */
+.relax-art-text {
+  background: linear-gradient(
+    120deg,
+    var(--art-1, var(--accent)),
+    var(--accent) 50%,
+    var(--art-2, var(--accent))
+  );
+  background-clip: text;
+  color: transparent;
+  /*
+   * The text is painted with the background, which stops at the box; tightly
+   * set digits reach past it and were cut on the right. Room on both sides,
+   * given back by the margins, keeps the layout as it was.
+   */
+  padding-inline: 0.08em;
+  margin-inline: -0.08em;
+}
+
+/*
+ * The vinyl player's record. The disc turns; the sheen on it stays put, as
+ * light would. Grooves are a repeating gradient, the cover is the label.
+ */
+.relax-vinyl {
+  position: relative;
+  border-radius: 50%;
+  box-shadow:
+    0 22px 44px -18px oklch(0 0 0 / 0.7),
+    0 0 0 1px oklch(1 0 0 / 0.06);
+}
+.relax-vinyl::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background: conic-gradient(
+    from 20deg,
+    transparent 0 6%,
+    oklch(1 0 0 / 0.1) 11%,
+    transparent 18% 50%,
+    oklch(1 0 0 / 0.08) 61%,
+    transparent 68%
+  );
+}
+.relax-vinyl-disc {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background:
+    radial-gradient(
+      circle,
+      transparent 0 34%,
+      oklch(0.1 0.005 265 / 0.9) 34.5% 36%,
+      transparent 36.5%
+    ),
+    repeating-radial-gradient(
+      circle,
+      oklch(0.17 0.006 265) 0 1.5px,
+      oklch(0.12 0.006 265) 1.5px 3px
+    );
+  animation: relax-spin 4s linear infinite;
+  animation-play-state: paused;
+}
+.relax-vinyl-disc[data-spinning] {
+  animation-play-state: running;
+}
+.relax-vinyl-label {
+  position: relative;
+  width: 36%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 50%;
+}
+/* The spindle hole. */
+.relax-vinyl-label::after {
+  content: '';
+  position: absolute;
+  inset: 46%;
+  border-radius: 50%;
+  background: oklch(0.1 0.005 265);
+}
+@keyframes relax-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+html[data-motion='reduced'] :is(.relax-colon, .relax-vinyl-disc) {
+  animation: none;
+}

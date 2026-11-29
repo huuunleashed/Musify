@@ -73,6 +73,11 @@ current direction; it is expected to evolve — change it when the design does.
 - **Interface:** Be Vietnam Pro, 400/500/600.
 - Numbers that change or align use the `tabular` utility.
 - Every face must cover Vietnamese. Check for a `vietnamese` subset before adding one.
+- Lyrics may be set in a face the listener picks (`player/lyricFont.ts`): Lora,
+  Nunito and Dancing Script besides the two above, each loaded only when used.
+- Text filled with a gradient (`background-clip: text`) is painted only inside its
+  box: give it inline padding, taken back with a negative margin, or tightly set
+  glyphs are cut at the edge (the stacked clock's minutes were, 2026-11-29).
 - Sentence case. No all-caps tracked-out labels, no monospace as decoration.
 
 ## Layout
@@ -127,6 +132,10 @@ and text is never wrapped at a fixed width smaller than the room it has.
   dispersion on large surfaces, and never move a large glass surface with the
   pointer: the owner found a hover tilt on Conclude's card laggy (2026-11-29).
   Soft lights behind glass are gradients, not `filter: blur`.
+- Sound made visible (relax mode's wave, orb) is a made shape whose size follows
+  eased band levels, as Siri's is. The raw or filtered waveform jitters from frame to
+  frame however it is smoothed; the owner found it jerky (2026-11-29). Judge
+  smoothness by measuring frame-to-frame change, not from a screenshot.
 - Everything respects `prefers-reduced-motion`.
 - Ambient motion (the aurora) is slow enough to go unnoticed.
 

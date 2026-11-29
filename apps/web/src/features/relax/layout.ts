@@ -1,3 +1,5 @@
+import { LYRIC_FONTS } from '@/player/lyricFont';
+
 /**
  * Relax mode's widget grid. Pure: the screen is a fixed grid of cells whose
  * count depends on its shape, and each widget takes a rectangle of cells. A
@@ -107,7 +109,11 @@ export const WIDGETS: Record<WidgetKind, WidgetSpec> = {
         label: 'Mặt đồng hồ',
         choices: [
           { value: 'digital', label: 'Số' },
+          { value: 'thin', label: 'Mảnh' },
+          { value: 'stacked', label: 'Xếp chồng' },
+          { value: 'words', label: 'Bằng chữ' },
           { value: 'analog', label: 'Kim' },
+          { value: 'rings', label: 'Vòng' },
         ],
       },
       {
@@ -130,10 +136,23 @@ export const WIDGETS: Record<WidgetKind, WidgetSpec> = {
   },
   player: {
     label: 'Trình phát',
-    hint: 'Bài đang phát, thanh thời gian và nút điều khiển.',
+    hint: 'Bài đang phát, thanh thời gian và nút điều khiển; có kiểu gọn, ảnh bìa, đĩa than, chữ lớn.',
     min: { w: 3, h: 2 },
     size: sized([6, 2], [6, 2], [4, 2]),
-    options: [SURFACE],
+    options: [
+      {
+        key: 'look',
+        label: 'Kiểu',
+        choices: [
+          { value: 'full', label: 'Đầy đủ' },
+          { value: 'compact', label: 'Gọn' },
+          { value: 'cover', label: 'Ảnh bìa' },
+          { value: 'vinyl', label: 'Đĩa than' },
+          { value: 'type', label: 'Chữ lớn' },
+        ],
+      },
+      SURFACE,
+    ],
   },
   artwork: {
     label: 'Ảnh bìa',
@@ -144,7 +163,7 @@ export const WIDGETS: Record<WidgetKind, WidgetSpec> = {
   },
   waveform: {
     label: 'Sóng nhạc',
-    hint: 'Âm thanh đang phát, vẽ thành sóng hoặc cột.',
+    hint: 'Âm thanh đang phát, vẽ thành sóng, dải lụa, quả cầu hoặc cột.',
     min: { w: 2, h: 1 },
     size: sized([6, 2], [8, 1], [4, 1]),
     options: [
@@ -153,6 +172,8 @@ export const WIDGETS: Record<WidgetKind, WidgetSpec> = {
         label: 'Kiểu',
         choices: [
           { value: 'wave', label: 'Sóng' },
+          { value: 'silk', label: 'Dải lụa' },
+          { value: 'orb', label: 'Quả cầu' },
           { value: 'bars', label: 'Cột' },
           { value: 'mirror', label: 'Đối xứng' },
         ],
@@ -165,7 +186,17 @@ export const WIDGETS: Record<WidgetKind, WidgetSpec> = {
     hint: 'Lời chạy theo nhạc; chạm một dòng để tua tới đó.',
     min: { w: 3, h: 2 },
     size: sized([6, 4], [5, 4], [4, 3]),
-    options: [SURFACE],
+    options: [
+      {
+        key: 'font',
+        label: 'Phông chữ',
+        choices: [
+          { value: 'player', label: 'Như trình phát' },
+          ...LYRIC_FONTS.map((face) => ({ value: face.value, label: face.label })),
+        ],
+      },
+      SURFACE,
+    ],
   },
   queue: {
     label: 'Hàng chờ',

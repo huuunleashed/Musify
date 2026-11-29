@@ -599,7 +599,9 @@ export const usePlayer = create<PlayerState>((set, get) => {
     sharing: 'off',
 
     play: (track, queue) => {
-      if (!mayListen() || link?.intercept('play')) return;
+      // Downloaded audio never touches the server: it needs no account, and it
+      // has to play with no network.
+      if ((!localAudio?.has(track.id) && !mayListen()) || link?.intercept('play')) return;
       if (queue) {
         // A fresh queue: keep the given order for un-shuffling, shuffle the rest if asked.
         unshuffled = get().shuffle ? queue : null;
@@ -614,7 +616,8 @@ export const usePlayer = create<PlayerState>((set, get) => {
       const { current, status, position } = get();
       if (!current) return;
       // Pausing is always allowed; starting needs the gate.
-      if (status !== 'playing' && status !== 'loading' && !mayListen()) return;
+      const local = localAudio?.has(current.id) ?? false;
+      if (status !== 'playing' && status !== 'loading' && !local && !mayListen()) return;
       if (link?.intercept('toggle')) return;
       const el = element();
       // Nothing loaded yet (restored session) or the last attempt failed: load afresh.

@@ -1,7 +1,8 @@
 import { ChevronLeft, ChevronRight, Pause, Play, RotateCcw, SkipForward } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
 import { useReducedMotion } from '@/design/motion';
+import { spokenTime } from './clockWords';
 import { optionValue, WIDGETS } from './layout';
 import { lunarOf, shortLunar, toLunar, yearName } from './lunar';
 import {
@@ -92,6 +93,72 @@ function AnalogFace({
   );
 }
 
+/** Three rings filling as the hour, the minute and the second go by, the time in the middle. */
+function RingsFace({
+  hour,
+  minute,
+  second,
+  size,
+}: {
+  hour: number;
+  minute: number;
+  second: number;
+  size: number;
+}) {
+  const rings = [
+    { radius: 45, share: ((hour % 12) + minute / 60) / 12, colour: 'var(--accent)', jump: false },
+    {
+      radius: 36,
+      share: (minute + second / 60) / 60,
+      colour: 'var(--art-1, var(--accent))',
+      jump: minute === 0 && second === 0,
+    },
+    // Back to empty at the minute: no sweep backwards.
+    { radius: 27, share: second / 60, colour: 'var(--art-2, var(--accent))', jump: second === 0 },
+  ];
+  return (
+    <svg viewBox="0 0 100 100" width={size} height={size} aria-hidden="true">
+      {rings.map((ring) => (
+        <g key={ring.radius} transform="rotate(-90 50 50)">
+          <circle
+            cx="50"
+            cy="50"
+            r={ring.radius}
+            fill="none"
+            strokeWidth="6"
+            className="stroke-wash-strong"
+          />
+          <circle
+            cx="50"
+            cy="50"
+            r={ring.radius}
+            fill="none"
+            strokeWidth="6"
+            strokeLinecap="round"
+            pathLength={1}
+            strokeDasharray="1"
+            style={{
+              stroke: ring.colour,
+              strokeDashoffset: 1 - Math.max(0.004, ring.share),
+              transition: ring.jump ? 'none' : 'stroke-dashoffset 0.6s var(--ease-out-soft)',
+            }}
+          />
+        </g>
+      ))}
+      <text
+        x="50"
+        y="50"
+        textAnchor="middle"
+        dominantBaseline="central"
+        className="tabular fill-ink font-display"
+        style={{ fontSize: 13, fontWeight: 800 }}
+      >
+        {pad(hour)}:{pad(minute)}
+      </text>
+    </svg>
+  );
+}
+
 /** The time and date where the listener is, or anywhere they choose; and the lunar date. */
 export function ClockWidget({ placement, box }: WidgetProps) {
   const now = useNow(1000);
@@ -115,54 +182,101 @@ export function ClockWidget({ placement, box }: WidgetProps) {
   const lunar =
     zone === 'local' || zone === 'Asia/Ho_Chi_Minh' ? toLunar(at.day, at.month, at.year) : null;
   const label = `${pad(at.hour)} giờ ${pad(at.minute)} phút${city ? ` ở ${city}` : ''}, ${dateLine}`;
-  const lines = [city, dateLine, lunar ? `${shortLunar(lunar)} âm lịch` : null].filter(Boolean);
+  const lines = [city, dateLine, lunar ? `${shortLunar(lunar)} âm lịch` : null].filter(
+    (line): line is string => Boolean(line),
+  );
+  const timer = (className: string, children: ReactNode) => (
+    <div role="timer" aria-label={label} className={`h-full p-3 ${className}`}>
+      {children}
+    </div>
+  );
+  const details = (className: string) => (
+    <div className={`min-w-0 ${className}`}>
+      {lines.map((line) => (
+        <p key={line} className="truncate text-sm text-ink-2 first-letter:uppercase">
+          {line}
+        </p>
+      ))}
+    </div>
+  );
 
-  if (face === 'analog') {
+  if (face === 'analog' || face === 'rings') {
     const roomForText = box.height > box.width * 0.8 + 40 || box.width > box.height * 1.6;
     const across = box.width > box.height * 1.6;
     const size = Math.max(
       40,
       Math.min(box.width - 24, box.height - (roomForText && !across ? 56 : 24)),
     );
-    return (
-      <div
-        role="timer"
-        aria-label={label}
-        className={`flex h-full items-center justify-center gap-4 p-3 ${across ? '' : 'flex-col'}`}
-      >
-        <AnalogFace
+    const Face = face === 'rings' ? RingsFace : AnalogFace;
+    return timer(
+      `flex items-center justify-center gap-4 ${across ? '' : 'flex-col'}`,
+      <>
+        <Face
           hour={at.hour}
           minute={at.minute}
           second={at.second}
           size={across ? Math.min(size, box.height - 24) : size}
         />
-        {roomForText && (
-          <div className={across ? 'min-w-0' : 'text-center'}>
-            {lines.map((line) => (
-              <p key={line} className="truncate text-sm text-ink-2 first-letter:uppercase">
-                {line}
-              </p>
-            ))}
-          </div>
-        )}
-      </div>
+        {roomForText && details(across ? '' : 'text-center')}
+      </>,
     );
   }
 
-  const time = fluid(box, 0.27, 0.48, 22, 220);
-  const small = Math.max(12, Math.min(22, time * 0.16));
-  const showSeconds = box.width > time * 3.4;
-  return (
-    <div
-      role="timer"
-      aria-label={label}
-      className="flex h-full flex-col items-center justify-center p-3 text-center"
-    >
+  if (face === 'stacked') {
+    const each = Math.max(20, Math.min(box.height * 0.44, box.width * 0.4));
+    const beside = box.width > each * 2.4;
+    return timer(
+      'flex items-center justify-center gap-[6%]',
+      <>
+        <p
+          className="tabular font-display font-extrabold leading-[0.84] tracking-tighter"
+          style={{ fontSize: each }}
+        >
+          <span className="block">{pad(at.hour)}</span>
+          <span className="relax-art-text block">{pad(at.minute)}</span>
+        </p>
+        {beside && details('')}
+      </>,
+    );
+  }
+
+  if (face === 'words') {
+    const spoken = spokenTime(at.hour, at.minute);
+    const size = fluid(box, 0.075, 0.2, 16, 72);
+    const part = spoken.part === 'đêm' ? 'ban đêm' : `buổi ${spoken.part}`;
+    return timer(
+      'flex flex-col justify-center px-5',
+      <>
+        <p
+          className="line-clamp-3 font-display font-bold leading-[1.02] tracking-tight text-balance first-letter:uppercase"
+          style={{ fontSize: size }}
+        >
+          {spoken.words}
+        </p>
+        <p
+          className="mt-2 truncate text-ink-2 first-letter:uppercase"
+          style={{ fontSize: Math.max(12, Math.min(20, size * 0.32)) }}
+        >
+          {[part, city, dateLine].filter(Boolean).join(' · ')}
+        </p>
+      </>,
+    );
+  }
+
+  const thin = face === 'thin';
+  const time = thin ? fluid(box, 0.3, 0.56, 24, 240) : fluid(box, 0.27, 0.48, 22, 220);
+  const small = Math.max(12, Math.min(22, time * (thin ? 0.12 : 0.16)));
+  const showSeconds = !thin && box.width > time * 3.4;
+  return timer(
+    'flex flex-col items-center justify-center text-center',
+    <>
       <p
-        className="tabular font-display font-extrabold leading-none tracking-tight"
-        style={{ fontSize: time }}
+        className={`tabular font-display leading-none tracking-tight ${thin ? '' : 'font-extrabold'}`}
+        style={{ fontSize: time, fontWeight: thin ? 200 : undefined }}
       >
-        {pad(at.hour)}:{pad(at.minute)}
+        {pad(at.hour)}
+        <span className={thin ? 'relax-colon' : undefined}>:</span>
+        {pad(at.minute)}
         {showSeconds && (
           <span className="ml-1 align-top text-ink-2" style={{ fontSize: time * 0.3 }}>
             {pad(at.second)}
@@ -171,13 +285,15 @@ export function ClockWidget({ placement, box }: WidgetProps) {
       </p>
       {box.height > time + small * 1.6 + 20 && (
         <p
-          className="mt-1 max-w-full truncate text-ink-2 first-letter:uppercase"
+          className={`max-w-full truncate text-ink-2 ${
+            thin ? 'mt-3 first-letter:uppercase' : 'mt-1 first-letter:uppercase'
+          }`}
           style={{ fontSize: small }}
         >
           {lines.join(' · ')}
         </p>
       )}
-    </div>
+    </>,
   );
 }
 

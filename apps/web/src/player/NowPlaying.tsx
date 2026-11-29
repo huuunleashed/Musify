@@ -26,6 +26,7 @@ import { FavoriteButton, PlayingBars } from '@/tracks/TrackRow';
 import { TrackMenu } from '@/tracks/TrackMenu';
 import { BackdropButton } from './BackdropControls';
 import { EqualizerButton } from './EqualizerPanel';
+import { LyricFontButton } from './LyricFontControls';
 import { Lyrics } from './Lyrics';
 import { PlayerBackdrop } from './PlayerBackdrop';
 import { Scrubber } from './Scrubber';
@@ -546,24 +547,27 @@ export function NowPlaying() {
               </section>
 
               <section className="flex min-h-0 min-w-0 flex-col lg:py-6">
-                <div
-                  role="group"
-                  aria-label="Nội dung kèm theo"
-                  className="inline-flex gap-1 self-start rounded-full bg-wash p-1"
-                >
-                  {PANELS.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      aria-pressed={panel === item.id}
-                      onClick={() => setPanel(item.id)}
-                      className={`rounded-full px-4 py-2 text-sm font-medium transition-colors ${
-                        panel === item.id ? 'bg-ink text-on-ink' : 'text-ink-2 hover:text-ink'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
+                <div className="flex items-center justify-between gap-2 pr-3">
+                  <div
+                    role="group"
+                    aria-label="Nội dung kèm theo"
+                    className="inline-flex gap-1 rounded-full bg-wash p-1"
+                  >
+                    {PANELS.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={panel === item.id}
+                        onClick={() => setPanel(item.id)}
+                        className={`rounded-full px-4 py-2 text-sm font-medium transition-colors ${
+                          panel === item.id ? 'bg-ink text-on-ink' : 'text-ink-2 hover:text-ink'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                  {panel === 'lyrics' && <LyricFontButton />}
                 </div>
                 <motion.div
                   // Its own scroller at every width, so following the lyrics never moves the sheet.

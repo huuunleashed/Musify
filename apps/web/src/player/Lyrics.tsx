@@ -4,6 +4,7 @@ import { motionIsReduced } from '@/design/motion';
 import { savedLyrics } from '@/downloads/store';
 import { fetchLyrics, type Track } from '@/lib/api';
 import { activeLineIndex, parseLrc, type LyricLine } from '@/lib/lrc';
+import { lyricFace, useLyricFont, type LyricFace, type LyricFont } from './lyricFont';
 import { usePlayer } from './store';
 
 /** After the listener scrolls the lyrics by hand, leave them alone for this long. */
@@ -11,7 +12,7 @@ const MANUAL_SCROLL_GRACE_MS = 4000;
 /** Lines light up slightly early so the eye arrives with the voice. */
 const LEAD_SECONDS = 0.25;
 
-function SyncedLyrics({ lines }: { lines: LyricLine[] }) {
+function SyncedLyrics({ lines, face }: { lines: LyricLine[]; face: LyricFace }) {
   // Selecting the index (not the position) re-renders once per line, not four times a second.
   const active = usePlayer((state) => activeLineIndex(lines, state.position + LEAD_SECONDS));
   const seek = usePlayer((state) => state.seek);
@@ -50,7 +51,15 @@ function SyncedLyrics({ lines }: { lines: LyricLine[] }) {
 
   return (
     // Padding lets the first and last lines reach the middle of the column.
-    <ol ref={list} className="space-y-3 py-[26dvh]">
+    <ol
+      ref={list}
+      className="space-y-3 py-[26dvh]"
+      style={{
+        fontFamily: face.family,
+        fontWeight: face.weight,
+        fontSize: face.sizeAdjust ? `${face.sizeAdjust}em` : undefined,
+      }}
+    >
       {lines.map((line, index) => (
         <li key={`${line.time}-${index}`} ref={index === active ? current : undefined}>
           <button
@@ -58,7 +67,7 @@ function SyncedLyrics({ lines }: { lines: LyricLine[] }) {
             onClick={() => seek(line.time)}
             tabIndex={-1}
             aria-current={index === active ? 'true' : undefined}
-            className="lyric-line font-display block w-full text-left text-2xl font-bold leading-snug sm:text-3xl"
+            className="lyric-line block w-full text-left text-[1.5em] leading-snug sm:text-[1.875em]"
           >
             {line.text || '♪'}
           </button>
@@ -68,8 +77,13 @@ function SyncedLyrics({ lines }: { lines: LyricLine[] }) {
   );
 }
 
-/** Lyrics for the playing track: timed and tappable when the server has them, plain otherwise. */
-export function Lyrics({ track }: { track: Track }) {
+/**
+ * Lyrics for the playing track: timed and tappable when the server has them,
+ * plain otherwise. In the listener's lyric font unless `font` says otherwise.
+ */
+export function Lyrics({ track, font }: { track: Track; font?: LyricFont }) {
+  const chosen = useLyricFont((state) => state.font);
+  const face = lyricFace(font ?? chosen);
   const lyrics = useQuery({
     queryKey: ['lyrics', track.id],
     queryFn: ({ signal }) => {
@@ -110,10 +124,13 @@ export function Lyrics({ track }: { track: Track }) {
     );
   }
   if (lyrics.data?.instrumental) return <p className="pt-6 text-ink-2">Bản nhạc không lời.</p>;
-  if (lines.length > 0) return <SyncedLyrics lines={lines} />;
+  if (lines.length > 0) return <SyncedLyrics lines={lines} face={face} />;
   if (lyrics.data?.plain) {
     return (
-      <p className="whitespace-pre-line py-6 text-lg leading-relaxed text-ink-2">
+      <p
+        className="whitespace-pre-line py-6 text-lg leading-relaxed text-ink-2"
+        style={{ fontFamily: face.family }}
+      >
         {lyrics.data.plain}
       </p>
     );

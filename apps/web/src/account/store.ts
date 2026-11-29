@@ -4,7 +4,10 @@
  * The access token lives in memory only. What survives a reload is an HttpOnly
  * cookie the server sets at sign-in; `restore()` trades it for a fresh token,
  * and so does `renew()` before the token runs out (a day) or whenever the
- * server refuses it. Nothing sensitive is ever written to localStorage.
+ * server refuses it. Nothing sensitive is ever written to localStorage: only a
+ * mark that this device holds a session, so that opening the app with no
+ * network does not look like being signed out (`offline`), and the session is
+ * picked up again once the server can be reached.
  *
  * While signed in, each counted play is reported to the server (`/stats/play`),
  * which is what its listening statistics are built from.
@@ -19,7 +22,8 @@ import { compressAvatar, pictureUrl } from './avatar';
 import { parseUser, type AccountUser, type RegistrationInput } from './model';
 import { useServerOptions } from './serverOptions';
 
-export type SessionStatus = 'restoring' | 'signed-out' | 'signed-in';
+/** `offline`: this device was signed in, and the server cannot be reached to say so. */
+export type SessionStatus = 'restoring' | 'signed-out' | 'signed-in' | 'offline';
 
 interface AccountState {
   status: SessionStatus;
@@ -71,6 +75,26 @@ const post = <T>(path: string, body: unknown) =>
 const RENEW_AFTER_MS = 20 * 60 * 60 * 1000;
 let renewTimer: number | undefined;
 
+const SESSION_MARK = 'musify.session.v1';
+
+/** Whether this device held a session when it last spoke to the server. */
+function markSession(held: boolean): void {
+  try {
+    if (held) window.localStorage.setItem(SESSION_MARK, '1');
+    else window.localStorage.removeItem(SESSION_MARK);
+  } catch {
+    // Storage blocked: an offline start then shows signed out, as before.
+  }
+}
+
+function heldSession(): boolean {
+  try {
+    return window.localStorage.getItem(SESSION_MARK) === '1';
+  } catch {
+    return false;
+  }
+}
+
 /** Hooks run before signing out, such as sending unsaved library changes. */
 const beforeSignOut = new Set<() => Promise<void>>();
 
@@ -105,6 +129,7 @@ export const useAccount = create<AccountState>((set, get) => {
     const sameUser = get().user?.id === user.id;
     setAuthToken(result.token);
     set({ status: 'signed-in', user, avatar: sameUser ? get().avatar : null });
+    markSession(true);
     scheduleRenewal();
     if (!sameUser) void findAvatar(user.id);
     return true;
@@ -113,6 +138,7 @@ export const useAccount = create<AccountState>((set, get) => {
   const clear = () => {
     window.clearTimeout(renewTimer);
     setAuthToken(null);
+    markSession(false);
     set({ status: 'signed-out', user: null, avatar: null });
   };
 
@@ -126,8 +152,11 @@ export const useAccount = create<AccountState>((set, get) => {
         const result = await post<AuthResult & { authenticated?: boolean }>('/auth/restore', {});
         if (!(result.authenticated && adopt(result))) clear();
       } catch {
-        // Offline or server down: carry on signed out; the library is local anyway.
-        clear();
+        // Offline or the server is down: nothing is known to have ended. A device
+        // that was signed in waits to ask again (below); the library and the
+        // downloads are on the device either way.
+        if (heldSession()) set({ status: 'offline' });
+        else clear();
       }
     },
 
@@ -240,12 +269,26 @@ export const useAccount = create<AccountState>((set, get) => {
   };
 });
 
+// Back online, or back in the app: try again to pick up the session. While
+// the server stays out of reach, ask once a minute.
+const retryOffline = () => {
+  if (useAccount.getState().status === 'offline' && navigator.onLine) {
+    void useAccount.getState().restore();
+  }
+};
+window.addEventListener('online', retryOffline);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') retryOffline();
+});
+window.setInterval(retryOffline, 60_000);
+
 // A token that ran out while the device slept is renewed by the API client on
 // the first request it is refused for.
 setSessionRefresher(() => useAccount.getState().renew());
 
-// While the session is still being restored, let play through: the server has the
-// final say, and refusing a listener who is about to be signed in would be wrong.
+// While the session is still being restored, or cannot be reached, let play
+// through: the server has the final say, and refusing a listener who is about to
+// be signed in again would be wrong.
 setListenGate(() => {
   const { status } = useAccount.getState();
   return status !== 'signed-out' || !useServerOptions.getState().listenRequiresAccount;

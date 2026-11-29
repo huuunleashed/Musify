@@ -201,7 +201,7 @@ function OptionsButton({
         <div className="space-y-3 p-2">
           <p className="text-sm font-semibold">{spec.label}</p>
           {spec.options.map((option) =>
-            option.choices.length > 3 ? (
+            option.choices.length > 6 ? (
               <label key={option.key} className="block">
                 <span className="text-xs text-ink-2">{option.label}</span>
                 <select
@@ -216,6 +216,23 @@ function OptionsButton({
                   ))}
                 </select>
               </label>
+            ) : option.choices.length > 3 ? (
+              <fieldset key={option.key}>
+                <legend className="text-xs text-ink-2">{option.label}</legend>
+                <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                  {option.choices.map((choice) => (
+                    <button
+                      key={choice.value}
+                      type="button"
+                      aria-pressed={optionValue(placement, option.key) === choice.value}
+                      onClick={() => onChange(option.key, choice.value)}
+                      className="min-h-10 rounded-2xl bg-wash px-2 text-sm font-medium transition-colors hover:bg-wash-strong aria-pressed:bg-ink aria-pressed:text-on-ink"
+                    >
+                      {choice.label}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
             ) : (
               <Segmented
                 key={option.key}

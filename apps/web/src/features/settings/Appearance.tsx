@@ -36,6 +36,7 @@ import { WALLPAPER_PRESETS, wallpaperPreset } from '@/design/wallpapers';
 import { useWallpaper, useWallpaperDim, type CustomPicture } from '@/design/wallpaperStore';
 import { useLibrary } from '@/library/store';
 import { PlayerBackdropControls } from '@/player/BackdropControls';
+import { LyricFontPicker } from '@/player/LyricFontControls';
 import { usePlayer } from '@/player/store';
 import { LOOKS, activeLook, type Look } from './looks';
 import { MiniApp, type MiniPicture } from './MiniApp';
@@ -574,6 +575,14 @@ export function Appearance() {
         <Accents accent={accent} />
         <Wallpapers current={current} />
         <Motion />
+        <Group
+          title="Lời bài hát"
+          hint="Phông chữ của lời trong trình phát. Ô lời bài hát ở Chế độ thư giãn theo phông này, hoặc chọn phông riêng."
+        >
+          <div className="max-w-xl">
+            <LyricFontPicker />
+          </div>
+        </Group>
         <Relax />
       </div>
     </section>
