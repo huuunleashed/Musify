@@ -65,6 +65,7 @@ export function AppShell() {
           <Outlet />
         </ErrorBoundary>
       </div>
+      <div aria-hidden="true" data-relax-hide className="top-fade md:hidden" />
       <ErrorBoundary area="trình phát">
         <PlayerDock />
         <Suspense fallback={null}>

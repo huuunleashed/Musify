@@ -16,7 +16,7 @@ export function MaintenanceBanner() {
   return (
     <div
       role="status"
-      className="maintenance-banner relative z-30 mx-(--gutter) mt-[max(0.75rem,env(safe-area-inset-top))] flex items-start gap-3 rounded-3xl bg-warn/15 px-4 py-3 text-sm md:mt-24"
+      className="maintenance-banner relative z-30 mx-(--gutter) mt-[max(0.75rem,calc(env(safe-area-inset-top)+1.25rem))] flex items-start gap-3 rounded-3xl bg-warn/15 px-4 py-3 text-sm md:mt-24"
     >
       <Wrench aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warn" />
       <p className="min-w-0 flex-1 [overflow-wrap:anywhere]">

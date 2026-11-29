@@ -19,7 +19,8 @@ export function Page({
   }, [title]);
 
   return (
-    <main className="px-(--gutter) pb-56 pt-[max(2.5rem,env(safe-area-inset-top))] md:pt-28">
+    // Below the phone's top fade (tokens.css), so nothing is faded before scrolling.
+    <main className="px-(--gutter) pb-56 pt-[max(2.5rem,calc(env(safe-area-inset-top)+1.25rem))] md:pt-28">
       {children}
     </main>
   );

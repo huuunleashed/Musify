@@ -474,6 +474,9 @@ Newest last. One entry per milestone or owner request.
   there, in relax mode's toolbar and in dialogs (long ones scroll inside the glass
   now); the rule is in the liquid-glass skill. The chart's leader cover fills the
   column on phones instead of sitting at 18 rem on the left. The blur at the top of
-  the screen is iOS's own edge effect under the status bar, not the app's.
+  the screen is iOS's own edge effect under the status bar; the owner chose a soft
+  fade over a solid status bar, so on phones the page now fades into a band of
+  the canvas before it reaches the clock (`.top-fade`), and pages start below it.
   - Verified at 375×812: the switch scrolled to the end, lit across; the sign-in
-    dialog; typecheck, lint, web tests.
+    dialog; the top fade with a 59 px inset imitated (Chrome has no notch); typecheck,
+    lint, web tests. Not verified: on a real iPhone.

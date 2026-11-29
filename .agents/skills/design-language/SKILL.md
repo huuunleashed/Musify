@@ -136,6 +136,9 @@ and text is never wrapped at a fixed width smaller than the room it has.
   eased band levels, as Siri's is. The raw or filtered waveform jitters from frame to
   frame however it is smoothed; the owner found it jerky (2026-11-29). Judge
   smoothness by measuring frame-to-frame change, not from a screenshot.
+- On phones the page fades out under the status bar (`.top-fade`, owner's choice
+  2026-11-29) instead of being smeared by iOS's own blur there. A new top-level
+  screen that scrolls starts below it (`Page` does this).
 - Everything respects `prefers-reduced-motion`.
 - Ambient motion (the aurora) is slow enough to go unnoticed.
 

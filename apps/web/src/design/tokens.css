@@ -476,6 +476,27 @@ html[data-motion='reduced'] :is(.track-row, .eq-bars > span) {
       transparent
     );
   }
+
+  /*
+   * Phones: the page fades out before it reaches the status bar. iOS blurs
+   * whatever scrolls under the clock and the battery; with this, what it blurs
+   * is a smooth band of the canvas, not smeared text (owner, 2026-11-29). The
+   * page starts below the band (Page), so nothing is faded at rest.
+   */
+  .top-fade {
+    position: fixed;
+    inset-inline: 0;
+    top: 0;
+    z-index: 15;
+    height: calc(env(safe-area-inset-top) + var(--top-fade, 1.25rem));
+    pointer-events: none;
+    background: linear-gradient(
+      to bottom,
+      color-mix(in oklch, var(--canvas) 94%, transparent),
+      color-mix(in oklch, var(--canvas) 82%, transparent) env(safe-area-inset-top),
+      transparent
+    );
+  }
 }
 
 /* Movement only: fading the dialog would fade the glass panel inside it. */
