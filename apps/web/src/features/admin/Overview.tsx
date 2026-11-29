@@ -2,10 +2,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { Link } from 'react-router';
 import { ErrorNotice } from '@/design/Page';
-import { toast } from '@/design/toast';
-import { fetchDashboard, syncAll } from './api';
+import { fetchDashboard } from './api';
 import { COUNT, formatHours, formatWhen, type Dashboard, type ManagedUser } from './model';
-import { BUTTON, Figure, Meter, Person, Problem, Section, StatusBadge } from './ui';
+import { BUTTON, Figure, Meter, Person, Section, StatusBadge } from './ui';
 
 function Totals({ dashboard }: { dashboard: Dashboard }) {
   const { summary } = dashboard;
@@ -141,13 +140,9 @@ export function Overview() {
     queryKey: ['admin', 'dashboard'],
     queryFn: ({ signal }) => fetchDashboard(signal),
   });
-  const sync = useMutation({
-    mutationFn: syncAll,
-    onSuccess: ({ dashboard: fresh, users }) => {
-      client.setQueryData(['admin', 'dashboard'], fresh);
-      client.setQueryData(['admin', 'users'], users);
-      toast('Đã đồng bộ dữ liệu');
-    },
+  // The figures are read from the database on every request; this asks again.
+  const refresh = useMutation({
+    mutationFn: () => client.refetchQueries({ queryKey: ['admin'], type: 'active' }),
   });
 
   if (dashboard.isPending) {
@@ -163,34 +158,25 @@ export function Overview() {
     );
   }
   const data = dashboard.data;
-  const where =
-    data.mode === 'supabase'
-      ? `Supabase${data.supabaseHost ? ` (${data.supabaseHost})` : ''}`
-      : 'tệp trên máy chủ này';
 
   return (
     <div className="space-y-14">
       <div>
         <Totals dashboard={data} />
         <div className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-ink-2">
-          <p>
-            Tài khoản lưu ở {where} · cập nhật {formatWhen(data.syncedAt)}
-          </p>
+          <p>Số liệu lúc {formatWhen(data.syncedAt)}</p>
           <button
             type="button"
-            onClick={() => sync.mutate()}
-            disabled={sync.isPending}
+            onClick={() => refresh.mutate()}
+            disabled={refresh.isPending}
             className={BUTTON}
           >
             <RefreshCw
               aria-hidden="true"
-              className={`size-4 ${sync.isPending ? 'animate-spin' : ''}`}
+              className={`size-4 ${refresh.isPending ? 'animate-spin' : ''}`}
             />
-            {sync.isPending ? 'Đang đồng bộ…' : 'Đồng bộ lại'}
+            {refresh.isPending ? 'Đang tải lại…' : 'Tải lại'}
           </button>
-        </div>
-        <div className="mt-3">
-          <Problem error={sync.error} />
         </div>
       </div>
       <Section title="Nghe nhạc theo người dùng">

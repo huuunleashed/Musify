@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts the Express half of the API, then the Rust front door in front of it.
+# Starts Express (Listen Together rooms), then the Rust server in front of it.
 # The front door listens on the port the host hands out (PORT, as Railway, Render
 # and Koyeb do), 7860 otherwise; Express stays on a private port in the container.
 # If either one stops, the other is stopped too and the container exits, so the
@@ -8,13 +8,10 @@ set -euo pipefail
 
 public_port="${PORT:-7860}"
 
-mkdir -p "$MUSIFY_DATA_DIR" "$ADMIN_DATA_DIR" "$AVATARS_DIR" "$XDG_CACHE_HOME" "$DENO_DIR"
+mkdir -p "$MUSIFY_DATA_DIR" "$XDG_CACHE_HOME" "$DENO_DIR"
 
 if [ -z "${ADMIN_PASSWORD:-}" ]; then
-  echo "ADMIN_PASSWORD is not set: the admin account cannot sign in until it is." >&2
-fi
-if [ -z "${ADMIN_SESSION_SECRET:-}" ]; then
-  echo "ADMIN_SESSION_SECRET is not set: every restart signs everyone out." >&2
+  echo "ADMIN_PASSWORD is not set: the owner account can sign in only with a password stored earlier, if there is one." >&2
 fi
 
 # YouTube cookies from a throwaway account (YTDLP_COOKIES_TXT: the contents of a

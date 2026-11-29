@@ -30,13 +30,12 @@ in the same change.
 | --- | --- |
 | `apps/web` | The web app. React, TypeScript, Vite, Tailwind. Default target of root scripts. |
 | `apps/web/src/glass` | Liquid Glass engine (framework-agnostic core plus a React wrapper). |
-| `apps/server` | Rust server (axum). The front door: answers what it owns, forwards the rest to Express. |
-| `backend` | Express server for accounts, admin and rooms, until they move to Rust. Owned routes are marked in `docs/api-contract.md`. |
+| `apps/server` | Rust server (axum): music, audio, accounts, admin, sync, on SQLite. The front door: forwards Listen Together to Express. |
+| `backend` | Express server for Listen Together rooms only, until they move to Rust. |
 | `deploy`, `Dockerfile` | The server's container, deployed on Railway (any container host works). |
 | `.github/workflows` | Checks and the Pages deployment. Railway deploys the server from `main` itself. |
 | `docs` | `STATUS.md`, `ARCHITECTURE.md`, `DEPLOY.md`, `api-contract.md`. |
 | `.agents/skills` | Task playbooks. |
-| `supabase` | Schema for Express's optional Supabase mode, which the web app does not support yet. |
 
 ## Commands
 
@@ -45,13 +44,17 @@ Run from the repository root.
 | Command | Does |
 | --- | --- |
 | `npm run dev` | Web app dev server on port 3100 (sends `/api` and `/ws` to 4000). |
-| `npm run dev:server` | Rust server on port 4000. Answers what it owns, forwards the rest. |
-| `npm run dev:legacy` | Express on port 4001 (`backend/.env`, from `backend/.env.example`). |
+| `npm run dev:server` | Rust server on port 4000 (`apps/server/.env`, from `.env.example`). Answers everything but rooms. |
+| `npm run dev:legacy` | Express on port 4001, rooms only (`backend/.env`, from `backend/.env.example`). |
 | `npm run check` | Web typecheck, lint, format check and tests; Express tests; Rust clippy and tests. Must pass before you stop. |
 | `npm run build` | Production build of the web app into `apps/web/dist`. |
 | `node apps/server/scripts/smoke.mjs` | End-to-end check through the Rust server (all three processes running). |
 | `node apps/server/scripts/room-peer.mjs` | A scripted second member for testing Listen Together by hand (see `verify-changes`). |
 | `node apps/server/scripts/qa-accounts.mjs create\|delete` | Throwaway admin and listener accounts on the local server, for testing signed-in pages. |
+
+The local database is `apps/server/data/musify.db` (ignored by git). Delete it to
+start from nothing; the server recreates it and imports Express's old store from
+`backend/data` once, if that is there.
 
 ## Working agreement
 

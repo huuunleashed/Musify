@@ -6,14 +6,14 @@ description: Read, document or change an Musify server endpoint or WebSocket mes
 # API contract
 
 `docs/api-contract.md` is the agreement between the web app and whichever server is
-answering (Express today, Rust as routes move). Two servers and one client only
-stay compatible if the contract is written down and kept true.
+answering: Rust for everything but Listen Together, which Express still serves.
+Server and client only stay compatible if the contract is written down and kept
+true.
 
 ## Rules
 
-- **Document before you depend.** An endpoint marked "inventory" has no written
-  shape. Write its shape from the server source before calling it from the web app
-  or porting it.
+- **Document before you depend.** Write an endpoint's shape from the server source
+  before calling it from the web app or porting it.
 - **Verified means observed.** Mark a shape "verified" only after seeing a real
   response from a running server. Otherwise say it was read from source.
 - **Change the contract and the code together.** A behaviour change without a
@@ -23,8 +23,8 @@ stay compatible if the contract is written down and kept true.
 
 ## Documenting an endpoint
 
-Read the route in `backend/src/routes/<file>.js` and the `lib/` functions it calls.
-Record:
+Read the handler (`apps/server/src/routes/<area>.rs`, or `backend/src/routes/rooms.js`)
+and what it calls. Record:
 
 - Method, path, auth requirement (public, user, admin, device cookie).
 - Query, path and body parameters with types, limits and defaults — copy the
@@ -39,22 +39,26 @@ Then add or update the typed client function in `apps/web/src/lib/api.ts`.
 
 ## Where things are on the server
 
+In `apps/server/src` unless marked Express:
+
 | Concern | Files |
 | --- | --- |
-| Routing, CORS, rate limit, static files | `backend/src/index.js` |
-| Search, artists | `routes/search.js`, `lib/youtube.js`, `lib/searchRanker.js` |
-| Charts | `routes/charts.js`, `lib/charts.js` |
-| Streaming | `routes/stream.js`, `lib/ytdlp.js`, `lib/fastResolver.js`, `lib/diskCache.js`, `lib/mp4Fix.js` |
-| Lyrics | `routes/lyrics.js`, `lib/lyrics.js` |
-| Recommendations | `routes/recommend.js`, `lib/recommend.js` |
-| Accounts, admin | `routes/admin.js`, `lib/adminStore.js` |
-| Listen Together | `routes/rooms.js`, `lib/roomManager.js` (WebSocket at `/ws/rooms`) |
+| Routing, CORS, rate limits, security headers, static files | `main.rs`, `cors.rs`, `rate_limit.rs` |
+| Search, artists | `routes/search.rs`, `search/`, `artist.rs` |
+| Charts | `routes/charts.rs`, `charts.rs` |
+| Streaming | `routes/stream.rs`, `stream/` |
+| Lyrics | `routes/lyrics.rs`, `lyrics/` |
+| Recommendations, import | `routes/recommend.rs`, `recommend.rs`, `routes/import.rs`, `import.rs` |
+| Sign-in, sessions, registration, password reset | `routes/auth.rs`, `accounts/` |
+| Your own account, sync, pictures, plays, notices | `routes/me.rs`, `accounts/store.rs` |
+| Admin | `routes/admin.rs`, `accounts/wrapup.rs`, `system.rs` |
+| Listen Together | Express: `backend/src/routes/rooms.js`, `lib/roomManager.js` (WebSocket at `/ws/rooms`) |
 
 ## Checking a live response
 
 ```sh
 curl -s "http://127.0.0.1:4000/api/charts?region=vn&limit=5"   # Rust front door
-curl -s "http://127.0.0.1:4001/api/announcements/public"    # Express directly
+curl -s "http://127.0.0.1:4001/api/rooms"                       # Express directly
 ```
 
 Only against the local servers. Never probe a deployed server, ours or anyone else's,

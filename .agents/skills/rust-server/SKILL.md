@@ -9,15 +9,17 @@ description: Work on the Musify Rust server (apps/server, axum) or move a route 
 
 The Rust server sits in front of the original Express server. Every request reaches
 Rust first. Routes Rust implements are answered there; everything else is forwarded
-to Express untouched, including the WebSocket at `/ws/rooms`. Porting a route means adding it in Rust and deleting it from Express.
-When Express has no routes left, it and the proxy are removed.
+to Express, including the WebSocket at `/ws/rooms`, with the caller's account in
+`x-musify-user` (`identity.rs`). Only rooms are left on Express. Porting a route
+means adding it in Rust and deleting it from Express. When Express has no routes
+left, it and the proxy are removed.
 
 ```
 browser ──► Rust (MUSIFY_PORT, default 4000) ──► native routes
                          └──────────────────────► Express (MUSIFY_LEGACY_URL, default http://127.0.0.1:4001)
 ```
 
-## Configuration (environment, `.env` in `apps/server` is loaded if present)
+## Configuration (environment; `apps/server/.env` is loaded if present, see `.env.example`)
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -33,6 +35,11 @@ browser ──► Rust (MUSIFY_PORT, default 4000) ──► native routes
 | `HTTPS_PROXY`, `NO_PROXY` | unset | Honoured by every reqwest client here and by rustypipe (system proxies are on by default; keep it that way, never call `no_proxy()`). The container points them at Cloudflare WARP when `MUSIFY_WARP=1`, so resolving and downloading a track share one address. |
 | `MUSIFY_TRUSTED_PROXIES` | `0` | Proxies in front of the server. Rate limits take the client address from that many entries from the end of `X-Forwarded-For`; at 0 the header is ignored. |
 | `CORS_ORIGIN` | unset | Extra origins allowed with credentials, comma-separated. Localhost and the Capacitor schemes are always allowed. |
+| `MUSIFY_DB_PATH` | `apps/server/data/musify.db` (from `CARGO_MANIFEST_DIR`) | The SQLite database. **Set it in any deployment**: the default is the build folder. |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | `admin`, unset | The owner account. With a password set it signs in with it and cannot change it in the app. |
+| `ADMIN_DATA_DIR`, `AVATARS_DIR` | `backend/data`, `…/avatars` | Express's old store, imported once. |
+| `SMTP_USER`, `SMTP_PASS`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_FROM` | unset (Gmail on 465) | Mail for reset codes. Without user and password, reset is off. |
+| `MUSIFY_MAIL` | unset | `log` writes letters to the log instead of sending them. Use it locally. |
 
 The web dev server chooses its API target with `MUSIFY_BACKEND_PORT`.
 
@@ -40,11 +47,16 @@ The web dev server chooses its API target with `MUSIFY_BACKEND_PORT`.
 
 | File | Role |
 | --- | --- |
-| `main.rs` | Startup, router assembly, graceful shutdown. |
+| `main.rs` | Startup, router assembly, security headers, graceful shutdown. |
+| `db.rs` | The SQLite connection (one, behind a mutex, used through `Db::run` on a blocking thread) and the migrations (`MIGRATIONS`, numbered by `user_version`). |
+| `accounts/` | Accounts: `store.rs` (all SQL), `model.rs` (rows and validation), `password.rs` (Argon2id, Express's scrypt), `token.rs` (access tokens, the device cookie), `mod.rs` (`Accounts`, sign-in, the `Caller`/`AdminCaller` extractors), `reset.rs` + `mail.rs`, `notices.rs`, `wrapup.rs`, `clock.rs` (UTC+7), `import.rs` (Express's store, once). |
+| `identity.rs` | Puts the verified caller into `x-musify-user` for Express and strips a client's copy. |
+| `system.rs` | Host health (sysinfo), sampled every 10 s. |
+| `error.rs`, `extract.rs` | `ApiError` (`{ error, code }` + `Retry-After`); `JsonBody`, which takes an empty body as the default. |
 | `config.rs` | Environment parsing. |
 | `proxy.rs` | Forwarding to Express: streaming bodies, hop-by-hop headers, WebSocket upgrade tunnel. |
 | `rate_limit.rs` | Per-IP fixed window, matching the Express limits. Pure core, tested. |
-| `routes/` | Native routes, one module per area. Today: `health`, `lyrics`, `charts`, `search` (search + artists), `recommend` (radio + personalised), `import`, `stream` (stream + resolve), `admin` (audio figures; Express decides who is an admin via `LegacyProxy::ask`). |
+| `routes/` | Native routes, one module per area: `health`, `lyrics`, `charts`, `search` (search + artists), `recommend` (radio + personalised), `import`, `stream` (stream + resolve), `auth`, `me` (own account, sync, pictures, plays, notices), `admin`. |
 | `recommend.rs` | Personalised suggestions: taste → plan → leads → blend. Blend is pure and tested. |
 | `import.rs` | Playlist import: link parsing, YouTube through `ListSource`, Spotify embed parsing. Pure apart from `from_youtube`. |
 | `stream/` | Audio. `format` (which encoding a listener gets), `resolver` (where it is on the CDN: the `AudioResolver` trait, InnerTube and yt-dlp behind it), `cache` (the file on disk, readable while it downloads, LRU), `mp4` (header fix for Apple devices), `range` (the `Range` header), `mod.rs` (the cache's source: joins the two addresses). |
@@ -56,7 +68,7 @@ The web dev server chooses its API target with `MUSIFY_BACKEND_PORT`.
 | `charts.rs` | Chart regions and the playlist-then-search fallback logic. |
 | `lyrics/` | lrclib lookup: title variants, candidate scoring, search passes. |
 | `cache.rs` | TTL cache with a capacity bound. |
-| `cors.rs` | Origin allow-list for native routes, mirroring Express. |
+| `cors.rs` | Origin allow-list, mirroring Express, and the same-origin check for cookie routes. |
 | `../scripts/smoke.mjs` | End-to-end check against the running stack. Run it after any proxy or routing change. |
 
 ## Rules
@@ -80,8 +92,12 @@ The web dev server chooses its API target with `MUSIFY_BACKEND_PORT`.
   and artist credits Express lacked. That is fine and goes in the contract; changing
   field names, order or status codes is not.
 - **Pure logic is unit-tested** (`#[cfg(test)]` in the module). Handlers stay thin.
-- Errors to clients are JSON `{ "error": string }` with the same statuses Express
-  used. Log the cause server-side with `tracing`; do not leak internals.
+- Errors to clients are JSON `{ "error": string }` (plus `code` where the client
+  branches on it) with the same statuses Express used: return `ApiError`. Log the
+  cause server-side with `tracing`; do not leak internals.
+- **Database work goes through `Db::run`** with plain functions from
+  `accounts/store.rs`; never hold the connection across an `.await`. A schema change
+  is a new entry at the end of `MIGRATIONS`, never an edit to an old one.
 
 ## Porting a route
 
@@ -94,8 +110,9 @@ The web dev server chooses its API target with `MUSIFY_BACKEND_PORT`.
 5. Update the contract's status column and the progress log.
 
 Order so far: health and static files, lyrics, charts, search and artists,
-recommendations, the stream path, personalised recommendations, playlist import.
-Left: accounts, statistics and admin, rooms and the WebSocket last.
+recommendations, the stream path, personalised recommendations, playlist import,
+accounts with statistics, announcements, Wrap-Up and admin. Left: rooms and the
+WebSocket, then removing Express and the proxy.
 
 ## What porting lyrics taught
 
@@ -174,6 +191,24 @@ Measured on 2026-11-28; YouTube changes this side often, so measure again
   while the server runs: Windows locks the server's binary, not the probe's.
 - **Give probes a storage dir under the temp folder**: rustypipe writes its cache
   and error reports into the working directory otherwise.
+
+## What porting accounts taught
+
+- **Defaults built from `CARGO_MANIFEST_DIR` point into the build folder** in a
+  container. The database default did, and would have been thrown away on every
+  deploy; the `Dockerfile` sets `MUSIFY_DB_PATH`. Any new path setting needs the
+  same.
+- **rusqlite is built with its bundled SQLite**, which needs a C compiler (already
+  required by rustypipe). It has no `usize` conversions: use `i64`.
+- **sysinfo 0.40**: most constructors return `Result`, and a container's real limits
+  are in cgroups (`cgroup_limits`), not the host totals.
+- **Identity, not tokens, crosses to Express.** Rust strips any `x-musify-user` a
+  client sends before adding its own; Express binds to the loopback address so
+  nothing else can reach it. Keep both when changing the proxy or the container.
+- **Cookie routes need a CSRF guard** because the cookie is `SameSite=None`:
+  `X-Requested-With` plus an allowed or same origin (`routes/auth.rs`).
+- **Express's data imports once** and is marked done in `meta`; delete the database
+  to run the import again on a copy.
 
 ## Logging
 

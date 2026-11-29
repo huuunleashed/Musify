@@ -3,8 +3,9 @@
 //   node apps/server/scripts/smoke.mjs            (Rust on 4000, Express on 4001)
 //   MUSIFY_URL=http://127.0.0.1:4000 node …
 //
-// It logs in with the local admin account from backend/.env, so it only works
-// against a local server. Nothing is printed that could reveal the password.
+// It logs in with the local owner account from apps/server/.env, so it only
+// works against a local server. Nothing is printed that could reveal the
+// password. It makes a throwaway listener (@musify.test) and deletes it again.
 
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -18,7 +19,7 @@ const base = process.env.MUSIFY_URL ?? 'http://127.0.0.1:4000';
 const WebSocket = createRequire(join(repo, 'backend', 'package.json'))('ws');
 
 const env = Object.fromEntries(
-  readFileSync(join(repo, 'backend', '.env'), 'utf8')
+  readFileSync(join(repo, 'apps', 'server', '.env'), 'utf8')
     .split(/\r?\n/)
     .filter((line) => line && !line.startsWith('#') && line.includes('='))
     .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
@@ -165,7 +166,13 @@ const json = async (path, init) => {
     body: JSON.stringify({ username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD }),
   });
   const token = login.body?.token;
-  check('login (POST body) is proxied', login.response.ok && typeof token === 'string');
+  check(
+    'the owner signs in on Rust',
+    login.response.ok &&
+      typeof token === 'string' &&
+      login.response.headers.get('x-musify-served-by') === 'rust' &&
+      /musify_device_session=[^;]+; Path=\/api;.*HttpOnly/.test(login.response.headers.get('set-cookie') ?? ''),
+  );
 
   const anonymous = await json('/api/admin/audio');
   check(
@@ -230,6 +237,146 @@ const json = async (path, init) => {
       });
     }
   }
+}
+
+// 5b. Accounts on Rust: register, approval, sign-in, plays, sync, notices, the
+// identity handed to Express rooms, and deletion.
+{
+  const owner = await json('/api/admin/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: env.ADMIN_USERNAME, password: env.ADMIN_PASSWORD }),
+  });
+  const admin = { Authorization: `Bearer ${owner.body?.token}`, 'Content-Type': 'application/json' };
+  const email = `smoke-${Date.now()}@musify.test`;
+  const password = `pw-${Math.random().toString(36).slice(2)}-${Date.now()}`;
+
+  const registered = await json('/api/auth/register-request', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, fullName: 'Smoke Người nghe', password, note: 'smoke' }),
+  });
+  const userId = registered.body?.request?.id;
+  check('a registration request is pending', registered.response.status === 201 && Boolean(userId));
+
+  const early = await json('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  check(
+    'a pending account cannot sign in yet',
+    early.response.status === 403 && early.body?.code === 'PENDING_APPROVAL',
+  );
+
+  const approved = await json(`/api/admin/requests/${userId}/approve`, { method: 'POST', headers: admin });
+  check('the admin approves it', approved.response.ok && approved.body?.user?.status === 'approved');
+
+  const signedIn = await json('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  const listener = { Authorization: `Bearer ${signedIn.body?.token}`, 'Content-Type': 'application/json' };
+  const cookie = (signedIn.response.headers.get('set-cookie') ?? '').split(';')[0];
+  check('the listener signs in', signedIn.response.ok && signedIn.body?.user?.email === email);
+
+  const restored = await json('/api/auth/restore', {
+    method: 'POST',
+    headers: { Cookie: cookie, 'X-Requested-With': 'XMLHttpRequest', Origin: 'http://localhost:3100' },
+  });
+  const forged = await json('/api/auth/restore', {
+    method: 'POST',
+    headers: { Cookie: cookie, 'X-Requested-With': 'XMLHttpRequest', Origin: 'https://evil.example' },
+  });
+  check(
+    'the device cookie restores the session, only from a known origin',
+    restored.body?.authenticated === true &&
+      typeof restored.body?.token === 'string' &&
+      forged.response.status === 403,
+  );
+
+  const played = await json('/api/stats/play', {
+    method: 'POST',
+    headers: listener,
+    body: JSON.stringify({ trackId: 'hGu7BVQy5G0', duration: 205, title: 'Đi Về Nhà', artist: 'Đen, JustaTee' }),
+  });
+  const users = await json('/api/admin/users', { headers: admin });
+  const row = users.body?.users?.find((user) => user.id === userId);
+  check('a play reaches the admin figures', played.response.ok && row?.totalPlays === 1);
+
+  const empty = { favorites: [], history: [], playlists: [] };
+  const first = await json('/api/me/sync/library', {
+    method: 'PUT',
+    headers: listener,
+    body: JSON.stringify({ baseRevision: 0, data: empty }),
+  });
+  const stale = await json('/api/me/sync/library', {
+    method: 'PUT',
+    headers: listener,
+    body: JSON.stringify({ baseRevision: 0, data: empty }),
+  });
+  const unchanged = await json('/api/me/sync/library?since=1', { headers: listener });
+  check(
+    'library sync writes once per revision and reports conflicts',
+    first.body?.revision === 1 &&
+      stale.response.status === 409 &&
+      stale.body?.revision === 1 &&
+      unchanged.body?.unchanged === true,
+  );
+
+  const notice = await json('/api/admin/announcements', {
+    method: 'POST',
+    headers: admin,
+    body: JSON.stringify({ title: 'Smoke', message: 'Chỉ cho bạn', level: 'info', targetUserId: userId }),
+  });
+  const noticeId = notice.body?.announcement?.id;
+  const unread = await json('/api/announcements/unread', { headers: listener });
+  await json(`/api/announcements/${noticeId}/read`, { method: 'POST', headers: listener });
+  const after = await json('/api/announcements/unread', { headers: listener });
+  check(
+    'a notice for one listener arrives and is marked read',
+    Boolean(noticeId) &&
+      unread.body?.announcements?.some((item) => item.id === noticeId) &&
+      !after.body?.announcements?.some((item) => item.id === noticeId),
+  );
+
+  const preview = await json(`/api/admin/wrap-up/preview?year=all&userId=${userId}`, { headers: admin });
+  check('Wrap-Up previews the listener', preview.body?.report?.overview?.totalPlays === 1);
+
+  const room = await json('/api/rooms', {
+    method: 'POST',
+    headers: listener,
+    body: JSON.stringify({ name: 'smoke identity', isPublic: false }),
+  });
+  const pretend = await json('/api/rooms', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-musify-user': Buffer.from(JSON.stringify({ id: 'someone-else', name: 'x' })).toString('base64url'),
+    },
+    body: JSON.stringify({ name: 'forged', isPublic: false }),
+  });
+  check(
+    'Express rooms take the identity Rust vouches for, never one a client sends',
+    room.response.status === 201 && pretend.response.status === 401,
+    `room=${room.response.status} forged=${pretend.response.status}`,
+  );
+  if (room.body?.code) {
+    await fetch(`${base}/api/rooms/${room.body.code}`, { method: 'DELETE', headers: listener });
+  }
+
+  const health = await json('/api/admin/server-health', { headers: admin });
+  check(
+    'server health comes from Rust, with rooms from Express',
+    health.response.ok &&
+      typeof health.body?.memory?.totalBytes === 'number' &&
+      typeof health.body?.services?.rooms?.totalRooms === 'number',
+  );
+
+  const removed = await json(`/api/admin/users/${userId}`, { method: 'DELETE', headers: admin });
+  const gone = await json('/api/me', { headers: listener });
+  check('deleting the account ends its sessions', removed.response.ok && gone.response.status === 401);
 }
 
 // 6. Audio, served by Rust: the start, a seek far past it, and the edges of Range.

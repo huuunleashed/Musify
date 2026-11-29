@@ -1,8 +1,9 @@
 # Musify
 
 A music streaming web app with a Vietnamese interface, real Liquid Glass and a Rust
-server. It plays the YouTube Music catalogue, keeps your library on your device, works
-offline, and lets friends listen together in sync.
+server. It plays the YouTube Music catalogue, keeps your library on your device and
+in step across your devices when you sign in, works offline, and lets friends
+listen together in sync.
 
 **Try it:** [huuunleashed.github.io/Musify](https://huuunleashed.github.io/Musify/)
 
@@ -27,7 +28,9 @@ offline, and lets friends listen together in sync.
 
 **Your library**
 
-- Favourites, playlists and listening history, stored on your device.
+- Favourites, playlists and listening history, stored on your device and synced to
+  your account when you sign in, together with your look (scheme, accent, glass,
+  wallpaper).
 - Import playlists from YouTube, YouTube Music or Spotify links, a pasted list or a
   CSV export; export and restore the whole library as a file.
 - Play statistics and **Wrap-Up**, a yearly recap with a poster to share.
@@ -51,27 +54,29 @@ offline, and lets friends listen together in sync.
 
 **Accounts**
 
-- Sign-up requests approved by an admin, profile pictures, announcements, and an
-  admin area for people, announcements, Wrap-Up and server health.
+- Sign-up requests approved by an admin, password reset by e-mail code, profile
+  pictures, announcements, and a list of the devices you are signed in on, each of
+  which you can sign out.
+- An admin area for people, announcements, Wrap-Up and server health.
 
 ## How it fits together
 
 ```
  browser ──► Rust server (apps/server) ──────────► YouTube Music, LRCLIB
               search, charts, artists, lyrics,      yt-dlp for audio
-              suggestions, import, audio + cache
+              suggestions, import, audio + cache,
+              accounts, sync, admin ──► SQLite
               │
-              └── everything else ──► Express (backend)
-                                       accounts, admin, rooms (WebSocket),
-                                       announcements, profile pictures
+              └── rooms ──► Express (backend)
+                             Listen Together (WebSocket)
 ```
 
 | Path | What it is |
 | --- | --- |
 | `apps/web` | The web app: React 19, TypeScript, Vite, Tailwind 4, TanStack Query, zustand, motion. |
 | `apps/web/src/glass` | The Liquid Glass engine: optics in plain TypeScript, a thin React wrapper. |
-| `apps/server` | The Rust server (axum). Answers what it owns and forwards the rest to Express. |
-| `backend` | The Express server for accounts, rooms and admin, until those move to Rust. |
+| `apps/server` | The Rust server (axum): music, audio, accounts, sync and admin, with its data in SQLite. Forwards Listen Together to Express. |
+| `backend` | The Express server for Listen Together rooms, until they move to Rust. |
 | `deploy`, `Dockerfile` | The container that runs both servers and the web app on one port. |
 | `docs` | Architecture, deployment, the API contract and the state of the work. |
 
@@ -85,7 +90,8 @@ and [yt-dlp](https://github.com/yt-dlp/yt-dlp) on your `PATH`. yt-dlp works best
 
 ```sh
 npm install
-cp backend/.env.example backend/.env   # then set ADMIN_PASSWORD and ADMIN_SESSION_SECRET
+cp apps/server/.env.example apps/server/.env   # then set ADMIN_PASSWORD
+cp backend/.env.example backend/.env
 ```
 
 Start the three processes, each in its own terminal:
@@ -97,7 +103,7 @@ npm run dev          # web app on 3100, sends /api and /ws to 4000
 ```
 
 Open <http://localhost:3100>. Sign in as `admin` with the password from
-`backend/.env`.
+`apps/server/.env`. Accounts are kept in `apps/server/data/musify.db`.
 
 | Command | Does |
 | --- | --- |

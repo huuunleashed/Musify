@@ -28,15 +28,17 @@ once, fix everything together.
 | --- | --- | --- |
 | Web app | `npm run dev` | 3100 |
 | Rust server | `npm run dev:server` | 4000 |
-| Express server | `npm run dev:legacy` | 4001 |
+| Express server (rooms) | `npm run dev:legacy` | 4001 |
 
 The web dev server proxies `/api` and `/ws`; the target port is
 `MUSIFY_BACKEND_PORT` (default in `apps/web/vite.config.ts`). Tools with a preview
 launcher can use `.claude/launch.json` entries as a reference for the commands.
 
 Local login, if a screen needs it: `ADMIN_USERNAME` (default `admin`) and the password
-in `backend/.env`. Do not print the password, and prefer the throwaway accounts from
-`qa-accounts.mjs` over the admin account; never use real accounts.
+in `apps/server/.env`. Do not print the password, and prefer the throwaway accounts from
+`qa-accounts.mjs` over the admin account; never use real accounts. Set
+`MUSIFY_MAIL=log` there to read password reset codes from the Rust server's log
+instead of sending mail.
 
 ## 3. Look at it
 
@@ -83,8 +85,8 @@ and test both directions: the browser leading and the browser following.
 - To compare positions, read the dock's progress bar (`scaleX` × duration) against
   `positionSec + elapsed` from the command you sent.
 - A second signed-in browser needs a second account: register one and approve it
-  with the admin API from a script that reads `backend/.env` itself. Do not read
-  the admin password into the conversation.
+  with the admin API from a script that reads `apps/server/.env` itself (as
+  `qa-accounts.mjs` does). Do not read the admin password into the conversation.
 - Editing a store module while the page is open makes Vite reload the page; a
   socket test in progress is cut. Finish edits, reload, then test.
 - The console keeps old errors across reloads; check the time of an error before
@@ -131,7 +133,7 @@ verified and why. Then log it (`resume-and-log`).
 ## Signed-in pages (admin, notices, anything behind an account)
 
 Never sign a browser in with the owner's admin account: its password lives in
-`backend/.env` and does not belong in a conversation. Make throwaway accounts on
+`apps/server/.env` and does not belong in a conversation. Make throwaway accounts on
 the local server instead:
 
 ```sh
@@ -143,6 +145,12 @@ node apps/server/scripts/qa-accounts.mjs delete   # every @musify.test account, 
 The passwords are in `musify-qa-accounts.json` in the system temp folder. Delete
 the accounts when done, and anything you put into the browser's storage for a
 test (say, rows in the `musify-plays` IndexedDB); note what was there first.
+
+Signing in syncs the library and settings. A test account signed in on a profile
+that already has a library merges that library into the account (first sign-in
+on a device) or replaces it (a different account than last time). Use a profile
+or origin whose local data does not matter: `http://127.0.0.1:3100` has its own
+storage, apart from `localhost:3100`.
 
 Screenshots of glass taken right after something opens can catch it mid-way
 (dialogs, popovers): wait a second and take another before calling it broken.
@@ -173,6 +181,7 @@ address (both are in `docs/DEPLOY.md`). Railway's logs: `railway logs --service 
 - The desktop app's browser pane reports `prefers-reduced-transparency: reduce`
   although Windows has transparency on. The glass default ignores the OS for that
   reason; if a surface is solid in the pane, check the transparency setting first.
-- Express's dev script watches `src` only. Without `ADMIN_SESSION_SECRET` in
-  `backend/.env`, each restart makes a new signing key and signs everyone out.
+- Express's dev script watches `src` only. The Rust server does not reload: stop
+  and start `npm run dev:server` after a change. Sessions survive restarts (they
+  are in the database).
 - Audio is cached under the system temp folder, `musify-server/audio`.

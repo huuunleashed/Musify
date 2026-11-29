@@ -9,6 +9,7 @@
 
 use std::{
     collections::HashMap,
+    hash::Hash,
     net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -37,11 +38,13 @@ struct Window {
     resets_at: Instant,
 }
 
-pub struct RateLimiter {
+/// Counts requests per key: a client address by default, or anything else
+/// worth limiting (an account, say).
+pub struct RateLimiter<K = IpAddr> {
     window: Duration,
     max_requests: u32,
     trusted_proxies: usize,
-    hits: Mutex<HashMap<IpAddr, Window>>,
+    hits: Mutex<HashMap<K, Window>>,
 }
 
 /// The client behind `trusted` proxies: each appends the address it heard from
@@ -64,7 +67,7 @@ pub fn client_ip(peer: IpAddr, forwarded_for: Option<&str>, trusted: usize) -> I
         .unwrap_or(peer)
 }
 
-impl RateLimiter {
+impl<K: Eq + Hash> RateLimiter<K> {
     pub fn new(max_requests: u32, window: Duration) -> Self {
         Self {
             window,
@@ -80,12 +83,7 @@ impl RateLimiter {
         self
     }
 
-    /// The limits the Express server shipped with.
-    pub fn express_defaults() -> Self {
-        Self::new(600, Duration::from_secs(60))
-    }
-
-    pub fn check(&self, client: IpAddr, now: Instant) -> Decision {
+    pub fn check(&self, client: K, now: Instant) -> Decision {
         // A poisoned lock only means another request panicked mid-update; the
         // counters are still usable.
         let mut hits = self
@@ -119,6 +117,13 @@ impl RateLimiter {
                 Decision::Allowed
             }
         }
+    }
+}
+
+impl RateLimiter {
+    /// The limits the Express server shipped with.
+    pub fn express_defaults() -> Self {
+        Self::new(600, Duration::from_secs(60))
     }
 }
 
@@ -186,7 +191,7 @@ mod tests {
 
     #[test]
     fn allows_up_to_the_limit_then_reports_time_left() {
-        let limiter = RateLimiter::new(3, Duration::from_secs(60));
+        let limiter: RateLimiter = RateLimiter::new(3, Duration::from_secs(60));
         let start = Instant::now();
         for _ in 0..3 {
             assert_eq!(limiter.check(CLIENT, start), Decision::Allowed);
@@ -202,7 +207,7 @@ mod tests {
 
     #[test]
     fn clients_are_counted_separately() {
-        let limiter = RateLimiter::new(1, Duration::from_secs(60));
+        let limiter: RateLimiter = RateLimiter::new(1, Duration::from_secs(60));
         let now = Instant::now();
         assert_eq!(limiter.check(CLIENT, now), Decision::Allowed);
         assert_eq!(limiter.check(OTHER, now), Decision::Allowed);
@@ -214,7 +219,7 @@ mod tests {
 
     #[test]
     fn a_new_window_starts_after_the_old_one_expires() {
-        let limiter = RateLimiter::new(1, Duration::from_secs(60));
+        let limiter: RateLimiter = RateLimiter::new(1, Duration::from_secs(60));
         let start = Instant::now();
         assert_eq!(limiter.check(CLIENT, start), Decision::Allowed);
         assert!(matches!(

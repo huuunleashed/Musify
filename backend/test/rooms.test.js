@@ -9,7 +9,7 @@ import {
   attachRoomsWebSocket,
   resolveRoomUser,
 } from '../src/routes/rooms.js';
-import { signSessionToken } from '../src/lib/adminStore.js';
+import { identityHeader } from '../src/lib/identity.js';
 
 function waitForEvent(ws, expectedEvent, timeoutMs = 3000) {
   return new Promise((resolve, reject) => {
@@ -37,17 +37,19 @@ test('normalizeRoomCode handles full, compact, and suffix forms', () => {
   assert.equal(normalizeRoomCode('  aur-abc '), 'AUR-ABC');
 });
 
-test('resolveRoomUser accepts custom admin session tokens with colon subject IDs', async () => {
-  const adminToken = signSessionToken({
-    sub: 'admin:owner',
-    username: 'owner',
-    role: 'admin',
-    kind: 'admin',
+test('resolveRoomUser trusts only the identity the Rust server attached', () => {
+  const req = (header) => ({ headers: header ? { 'x-musify-user': header } : {} });
+  const owner = identityHeader({ id: '0b9f7c1e-5a2d-4c3b', name: 'Chủ phòng', email: '' });
+  assert.deepEqual(resolveRoomUser(req(owner), { displayName: '' }), {
+    id: '0b9f7c1e-5a2d-4c3b',
+    name: 'Chủ phòng',
+    avatarUrl: null,
   });
-  const user = await resolveRoomUser(adminToken, { displayName: 'owner' });
-  assert.ok(user, 'Expected admin token to resolve to a room user');
-  assert.equal(user.id, 'admin:owner');
-  assert.equal(user.name, 'owner');
+  // The name a listener chose wins over the account's.
+  assert.equal(resolveRoomUser(req(owner), { displayName: 'Minh' }).name, 'Minh');
+  assert.equal(resolveRoomUser(req(null)), null);
+  assert.equal(resolveRoomUser(req('not base64 json')), null);
+  assert.equal(resolveRoomUser(req(identityHeader({ id: '../etc/passwd' }))), null);
 });
 
 test('RoomManager public vs private listing and empty room cleanup', () => {
@@ -101,7 +103,7 @@ test('End-to-end WebSocket room sync, recommendations, voting, approval, chat & 
   };
   const wss = attachRoomsWebSocket(server, manager, {
     isAllowedOrigin: () => true,
-    resolveUser: async (token) => fakeUsers[token] || null,
+    resolveUser: async (_req, url) => fakeUsers[url.searchParams.get('token')] || null,
   });
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -278,7 +280,7 @@ test('Host can end room via room:close and non-host is rejected', async () => {
   };
   const wss = attachRoomsWebSocket(server, manager, {
     isAllowedOrigin: () => true,
-    resolveUser: async (token) => fakeUsers[token] || null,
+    resolveUser: async (_req, url) => fakeUsers[url.searchParams.get('token')] || null,
   });
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

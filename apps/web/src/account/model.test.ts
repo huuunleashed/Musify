@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { displayName, initials, parseUser, registrationProblem } from './model';
+import {
+  deviceLabel,
+  displayName,
+  initials,
+  parseSessions,
+  parseUser,
+  registrationProblem,
+} from './model';
 
 describe('displayName', () => {
   it('prefers full name, then username, then the e-mail prefix', () => {
@@ -52,5 +59,47 @@ describe('registrationProblem', () => {
     expect(registrationProblem({ ...valid, fullName: ' ', email: 'nope' })).toContain('tên');
     expect(registrationProblem({ ...valid, email: 'nope' })).toContain('e-mail');
     expect(registrationProblem({ ...valid, password: 'short' })).toContain('8');
+  });
+});
+
+describe('deviceLabel', () => {
+  it('names the browser and the system, Edge before the Chrome it claims to be', () => {
+    expect(
+      deviceLabel(
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36 Edg/141.0',
+      ),
+    ).toBe('Edge trên Windows');
+    expect(
+      deviceLabel(
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+      ),
+    ).toBe('Safari trên iOS');
+    expect(
+      deviceLabel(
+        'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/141.0 Mobile Safari/537.36',
+      ),
+    ).toBe('Chrome trên Android');
+    expect(deviceLabel('')).toBe('Thiết bị không rõ');
+  });
+});
+
+describe('parseSessions', () => {
+  it('reads devices and marks this one', () => {
+    const [current, other] = parseSessions({
+      sessions: [
+        {
+          id: 'a',
+          userAgent: 'Firefox/140.0 (X11; Linux x86_64)',
+          current: true,
+          lastUsedAt: '2026-11-29T01:00:00.000Z',
+        },
+        { id: 'b', userAgent: '' },
+        { userAgent: 'no id' },
+      ],
+    });
+    expect(current).toMatchObject({ id: 'a', label: 'Firefox trên Linux', current: true });
+    expect(current?.lastUsedAt).toBe(Date.parse('2026-11-29T01:00:00.000Z'));
+    expect(other?.current).toBe(false);
+    expect(parseSessions(null)).toEqual([]);
   });
 });

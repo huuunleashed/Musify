@@ -1,7 +1,7 @@
 //! Cross-origin policy for routes this server answers itself. It mirrors the
 //! Express server so both halves of the API accept the same callers.
 
-use axum::http::{HeaderValue, Method, header};
+use axum::http::{HeaderName, HeaderValue, Method, header};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 /// Origins always accepted: the phone app shells. Deployed sites are named in
@@ -38,6 +38,15 @@ pub fn is_allowed_origin(origin: &str, configured: &[String]) -> bool {
         && (host == "localhost" || host == "127.0.0.1")
 }
 
+/// Whether an Origin names the host the request was sent to: the copy of the
+/// web app this server serves itself, on whatever address it is deployed.
+pub fn is_same_origin(origin: &str, host: Option<&str>) -> bool {
+    let (Some(host), Some((scheme, authority))) = (host, origin.split_once("://")) else {
+        return false;
+    };
+    matches!(scheme, "http" | "https") && !host.is_empty() && authority.eq_ignore_ascii_case(host)
+}
+
 /// Parses `CORS_ORIGIN`: comma-separated, with `*` and blanks ignored.
 pub fn parse_configured(raw: &str) -> Vec<String> {
     raw.split(',')
@@ -63,7 +72,13 @@ pub fn layer(configured: Vec<String>) -> CorsLayer {
             Method::DELETE,
             Method::OPTIONS,
         ])
-        .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION, header::RANGE])
+        .allow_headers([
+            header::CONTENT_TYPE,
+            header::AUTHORIZATION,
+            header::RANGE,
+            // The cookie routes require it (see `routes::auth`).
+            HeaderName::from_static("x-requested-with"),
+        ])
 }
 
 #[cfg(test)]
@@ -105,6 +120,28 @@ mod tests {
         assert!(!allowed("https://localhost.evil.example"));
         assert!(!allowed("http://192.168.1.20:3000"));
         assert!(!allowed("not an origin"));
+    }
+
+    #[test]
+    fn same_origin_means_the_host_the_request_was_sent_to() {
+        assert!(is_same_origin(
+            "https://musify.up.railway.app",
+            Some("musify.up.railway.app")
+        ));
+        assert!(is_same_origin(
+            "http://localhost:4000",
+            Some("localhost:4000")
+        ));
+        assert!(!is_same_origin(
+            "https://evil.example",
+            Some("musify.up.railway.app")
+        ));
+        assert!(!is_same_origin(
+            "https://musify.up.railway.app.evil.example",
+            Some("musify.up.railway.app")
+        ));
+        assert!(!is_same_origin("https://musify.up.railway.app", None));
+        assert!(!is_same_origin("null", Some("null")));
     }
 
     #[test]

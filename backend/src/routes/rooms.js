@@ -1,58 +1,27 @@
 import { Router } from 'express';
 import { WebSocketServer } from 'ws';
-import { verifySessionToken, verifySupabaseUserToken } from '../lib/adminStore.js';
+import { identityOf } from '../lib/identity.js';
 import { RoomManager, normalizeRoomCode } from '../lib/roomManager.js';
 
-const SAFE_ID_RE = /^[a-zA-Z0-9_.:-]{3,80}$/;
-
-export async function resolveRoomUser(token, { displayName = '', avatarUrl = null } = {}) {
-  const cleanToken = String(token || '').trim();
-  if (!cleanToken) return null;
-
-  // 1. Custom backend session token (local user or admin)
-  const custom = verifySessionToken(cleanToken);
-  if (custom?.sub && SAFE_ID_RE.test(String(custom.sub))) {
-    const id = String(custom.sub);
-    const emailPrefix =
-      typeof custom.email === 'string' && custom.email.includes('@')
-        ? custom.email.split('@')[0]
-        : '';
-    const fallbackName =
-      custom.fullName || custom.username || emailPrefix || 'Người dùng Musify';
-    return {
-      id,
-      name: String(displayName || '').trim() || fallbackName,
-      avatarUrl: avatarUrl || null,
-    };
-  }
-
-  // 2. Supabase access token
-  const sb = await verifySupabaseUserToken(cleanToken);
-  if (sb?.verified && sb.user?.id && SAFE_ID_RE.test(String(sb.user.id))) {
-    const id = String(sb.user.id);
-    const meta = sb.user.user_metadata || {};
-    const emailPrefix =
-      typeof sb.user.email === 'string' && sb.user.email.includes('@')
-        ? sb.user.email.split('@')[0]
-        : '';
-    const fallbackName =
-      meta.full_name || meta.name || meta.user_name || emailPrefix || 'Người dùng Musify';
-    const fallbackAvatar = meta.avatar_url || null;
-    return {
-      id,
-      name: String(displayName || '').trim() || fallbackName,
-      avatarUrl: avatarUrl || fallbackAvatar,
-    };
-  }
-
-  return null;
+/**
+ * The room member a request stands for: the account the Rust server vouched
+ * for, under the name and picture the listener chose to show.
+ */
+export function resolveRoomUser(req, { displayName = '', avatarUrl = null } = {}) {
+  const account = identityOf(req);
+  if (!account) return null;
+  const emailPrefix = account.email.includes('@') ? account.email.split('@')[0] : '';
+  return {
+    id: account.id,
+    name:
+      String(displayName || '').trim().slice(0, 80) ||
+      account.name ||
+      emailPrefix ||
+      'Người dùng Musify',
+    avatarUrl: typeof avatarUrl === 'string' && avatarUrl ? avatarUrl : null,
+  };
 }
 
-function extractBearerToken(req) {
-  const header = req.headers.authorization || '';
-  if (!header.startsWith('Bearer ')) return '';
-  return header.slice(7).trim();
-}
 
 export function createRoomsRouter(roomManager = new RoomManager()) {
   const router = Router();
@@ -80,8 +49,7 @@ export function createRoomsRouter(roomManager = new RoomManager()) {
 
   // POST /api/rooms — create a new Listen Together room (requires auth)
   router.post('/rooms', async (req, res) => {
-    const token = extractBearerToken(req);
-    const user = await resolveRoomUser(token, {
+    const user = resolveRoomUser(req, {
       displayName: req.body?.displayName,
       avatarUrl: req.body?.avatarUrl,
     });
@@ -115,8 +83,7 @@ export function createRoomsRouter(roomManager = new RoomManager()) {
 
   // DELETE /api/rooms/:code — end a room immediately (host only)
   router.delete('/rooms/:code', async (req, res) => {
-    const token = extractBearerToken(req);
-    const user = await resolveRoomUser(token);
+    const user = resolveRoomUser(req);
     if (!user) {
       return res.status(401).json({ error: 'Vui lòng đăng nhập để kết thúc phòng.' });
     }
@@ -140,7 +107,14 @@ export function createRoomsRouter(roomManager = new RoomManager()) {
 export function attachRoomsWebSocket(
   httpServer,
   roomManager,
-  { isAllowedOrigin = () => true, resolveUser = resolveRoomUser } = {}
+  {
+    isAllowedOrigin = () => true,
+    resolveUser = (req, url) =>
+      resolveRoomUser(req, {
+        displayName: url.searchParams.get('name') || '',
+        avatarUrl: url.searchParams.get('avatar') || null,
+      }),
+  } = {}
 ) {
   const wss = new WebSocketServer({
     noServer: true,
@@ -198,9 +172,6 @@ export function attachRoomsWebSocket(
     }
 
     const code = normalizeRoomCode(url.searchParams.get('code') || '');
-    const token = url.searchParams.get('token') || '';
-    const displayName = url.searchParams.get('name') || '';
-    const avatarUrl = url.searchParams.get('avatar') || null;
 
     if (!code) {
       socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
@@ -208,7 +179,7 @@ export function attachRoomsWebSocket(
       return;
     }
 
-    const user = await resolveUser(token, { displayName, avatarUrl });
+    const user = await resolveUser(req, url);
     if (!user) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
       socket.destroy();

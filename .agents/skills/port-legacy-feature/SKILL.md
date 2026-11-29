@@ -12,8 +12,9 @@ Two sources of old behaviour:
   repository), or, on the owner's machine, from the local branch that holds the
   pre-release history: `git show archive/aurora-history~N:frontend/src/...`. The
   "Missing compared with Aurora" list in `docs/STATUS.md` says what is left.
-- **Express** (`backend/`), which still serves accounts, admin and rooms. Moving a
-  route to Rust is a port too; see `rust-server` for the server side of it.
+- **Express** (`backend/`), which still serves Listen Together rooms. Moving them
+  to Rust is a port too; see `rust-server` for the server side of it. The account,
+  admin and health code it had is in git history (deleted on 2026-11-29).
 
 Old code is not kept running beside the new: it is read, ported, and deleted.
 

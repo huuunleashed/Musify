@@ -1,26 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { avatarPath, canHaveAvatar, centredSquare, sourceProblem } from './avatar';
+import { centredSquare, pictureUrl, sourceProblem } from './avatar';
 
-describe('canHaveAvatar', () => {
-  it('accepts ordinary account ids', () => {
-    expect(canHaveAvatar('2a77646b-670f-4ad9-b986-a0f6ea995add')).toBe(true);
-    expect(canHaveAvatar('user_42')).toBe(true);
+describe('pictureUrl', () => {
+  it('keeps the versioned address the server gave', () => {
+    expect(pictureUrl('/api/avatars/user_42?v=1795800000000')).toBe(
+      '/api/avatars/user_42?v=1795800000000',
+    );
   });
 
-  it('refuses ids the server will not store a picture under', () => {
-    expect(canHaveAvatar('admin:owner')).toBe(false);
-    expect(canHaveAvatar('abc')).toBe(false);
-    expect(canHaveAvatar('../etc')).toBe(false);
-  });
-});
-
-describe('avatarPath', () => {
-  it('points at the account’s picture', () => {
-    expect(avatarPath('user_42')).toBe('/api/avatars/user_42');
-  });
-
-  it('carries a version after a change, so the old picture is not shown from cache', () => {
-    expect(avatarPath('user_42', 1795800000000)).toBe('/api/avatars/user_42?v=1795800000000');
+  it('refuses anything that is not one of the server’s pictures', () => {
+    expect(pictureUrl(null)).toBeNull();
+    expect(pictureUrl('https://evil.example/a.png')).toBeNull();
+    expect(pictureUrl('/api/search?q=x')).toBeNull();
   });
 });
 

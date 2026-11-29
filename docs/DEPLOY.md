@@ -56,18 +56,22 @@ How the live service is set up (project `musify`, service `musify`, environment
 | Region | Singapore (`asia-southeast1-eqsg3a`), one replica | Closest to Vietnam. A volume allows only one replica. |
 | Health check | `/api/health`, 300 s | A new deployment takes over only once the server answers. |
 | Sleep when idle | On | Costs almost nothing while unused; the first visit after a quiet spell waits a few seconds while it starts. |
-| Volume | 5 GB, mounted at `/data`, in the same region | Accounts, pictures and the audio cache survive restarts. |
+| Volume | 5 GB, mounted at `/data`, in the same region | The database and the audio cache survive restarts and deploys. |
 | Domain | the generated `*.up.railway.app` address | |
 
 Service variables:
 
 | Variable | Value |
 | --- | --- |
-| `ADMIN_PASSWORD` | The admin account's password. Set by the owner; sign in as `admin`. |
-| `ADMIN_SESSION_SECRET` | A long random string. Without it every restart signs everyone out. |
+| `ADMIN_PASSWORD` | The owner account's password. Set by the owner; sign in on the admin page with the name `admin` (or `ADMIN_USERNAME`). |
 | `RAILWAY_RUN_UID` | `0`. Railway mounts the volume as root and the image runs as user 1000 otherwise. |
 | `MUSIFY_WARP` | Not set. WARP would get past YouTube's refusal, but it carries no traffic from Railway (see [Limits](#limits)). |
 | `YTDLP_COOKIES_TXT` | The contents of a `cookies.txt` from a throwaway YouTube account, so YouTube lets the server fetch audio (see below). |
+| `SMTP_USER`, `SMTP_PASS` | Optional. A mailbox that sends password reset codes (see [Settings](#settings)). Without them the app does not offer password reset. |
+| `CORS_ORIGIN` | Only when the Pages site is not `https://huuunleashed.github.io`. |
+
+`ADMIN_SESSION_SECRET` is no longer read: the key that signs sessions is kept in
+the database. Delete the variable if it is still there.
 
 ### YouTube cookies
 
@@ -92,13 +96,18 @@ yt-dlp keeps up to date, and asks yt-dlp to use clients that send cookies
 (`YTDLP_COOKIE_CLIENTS` overrides its choice). The Rust quick start cannot use
 them, so on a refusing host songs start through yt-dlp, in a few seconds instead
 of under one.
-| `CORS_ORIGIN` | Only when the Pages site is not `https://huuunleashed.github.io`. |
+
+### The owner's password
 
 Setting a password without it showing on screen or in a shell history (PowerShell):
 
 ```powershell
 $p = Read-Host "Musify admin password" -AsSecureString; [Net.NetworkCredential]::new('', $p).Password | railway variable set ADMIN_PASSWORD --stdin --service musify
 ```
+
+While `ADMIN_PASSWORD` is set the owner's password can only be changed here. Without
+it the owner keeps the password stored in the database (the one carried over from
+Express's first-run screen, if any) and can change it on the account page.
 
 ### Setting it up from scratch
 
@@ -110,7 +119,6 @@ folder (in Git Bash, prefix commands that take a `/path` argument with
 railway init --name musify
 railway add --service musify
 railway variable set RAILWAY_RUN_UID=0 --service musify --skip-deploys
-openssl rand -hex 32 | railway variable set ADMIN_SESSION_SECRET --stdin --service musify --skip-deploys
 # Region, health check, sleep, watch paths: one patch (service id from `railway service list --json`).
 railway environment edit --json <<'JSON'
 {"services":{"<service-id>":{"build":{"builder":"DOCKERFILE","watchPatterns":["apps/server/**","apps/web/**","backend/**","deploy/**","Dockerfile",".dockerignore","package.json","package-lock.json"]},"deploy":{"healthcheckPath":"/api/health","healthcheckTimeout":300,"sleepApplication":true,"multiRegionConfig":{"us-west2":null,"asia-southeast1-eqsg3a":{"numReplicas":1}}}}}}
@@ -161,8 +169,9 @@ Everything the servers write goes under `/data`:
 
 | Path | Holds |
 | --- | --- |
-| `/data/accounts` | Accounts, announcements, statistics (Express's JSON store). |
-| `/data/avatars` | Profile pictures. |
+| `/data/musify.db` | The database (SQLite): accounts, sessions, plays, announcements, pictures, synced libraries and settings. With `-wal` and `-shm` files beside it while the server runs. |
+| `/data/accounts`, `/data/avatars` | Express's old account store and pictures, imported into the database on the first start after the move and then left alone as a backup. |
+| `/data/secrets` | The YouTube cookies file, when `YTDLP_COOKIES_TXT` is set. |
 | `/data/server` | The Rust server's caches, audio included (`AUDIO_CACHE_MAX_MB`, default 1024 here). |
 | `/data/cache`, `/data/deno` | yt-dlp's and Deno's caches. |
 | `/data/warp` | The WARP registration and the generated WireGuard and proxy settings. |
@@ -174,9 +183,10 @@ Environment variables on the service. The image's defaults are in the `Dockerfil
 | Name | Default | Meaning |
 | --- | --- | --- |
 | `PORT` | `7860` | Public port. Railway sets it. |
-| `ADMIN_PASSWORD` | unset | The admin account's password. Required to sign in as admin. |
-| `ADMIN_USERNAME` | `admin` | The admin account's name. |
-| `ADMIN_SESSION_SECRET` | random per start | Signs sessions. Set it. |
+| `ADMIN_PASSWORD` | unset | The owner account's password (see above). |
+| `ADMIN_USERNAME` | `admin` | The owner account's name, used to sign in instead of an e-mail address. |
+| `MUSIFY_DB_PATH` | `/data/musify.db` | The database file. |
+| `ADMIN_DATA_DIR`, `AVATARS_DIR` | `/data/accounts`, `/data/avatars` | Where the import looks for Express's old store. |
 | `CORS_ORIGIN` | `https://huuunleashed.github.io` | Sites allowed to call the API with credentials. Localhost is always allowed. |
 | `AUDIO_CACHE_MAX_MB` | `1024` | Audio kept on disk. |
 | `MUSIFY_TRUSTED_PROXIES` | `1` | Proxies in front of the Rust server whose `X-Forwarded-For` entries are believed. |
@@ -188,7 +198,8 @@ Environment variables on the service. The image's defaults are in the `Dockerfil
 | `YTDLP_COOKIES_TXT` | unset | A Netscape `cookies.txt`, as text. Written to `/data/secrets` and used by yt-dlp. |
 | `YTDLP_COOKIE_CLIENTS` | yt-dlp's choice | The YouTube clients to ask as while cookies are in use. |
 | `YTDLP_COOKIES`, `YTDLP_PROXY`, `POT_PROVIDER_URL` | unset | Passed to yt-dlp when YouTube refuses the server. `YTDLP_COOKIES` is a file path and is set for you from `YTDLP_COOKIES_TXT`; `YTDLP_PROXY` is set for you when WARP is on. |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | unset | Email for password reset. Without them, no reset email can be sent. |
+| `SMTP_USER`, `SMTP_PASS` | unset | The mailbox that sends password reset codes. Without both the app does not offer password reset. For Gmail, an app password. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_FROM` | `smtp.gmail.com`, `465`, TLS from the start on 465, `Musify <SMTP_USER>` | The rest of the mail settings. `SMTP_SECURE=false` uses STARTTLS. |
 
 ## Run the image yourself
 
@@ -198,12 +209,26 @@ Any host that runs a container and routes one port works:
 docker build -t musify .
 docker run --rm -p 7860:7860 \
   -e ADMIN_PASSWORD=change-me \
-  -e ADMIN_SESSION_SECRET="$(openssl rand -hex 32)" \
   -v musify-data:/data \
   musify
 ```
 
 Then open <http://localhost:7860>. With the volume, accounts survive a restart.
+
+## Backups
+
+Everything that matters is `/data/musify.db`. A consistent copy, taken while the
+server runs, with the SQLite built into the image's Node:
+
+```sh
+railway ssh --service musify
+# then, inside the container:
+node -e "new (require('node:sqlite').DatabaseSync)('/data/musify.db').exec(\"VACUUM INTO '/data/musify-backup.db'\")"
+```
+
+(Checked locally against a running server; not yet on Railway.) Or stop the service
+and copy the file together with its `-wal` file. The audio
+cache and the other folders can be thrown away.
 
 ## Limits
 
@@ -211,7 +236,10 @@ Then open <http://localhost:7860>. With the volume, accounts survive a restart.
   little on top of whatever else the workspace runs. `railway usage --workspace
   <workspace> --json` shows where the money goes.
 - **Sleep.** After a quiet spell the service sleeps; the next visitor waits while
-  it starts. Rooms live in memory and end when it sleeps or restarts.
+  it starts. Rooms live in memory and end when it sleeps or restarts; accounts and
+  sessions are in the database and survive.
+- **One replica.** The database is a file on the volume, so the service runs as
+  one instance. More would need Postgres.
 - **No audio on the live server: YouTube refuses Railway's address.** Seen on
   2026-11-28 from Singapore: both the quick start and yt-dlp get "Sign in to
   confirm you're not a bot". Everything else (charts, search, artists, lyrics,
@@ -219,8 +247,9 @@ Then open <http://localhost:7860>. With the volume, accounts survive a restart.
   from Railway Cloudflare answers the tunnel's handshake and then carries no data
   (tried packet sizes 1100, 1200 and 1280 and ports 2408 and 4500). Ways that are
   left: run the server where YouTube accepts the address (a PC at home behind a
-  Cloudflare Tunnel), `YTDLP_COOKIES` (a cookies file from a throwaway account),
-  `YTDLP_PROXY` (a proxy YouTube accepts) or `POT_PROVIDER_URL`.
+  Cloudflare Tunnel), `YTDLP_COOKIES_TXT` (cookies from a throwaway account),
+  `YTDLP_PROXY` (a proxy YouTube accepts) or `POT_PROVIDER_URL`. The cookies are
+  wired up (`YTDLP_COOKIES_TXT`, above) and waiting on an account.
 - **Third-party cookies.** On the Pages site, staying signed in after a reload needs
   the server's cookie, which is a third-party cookie there. Browsers that block
   those sign you out on reload. The server's own address is first-party and does not

@@ -9,21 +9,13 @@ import { serverUrl } from '@/lib/server';
 /** Side of the stored picture, in px. Large enough for the profile page at 2×. */
 export const AVATAR_SIZE = 256;
 const MAX_SOURCE_BYTES = 15 * 1024 * 1024;
-/** The server's rule for ids it will store a picture under. */
-const STORABLE_ID = /^[a-zA-Z0-9_-]{4,80}$/;
 
 /**
- * Whether this account can have a picture at all. The admin account's id
- * contains a colon, which the avatar endpoints refuse.
+ * The address of a picture the server named (`/api/avatars/<id>?v=<version>`),
+ * on whatever site the server is. Anything else is not a picture it serves.
  */
-export function canHaveAvatar(userId: string): boolean {
-  return STORABLE_ID.test(userId);
-}
-
-/** Where an account's picture is served. `version` busts the five-minute cache after a change. */
-export function avatarPath(userId: string, version = 0): string {
-  const path = serverUrl(`/api/avatars/${encodeURIComponent(userId)}`);
-  return version > 0 ? `${path}?v=${version}` : path;
+export function pictureUrl(path: unknown): string | null {
+  return typeof path === 'string' && path.startsWith('/api/avatars/') ? serverUrl(path) : null;
 }
 
 /** The largest centred square of an image: what is kept when it is cropped. */

@@ -4,6 +4,7 @@
  */
 
 import { NOTICE_LEVELS, type NoticeLevel } from '@/account/notices';
+import { pictureUrl } from '@/account/avatar';
 
 export type UserStatus = 'approved' | 'pending' | 'rejected' | 'suspended';
 export type UserRole = 'admin' | 'user';
@@ -19,7 +20,11 @@ const STATUSES = Object.keys(STATUS_LABEL) as UserStatus[];
 
 export interface ManagedUser {
   id: string;
+  /** Empty for the owner, who signs in with a name instead. */
   email: string;
+  username: string;
+  /** The account named by ADMIN_USERNAME: cannot be deleted, demoted or suspended. */
+  isOwner: boolean;
   fullName: string;
   role: UserRole;
   status: UserStatus;
@@ -46,9 +51,6 @@ export interface Summary {
 }
 
 export interface Dashboard {
-  /** Where accounts are kept: the server's own file, or Supabase. */
-  mode: 'local' | 'supabase';
-  supabaseHost: string | null;
   syncedAt: number | null;
   summary: Summary;
   /** Most plays first. */
@@ -88,6 +90,8 @@ export function parseUser(raw: unknown): ManagedUser | null {
   return {
     id,
     email: text(row.email),
+    username: text(row.username),
+    isOwner: row.isOwner === true,
     fullName: text(row.fullName),
     role: row.role === 'admin' ? 'admin' : 'user',
     status,
@@ -95,7 +99,8 @@ export function parseUser(raw: unknown): ManagedUser | null {
     rejectReason: text(row.rejectReason),
     createdAt: time(row.createdAt),
     lastSignInAt: time(row.lastSignInAt),
-    avatarUrl: text(row.avatarUrl) || null,
+    // The server answers with its own path; the app may be served from another site.
+    avatarUrl: pictureUrl(row.avatarUrl),
     totalPlays: count(row.totalPlays),
     distinctSongs: count(row.distinctSongs),
     totalHours: count(row.totalHours),
@@ -115,8 +120,6 @@ export function parseDashboard(raw: unknown): Dashboard {
   const summary = object(value.summary);
   const listeners = Array.isArray(value.perUserStats) ? value.perUserStats : [];
   return {
-    mode: value.mode === 'supabase' ? 'supabase' : 'local',
-    supabaseHost: text(value.supabaseHost) || null,
     syncedAt: time(value.syncedAt),
     summary: {
       totalUsers: count(summary.totalUsers),
@@ -160,17 +163,31 @@ export function nameOf(user: Pick<ManagedUser, 'fullName' | 'email'>): string {
   return user.fullName.trim() || user.email.split('@')[0] || 'Chưa đặt tên';
 }
 
+/** The line under the name: the address, or the sign-in name of the owner. */
+export function addressOf(user: Pick<ManagedUser, 'email' | 'username'>): string {
+  return user.email || (user.username ? `Đăng nhập bằng tên: ${user.username}` : '');
+}
+
+/** Only what differs from the account as it is: the owner has no address to send back. */
+export function changesFrom<T extends Record<string, unknown>>(before: T, after: T): Partial<T> {
+  const changed: Partial<T> = {};
+  for (const key of Object.keys(after) as (keyof T)[]) {
+    if (after[key] !== before[key]) changed[key] = after[key];
+  }
+  return changed;
+}
+
 const plain = (value: string) =>
   value.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase();
 
 /** Whether a user matches what was typed, ignoring case and accents ("huu" finds "Hữu"). */
 export function matchesSearch(
-  user: Pick<ManagedUser, 'fullName' | 'email'>,
+  user: Pick<ManagedUser, 'fullName' | 'email'> & Partial<Pick<ManagedUser, 'username'>>,
   query: string,
 ): boolean {
   const wanted = plain(query.trim());
   if (!wanted) return true;
-  return plain(`${user.fullName} ${user.email}`).includes(wanted);
+  return plain(`${user.fullName} ${user.email} ${user.username ?? ''}`).includes(wanted);
 }
 
 const DECIMAL = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 });

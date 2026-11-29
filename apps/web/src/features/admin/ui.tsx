@@ -2,7 +2,7 @@
 
 import { useId, type ComponentProps, type ReactNode } from 'react';
 import { Avatar } from '@/account/Picture';
-import { nameOf, STATUS_LABEL, type ManagedUser, type UserStatus } from './model';
+import { addressOf, nameOf, STATUS_LABEL, type ManagedUser, type UserStatus } from './model';
 
 export const BUTTON =
   'inline-flex min-h-10 items-center justify-center gap-2 rounded-full bg-wash px-4 py-2 text-sm font-semibold transition-colors hover:bg-wash-strong disabled:pointer-events-none disabled:opacity-50';
@@ -115,7 +115,7 @@ export function Person({ user, size = 'size-10 text-sm' }: { user: ManagedUser; 
       <Avatar name={name} src={user.avatarUrl} className={size} />
       <div className="min-w-0">
         <p className="truncate font-semibold">{name}</p>
-        <p className="truncate text-sm text-ink-2">{user.email}</p>
+        <p className="truncate text-sm text-ink-2">{addressOf(user)}</p>
       </div>
     </div>
   );

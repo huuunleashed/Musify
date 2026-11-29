@@ -7,21 +7,24 @@ How Musify is put together. The skills in `.agents/skills` go deeper on each par
 ```
                       ┌───────────────────────── Rust server (apps/server) ─────────────────────────┐
  browser ── /api ──►  │ search · charts · artists · lyrics · suggestions · import · audio + cache   │ ──► YouTube Music (rustypipe)
-         ── /ws  ──►  │ CORS · rate limits · the built web app with a fallback for app routes       │ ──► yt-dlp ──► YouTube
-                      └──────────────┬──────────────────────────────────────────────────────────────┘ ──► LRCLIB
-                                     │ everything it does not answer, WebSocket upgrades included
-                                     ▼
-                      ┌───────────── Express (backend) ─────────────┐
-                      │ accounts · admin · announcements · avatars   │ ──► JSON files on disk
-                      │ play statistics · password reset · rooms     │ ──► SMTP (password reset, optional)
-                      └──────────────────────────────────────────────┘
+         ── /ws  ──►  │ accounts · sessions · sync · statistics · announcements · admin · health    │ ──► yt-dlp ──► YouTube
+                      │ CORS · rate limits · the built web app with a fallback for app routes       │ ──► LRCLIB
+                      └───────┬──────────────────────┬──────────────────────────────────────────────┘ ──► SMTP (reset codes, optional)
+                              │                      │ rooms (HTTP and the socket), with x-musify-user
+                              ▼                      ▼
+                       SQLite (musify.db)     ┌──── Express (backend, 127.0.0.1) ─────┐
+                                              │ Listen Together rooms, in memory      │
+                                              └───────────────────────────────────────┘
 ```
 
 - **The Rust server is the front door.** The browser only ever talks to it. Routes
-  it owns carry `x-musify-served-by: rust`; the rest are forwarded unchanged
-  (`proxy.rs`), so Express can be retired one area at a time.
-- **Express** keeps accounts, admin, rooms and everything around them until they
-  move to Rust. Its data is JSON files under `ADMIN_DATA_DIR`; rooms live in memory.
+  it owns carry `x-musify-served-by: rust`; the rest are forwarded (`proxy.rs`).
+- **The database** is one SQLite file (`MUSIFY_DB_PATH`): accounts, sessions,
+  plays, announcements, pictures, reset codes and each account's synced library
+  and settings.
+- **Express** keeps only Listen Together until rooms move to Rust. It reads no
+  tokens: Rust checks the caller and passes who they are in `x-musify-user`
+  (`identity.rs`), and Express listens on the loopback address only.
 - **In development** the Vite server on 3100 serves the web app and sends `/api`
   and `/ws` to Rust on 4000, which forwards to Express on 4001.
 - **Deployed**, one container on Railway runs both servers; Rust listens on the
@@ -43,7 +46,8 @@ How Musify is put together. The skills in `.agents/skills` go deeper on each par
 | `tracks` | Track UI used everywhere: rows, menus, shelves. |
 | `downloads` | Offline copies in IndexedDB, and the iOS MP4 header fix. |
 | `rooms` | Listen Together: wire protocol, clock sync, room state, the socket. |
-| `account` | Who is signed in, profile pictures, announcements. |
+| `account` | Who is signed in, the session and its renewal, profile pictures, announcements. |
+| `sync` | Library and settings sync: the three-way merge (pure, tested), the documents, the engine that pulls and pushes. |
 | `features/*` | One folder per screen: home, search, charts, artist, library, rooms, account, settings, notices, admin, wrap-up, the glass lab. Features never import each other. |
 | `lib` | Cross-cutting helpers: the API client, the server address, palettes from artwork, lyrics parsing. |
 
@@ -53,8 +57,11 @@ Anything large lives in IndexedDB: downloads (`musify-downloads`), the play log
 (`musify-plays`) and the listener's own wallpaper (`musify-wallpaper`).
 
 **Local first.** The library, history, statistics, Wrap-Up and settings live on the
-device. An account adds sign-in, a profile picture, announcements, rooms and the
-server's own listening statistics, nothing more yet.
+device and work without an account. Signed in, the library and the appearance
+settings also sync to the account (`sync/`): each is a document with a revision,
+merged three ways on the device and written with the revision it was read at. An
+account also brings a profile picture, announcements, rooms and the server's own
+listening statistics.
 
 **Pure logic in plain modules.** Queue rules, palettes, lyrics, room sync, stats,
 import matching and the like are plain TypeScript with unit tests beside them; the
@@ -92,7 +99,12 @@ The Glass Lab (`/lab/glass`) tunes the optics live on every surface in the app.
 | Module | Role |
 | --- | --- |
 | `main.rs`, `config.rs` | Startup and configuration from the environment. |
-| `routes/` | One module per area: health, lyrics, charts, search and artists, recommendations, import, stream, admin figures. |
+| `routes/` | One module per area: health, lyrics, charts, search and artists, recommendations, import, stream, auth, your own account (`me.rs`), admin. |
+| `accounts/` | Accounts on SQLite: the store (all SQL), passwords, tokens and sessions, the owner, password reset and mail, announcements, Wrap-Up, the one-time import from Express. |
+| `db.rs` | The SQLite connection, run off the async threads, and the migrations. |
+| `identity.rs` | Who the caller is, passed to Express in `x-musify-user`. |
+| `system.rs` | Host health for the admin area, sampled in the background. |
+| `error.rs`, `extract.rs` | API errors as `{ error, code }`; JSON bodies that tolerate an empty body. |
 | `ytmusic.rs` | The YouTube Music client behind `MusicSource` and `ListSource` traits, so the logic is tested offline. |
 | `search/`, `artist.rs`, `charts.rs`, `recommend.rs`, `import.rs`, `lyrics/` | The logic of each area. |
 | `stream/` | Audio: format choice, the resolver (InnerTube and yt-dlp), a disk cache that can be read while it downloads, Range requests, the Apple MP4 fix. |
@@ -104,16 +116,19 @@ but serves only the first minute or so; the rest of the file comes from the addr
 yt-dlp resolves, in the same encoding, and the join is checked. Listeners share one
 download; the cache drops the least recently played tracks over its size limit.
 
+**Accounts.** Sessions are rows; the access token names its session and is checked
+against it on every request, so ending a session works at once. The device cookie
+holds the session id and a secret whose hash is stored. The owner named by
+`ADMIN_USERNAME` is a real account. All SQL is in `accounts/store.rs`; handlers
+call it through `Db::run`, which takes the one connection on a blocking thread.
+
 ## Express (`backend/src`)
 
 | File | Role |
 | --- | --- |
-| `index.js` | The app: CORS, rate limits, trusted proxies, routes, the rooms WebSocket. |
-| `routes/admin.js`, `lib/adminStore.js` | Accounts, sessions and the device cookie, sign-up requests, users, announcements, statistics, Wrap-Up. |
+| `index.js` | The app: CORS, rate limits, trusted proxies, the rooms routes and WebSocket, room figures for Rust (`/internal/rooms/stats`). |
 | `routes/rooms.js`, `lib/roomManager.js` | Listen Together rooms. |
-| `routes/avatar.js` | Profile pictures. |
-| `routes/passwordReset.js`, `lib/passwordReset.js` | Password reset by email. |
-| `lib/serverHealth.js`, `lib/powerLogStore.js` | Host health for the admin area. |
+| `lib/identity.js` | Reads the caller Rust vouches for. |
 
 ## Contracts
 

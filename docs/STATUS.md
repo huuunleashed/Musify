@@ -21,19 +21,20 @@ The owner's brief for the rewrite, still the yardstick for every change:
 | --- | --- | --- |
 | Search, charts, artists, home shelves | Done | `features/{search,charts,artist,home}`, Rust |
 | Player, queue, lyrics, sleep timer, autoplay | Done | `player`, Rust `/lyrics` |
-| Library, playlists, history, import, export | Done, on the device | `library`, Rust `/import/resolve` |
+| Library, playlists, history, import, export | Done, synced to the account | `library`, `sync`, Rust `/import/resolve`, `/me/sync` |
 | Audio streaming and cache | Done | Rust `stream` |
 | Personalised suggestions | Done | `library/taste.ts`, Rust `/recommendations/personalized` |
 | Offline downloads, installable app | Done | `downloads`, `app/pwa.ts` |
-| Listen Together | Done | `rooms`, Express `routes/rooms.js` |
-| Accounts, profile pictures | Local accounts only | `account`, Express `routes/admin.js` |
-| Admin area, announcements, Wrap-Up | Done | `features/{admin,notices,wrapup}`, Express |
+| Listen Together | Done | `rooms`, Express `routes/rooms.js` (the last thing on Express) |
+| Accounts: sign-in, registration, password reset, devices, profile pictures | Done | `account`, `features/account`, Rust `accounts`, SQLite |
+| Settings sync (scheme, accent, glass, wallpaper) | Done | `sync`, Rust `/me/sync` |
+| Admin area, announcements, Wrap-Up, server health | Done | `features/{admin,notices,wrapup}`, Rust |
 | Appearance: schemes, accents, wallpapers, looks, Chill mode | Done | `design`, `features/settings` |
 | Liquid Glass | Refraction in Chromium, frost elsewhere | `glass` |
 | Deployment | Live: web app on GitHub Pages, server on Railway | `.github/workflows/pages.yml`, `Dockerfile`, `deploy/`, `docs/DEPLOY.md` |
 | Android and desktop shells | Removed; to be rebuilt on `apps/web` | — |
 
-Tests: 293 in the web app, 167 in Rust, 6 in Express. The smoke test checks 25
+Tests: 306 in the web app, 227 in Rust, 5 in Express. The smoke test checks 37
 things end to end.
 
 ## Decisions
@@ -54,10 +55,29 @@ Each of these was made on purpose. Change one only with a reason, and record it 
   Details in the `rust-server` skill.
 - **Playlist import** reads YouTube lists through `music_playlist()` first (plain
   `playlist()` fails on YouTube's current response) and "RD…" mixes as a radio.
-- **Accounts live in Express's local JSON store** until they move to Rust. Express
-  can also run against Supabase (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
-  `supabase/schema.sql`), but the web app cannot sign in through Supabase Auth, so
-  that mode is unsupported.
+- **Accounts live in SQLite, in the Rust server** (`MUSIFY_DB_PATH`, `/data/musify.db`
+  on Railway). One file on the volume the server already has: no second service to
+  run, pay for or reach over the network, and backups are a file copy. One
+  connection behind a lock, off the async threads; WAL; migrations numbered by
+  `user_version`. If the server ever needs more than one replica this becomes
+  Postgres. Supabase mode is gone with Express's account code.
+- **Sessions are rows, tokens are short.** An access token is signed with a key kept
+  in the database and lasts a day; the device cookie lasts 180 days and only its
+  hash is stored. Every request checks the session row, so signing out a device,
+  changing a password or suspending an account takes effect at once.
+  `ADMIN_SESSION_SECRET` is no longer read.
+- **The owner is an account.** `ADMIN_USERNAME`/`ADMIN_PASSWORD` name a real row
+  (kind `owner`) that signs in by name, cannot be deleted, demoted or suspended,
+  and owns its plays and notices like anyone else. With `ADMIN_PASSWORD` set the
+  password can only change on the server.
+- **Passwords:** Argon2id for new hashes; Express's scrypt hashes verify and are
+  replaced at the next sign-in. Unknown addresses take as long as wrong passwords.
+  Password reset answers the same for every address.
+- **Express keeps rooms only**, on the loopback address. Rust checks tokens and
+  passes the caller to Express in `x-musify-user`; a client's own copy of that
+  header is dropped.
+- **Express's data is imported once** (`admin-store.json` and the avatar folder),
+  marked done in the database, and left in place as a backup.
 - **The server runs on Railway** (Hobby plan, billed by use, sleeps when idle,
   Singapore, a volume at `/data`). Hugging Face made Docker Spaces paid, and the
   free 0.1-CPU tiers (Render, Koyeb) cut every song off after a minute because
@@ -70,9 +90,15 @@ Each of these was made on purpose. Change one only with a reason, and record it 
 
 **Web app**
 
-- **Local first.** Library, history, statistics, Wrap-Up's play log, downloads,
-  wallpapers and settings live on the device. Syncing needs a library store on our
-  own server first.
+- **Local first, synced when signed in.** The library (favourites, history,
+  playlists) and appearance settings live on the device and sync to the account:
+  each is one document with a revision; the client merges three ways (the last
+  synced copy, its own, the server's) and writes with the revision it read, retrying
+  on a conflict. A device that never synced merges into the first account it signs
+  in to; another account on the same device replaces the local copy. Not synced:
+  recent searches, downloads, custom wallpapers, refraction settings, Wrap-Up's
+  local play log. The server also records plays for the admin figures and the
+  Wrap-Up the admin sends.
 - **A play counts after 30 s** (or half a short track). History records at the
   first sound.
 - **Listen Together:** followers cannot change track, seek or skip; a follower may
@@ -100,10 +126,13 @@ Behaviour the original app had that is not here yet. Enough detail to rebuild ea
   full-screen player.
 - **Mobile audio:** Aurora's Android background-playback fixes. (The iOS MP4 header
   fix is done, on the server and for saved copies.)
-- **Accounts:** Supabase sign-in, syncing the library and settings to an account,
-  the activity heartbeat.
+- **Accounts:** Supabase sign-in and its device envelope for native shells, the
+  activity heartbeat, the first-run admin bootstrap screen (`ADMIN_PASSWORD`
+  replaces it), changing your own e-mail address (an admin can).
 - **Admin:** the live activity tab (needs the heartbeat), the electricity price and
-  energy figures (Linux-only data).
+  energy figures (Linux-only data), the Supabase backfill button, the diagnostics
+  page, the network and Node heap figures in server health (event-loop lag is now
+  scheduler lag).
 - **Maintenance:** the `[[maintenance:lock]]` variant put listeners into an
   offline-only mode; it now shows the same banner as a plain maintenance notice. No
   full-page view when the server cannot be reached.
@@ -124,16 +153,14 @@ Behaviour the original app had that is not here yet. Enough detail to rebuild ea
 
 ## Next up
 
-1. Audio on the live server: YouTube refuses Railway, and WARP carries no data
-   from there (log, 2026-11-28). Waiting on the owner's choice between a home
-   server behind a Cloudflare Tunnel, cookies from a throwaway account, or a proxy.
+1. Audio on the live server: the owner sets `YTDLP_COOKIES_TXT` from a throwaway
+   account (`DEPLOY.md`), then check that whole songs play from Railway.
 2. Make yt-dlp's time limit a setting and give the quick start more room on slow
    hosts (at 0.1 CPU yt-dlp needs about 60 s against a fixed 25 s), so a free
    0.1-CPU host becomes an option again.
-3. Accounts, statistics and admin to Rust (sessions, the device cookie, the local
-   store, same route shapes), with a durable store so a restart keeps accounts.
-   Rooms last.
-4. A library store on our server, then syncing the library and settings.
+3. Rooms to Rust, then delete Express and the second process in the container.
+4. Wrap-Up and the listener's own statistics from the server's plays, so they cover
+   every device.
 5. Import into an existing playlist; a quality setting; crossfade.
 6. A WebGL lens so Safari and iOS get refraction on the Now Playing sheet.
 7. Android and desktop shells on `apps/web`.
@@ -144,6 +171,10 @@ Behaviour the original app had that is not here yet. Enough detail to rebuild ea
   audio, sharing the Wrap-Up poster, dragging the queue by touch.
 - Two real browsers with audio in one room (the second member was always scripted).
 - A 1000-track import against the rate limit; Spotify short links.
+- Accounts on the live deployment: the cookie between Pages and Railway, the import
+  of the real Express store on the volume, sending reset codes over real SMTP (only
+  the log mailer was used), two real devices syncing one account (the second was
+  scripted).
 - The reveal animation by eye (headless screenshots show the end state).
 - Known and unfixed: a pause the system forces (a call, another app taking the
   audio) leaves the player showing "playing", because the store only believes pauses
@@ -231,3 +262,35 @@ Newest last. One entry per milestone or owner request.
     patch does not create one, and creating one needs Railway's GitHub app to see
     the repository. Deploys go through `railway redeploy --from-source` until the
     owner grants that access.
+- 2026-11-29 — **YouTube cookies from a Railway variable.** `YTDLP_COOKIES_TXT` holds
+  a `cookies.txt` from a throwaway account; the start script writes it to the
+  volume when it changes and lets yt-dlp choose clients that send cookies. Waiting
+  on the owner to set it.
+- 2026-11-29 — **Milestone 12: accounts and the database in Rust.** SQLite store with
+  migrations; sessions as rows with day-long signed tokens and a 180-day device
+  cookie; the owner as a real account; Argon2id with Express's scrypt hashes
+  carried over; registration and approval, password reset by e-mail code (SMTP, or
+  `MUSIFY_MAIL=log` locally), play statistics, announcements, Wrap-Up (in Vietnam
+  time), avatars with versioned caching, admin users and requests, server health
+  from `sysinfo` with rooms figures from Express, a one-time import of Express's
+  store. Express now serves rooms only, trusting the identity Rust passes.
+  Self-service in the web app: rename, change password, the devices signed in (end
+  one or all others), delete the account, forgot password. Library and settings
+  sync with a three-way merge. Admin pages updated (owner row, refresh instead of
+  sync, scheduler lag). Removed: Express's account, admin, avatar, reset and health
+  code, Supabase, `nodemailer`.
+  - Verified: `npm run check` (306 web, 227 Rust, 5 Express tests); smoke test 37/37;
+    in the browser: sign-in, rename, ending another device, a favourite and a
+    setting syncing, a concurrent edit from a scripted second device merged, the
+    session restored from the cookie after a reload, password reset with the logged
+    code, another account replacing the device's library, the admin tabs, deleting
+    the account, the mobile layout. The Docker image with a volume seeded with an
+    Express store: the import (account, plays, notice, picture), the imported
+    listener signing in with their Express password, the smoke test 37/37, sessions
+    surviving a restart, the import running once.
+  - Found on the way: the image had no `MUSIFY_DB_PATH`, so the database would
+    have lived in the build folder and been lost on every deploy (now
+    `/data/musify.db`); a Windows checkout gave `deploy/start.sh` CRLF endings,
+    which broke local image builds (the image now strips them).
+  - Everyone signs in again once after this deploys (Express sessions are not
+    carried over). The owner must set `ADMIN_PASSWORD` on Railway.

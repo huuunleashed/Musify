@@ -1,4 +1,4 @@
-/** The admin routes (Express, plus `/admin/audio` from Rust). Bearer token from the session. */
+/** The admin routes, all on the Rust server. Bearer token from the session. */
 
 import { api } from '@/lib/api';
 import type { NoticeLevel } from '@/account/notices';
@@ -30,12 +30,6 @@ export async function fetchDashboard(signal?: AbortSignal): Promise<Dashboard> {
 
 export async function fetchUsers(signal?: AbortSignal): Promise<ManagedUser[]> {
   return parseUsers(await api<unknown>('/admin/users', { signal }));
-}
-
-/** Rereads every account and play from where they are kept (Supabase or the local file). */
-export async function syncAll(): Promise<{ dashboard: Dashboard; users: ManagedUser[] }> {
-  const answer = await send<{ dashboard?: unknown; users?: unknown }>('/admin/sync', 'POST');
-  return { dashboard: parseDashboard(answer.dashboard), users: parseUsers(answer) };
 }
 
 export interface NewUser {
@@ -162,13 +156,13 @@ export interface Health {
   status: 'healthy' | 'warning' | 'critical';
   warnings: string[];
   collectedAt: number | null;
-  host: { platform: string; release: string; nodeVersion: string; uptimeSec: number };
+  host: { platform: string; release: string; runtime: string; uptimeSec: number };
   cpu: { model: string; cores: number; usagePercent: number };
   memory: { totalBytes: number; usedBytes: number; usedPercent: number };
   disks: { mount: string; totalBytes: number; usedBytes: number; usedPercent: number }[];
   temperatureC: number | null;
-  watts: number | null;
-  process: { uptimeSec: number; rssBytes: number; eventLoopLagMs: number };
+  /** How late the server's runtime wakes a timer: high when it is overloaded. */
+  process: { uptimeSec: number; rssBytes: number; schedulerLagMs: number };
   history: HealthPoint[];
   rooms: { totalRooms: number; publicRooms: number; totalListeners: number } | null;
 }
@@ -188,7 +182,6 @@ export async function fetchHealth(signal?: AbortSignal): Promise<Health> {
   const cpu = object(raw.cpu);
   const memory = object(raw.memory);
   const thermals = object(raw.thermals);
-  const power = object(raw.power);
   const process = object(raw.process);
   const services = object(raw.services);
   const rooms = object(services.rooms);
@@ -202,7 +195,7 @@ export async function fetchHealth(signal?: AbortSignal): Promise<Health> {
     host: {
       platform: str(host.platform),
       release: str(host.release),
-      nodeVersion: str(host.nodeVersion),
+      runtime: str(host.runtime),
       uptimeSec: num(host.uptimeSec),
     },
     cpu: { model: str(cpu.model), cores: num(cpu.cores), usagePercent: num(cpu.usagePercent) },
@@ -221,11 +214,10 @@ export async function fetchHealth(signal?: AbortSignal): Promise<Health> {
       };
     }),
     temperatureC: thermals.available === true ? maybe(thermals.primaryTempC) : null,
-    watts: power.available === true ? maybe(power.watts) : null,
     process: {
       uptimeSec: num(process.uptimeSec),
       rssBytes: num(process.rssBytes),
-      eventLoopLagMs: num(process.eventLoopLagMs),
+      schedulerLagMs: num(process.schedulerLagMs),
     },
     history: (Array.isArray(raw.history) ? raw.history : []).map((item: unknown) => {
       const point = object(item);

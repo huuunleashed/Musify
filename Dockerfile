@@ -1,6 +1,7 @@
-# Musify server: the Rust front door, the Express half of the API, yt-dlp and
-# the built web app, in one container. Deployed on Railway, but any host that runs
-# a container and routes one port works: the server listens on $PORT (7860 if the
+# Musify server: the Rust server (music, audio, accounts, admin), Express for
+# Listen Together rooms, yt-dlp and the built web app, in one container. Deployed
+# on Railway, but any host that runs a container and routes one port works: the
+# server listens on $PORT (7860 if the
 # host sets none) and keeps everything it writes under /data. Settings are
 # environment variables; see docs/DEPLOY.md.
 
@@ -58,7 +59,9 @@ COPY backend/src backend/src
 COPY --from=server /build/target/release/musify-server /usr/local/bin/musify-server
 COPY --from=web /build/apps/web/dist /app/web
 COPY deploy/start.sh /usr/local/bin/musify-start
-RUN chmod +x /usr/local/bin/musify-start && mkdir -p /data && chown -R 1000:1000 /data
+# A Windows checkout can hand the script over with CRLF endings, which bash rejects.
+RUN sed -i 's/\r$//' /usr/local/bin/musify-start \
+  && chmod +x /usr/local/bin/musify-start && mkdir -p /data && chown -R 1000:1000 /data
 
 ENV NODE_ENV=production \
     # Front door (deploy/start.sh gives it the public port) and Express behind it.
@@ -69,7 +72,10 @@ ENV NODE_ENV=production \
     # One hosting proxy in front of the front door; two in front of Express.
     MUSIFY_TRUSTED_PROXIES=1 \
     TRUST_PROXY=2 \
-    # Express's data; Express itself listens only inside the container.
+    # The database, on the volume. Without this it would land inside the image
+    # and be lost on every deploy.
+    MUSIFY_DB_PATH=/data/musify.db \
+    # Express's old account store, imported into the database once.
     ADMIN_DATA_DIR=/data/accounts \
     AVATARS_DIR=/data/avatars \
     YTDLP_PATH=/usr/local/bin/yt-dlp \

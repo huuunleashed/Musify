@@ -1,7 +1,7 @@
-import { ImageUp, LogOut, Trash2 } from 'lucide-react';
-import { useId, useRef, useState, type ChangeEvent, type SubmitEvent } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Check, ImageUp, LogOut, Pencil, Trash2, X } from 'lucide-react';
+import { useRef, useState, type ChangeEvent, type SubmitEvent } from 'react';
 import { Avatar } from '@/account/Picture';
-import { canHaveAvatar } from '@/account/avatar';
 import { displayName, registrationProblem, MIN_PASSWORD_LENGTH } from '@/account/model';
 import { useAccount } from '@/account/store';
 import { Page, PageTitle } from '@/design/Page';
@@ -9,42 +9,14 @@ import { toast } from '@/design/toast';
 import { useDownloads } from '@/downloads/store';
 import { Glass } from '@/glass';
 import { useLibrary } from '@/library/store';
+import { useSyncStatus } from '@/sync/engine';
+import { fetchOptions } from './api';
+import { ForgotPassword } from './ForgotPassword';
 import { Listening } from './Listening';
+import { Security } from './Security';
+import { ACTION, Field, FIELD, LINK, message, PRIMARY } from './ui';
 
-const FIELD =
-  'mt-1.5 w-full rounded-2xl bg-wash px-4 py-3 placeholder:text-ink-3 focus:bg-wash-strong';
-const ACTION =
-  'inline-flex items-center gap-2 rounded-full bg-wash px-5 py-2.5 text-sm font-semibold transition-colors hover:bg-wash-strong disabled:opacity-50';
-const PRIMARY =
-  'inline-flex w-full items-center justify-center rounded-full px-6 py-3 font-semibold text-on-accent transition-transform duration-150 active:scale-95 disabled:opacity-60';
-
-function Field({
-  label,
-  hint,
-  ...input
-}: { label: string; hint?: string } & React.ComponentProps<'input'>) {
-  const id = useId();
-  return (
-    <div>
-      <label htmlFor={id} className="text-sm font-medium text-ink-2">
-        {label}
-      </label>
-      <input
-        id={id}
-        aria-describedby={hint ? `${id}-hint` : undefined}
-        className={FIELD}
-        {...input}
-      />
-      {hint && (
-        <p id={`${id}-hint`} className="mt-1 text-xs text-ink-3">
-          {hint}
-        </p>
-      )}
-    </div>
-  );
-}
-
-function SignInForm() {
+function SignInForm({ onForgot }: { onForgot: (() => void) | null }) {
   const signIn = useAccount((state) => state.signIn);
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -99,6 +71,11 @@ function SignInForm() {
       >
         {busy ? 'Đang đăng nhập…' : 'Đăng nhập'}
       </Glass>
+      {onForgot && (
+        <button type="button" onClick={onForgot} className={LINK}>
+          Quên mật khẩu?
+        </button>
+      )}
     </form>
   );
 }
@@ -179,8 +156,15 @@ function RegisterForm({ onSent }: { onSent: (message: string) => void }) {
 }
 
 function SignedOut() {
-  const [mode, setMode] = useState<'sign-in' | 'register'>('sign-in');
+  const [mode, setMode] = useState<'sign-in' | 'register' | 'reset'>('sign-in');
   const [sent, setSent] = useState<string | null>(null);
+  // Offered only when the server can send the codes.
+  const options = useQuery({
+    queryKey: ['auth', 'options'],
+    queryFn: ({ signal }) => fetchOptions(signal),
+    staleTime: Infinity,
+  });
+  const canReset = options.data?.passwordReset === true;
 
   return (
     <div>
@@ -202,13 +186,15 @@ function SignedOut() {
           <button
             key={id}
             type="button"
-            aria-pressed={mode === id}
+            aria-pressed={mode === id || (id === 'sign-in' && mode === 'reset')}
             onClick={() => {
               setMode(id);
               setSent(null);
             }}
             className={`rounded-full px-4 py-2 text-sm font-medium transition-colors ${
-              mode === id ? 'bg-ink text-on-ink' : 'text-ink-2 hover:text-ink'
+              mode === id || (id === 'sign-in' && mode === 'reset')
+                ? 'bg-ink text-on-ink'
+                : 'text-ink-2 hover:text-ink'
             }`}
           >
             {label}
@@ -217,7 +203,9 @@ function SignedOut() {
       </div>
       <div className="mt-6">
         {mode === 'sign-in' ? (
-          <SignInForm />
+          <SignInForm onForgot={canReset ? () => setMode('reset') : null} />
+        ) : mode === 'reset' ? (
+          <ForgotPassword onDone={() => setMode('sign-in')} />
         ) : sent ? (
           <p role="status" className="rounded-3xl bg-wash p-5">
             {sent}
@@ -233,7 +221,6 @@ function SignedOut() {
 /** The picture, and the two things to do with it. */
 function Picture({ name }: { name: string }) {
   const avatar = useAccount((state) => state.avatar);
-  const allowed = useAccount((state) => state.user !== null && canHaveAvatar(state.user.id));
   const setAvatar = useAccount((state) => state.setAvatar);
   const removeAvatar = useAccount((state) => state.removeAvatar);
   const [busy, setBusy] = useState(false);
@@ -265,40 +252,142 @@ function Picture({ name }: { name: string }) {
         src={avatar}
         className={`font-display size-24 text-3xl font-bold ${busy ? 'animate-pulse' : ''}`}
       />
-      {allowed && (
-        <div className="flex flex-wrap gap-2">
-          <input
-            ref={picker}
-            type="file"
-            accept="image/*"
-            onChange={choose}
-            className="sr-only"
-            tabIndex={-1}
-            aria-hidden="true"
-          />
+      <div className="flex flex-wrap gap-2">
+        <input
+          ref={picker}
+          type="file"
+          accept="image/*"
+          onChange={choose}
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden="true"
+        />
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => picker.current?.click()}
+          className={ACTION}
+        >
+          <ImageUp aria-hidden="true" className="size-4" />
+          {avatar ? 'Đổi ảnh' : 'Đặt ảnh đại diện'}
+        </button>
+        {avatar && (
           <button
             type="button"
             disabled={busy}
-            onClick={() => picker.current?.click()}
+            onClick={() => void run(removeAvatar, 'Đã xóa ảnh đại diện')}
             className={ACTION}
           >
-            <ImageUp aria-hidden="true" className="size-4" />
-            {avatar ? 'Đổi ảnh' : 'Đặt ảnh đại diện'}
+            <Trash2 aria-hidden="true" className="size-4" />
+            Xóa ảnh
           </button>
-          {avatar && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void run(removeAvatar, 'Đã xóa ảnh đại diện')}
-              className={ACTION}
-            >
-              <Trash2 aria-hidden="true" className="size-4" />
-              Xóa ảnh
-            </button>
-          )}
-        </div>
-      )}
+        )}
+      </div>
     </div>
+  );
+}
+
+/** The name, with a way to change it in place. */
+function Name({ name }: { name: string }) {
+  const rename = useAccount((state) => state.rename);
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(name);
+  const [busy, setBusy] = useState(false);
+
+  const save = async (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const clean = value.trim();
+    if (clean.length < 2) {
+      toast('Tên hiển thị cần ít nhất 2 ký tự.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await rename(clean);
+      setEditing(false);
+      toast('Đã đổi tên hiển thị');
+    } catch (failure) {
+      toast(message(failure, 'Không đổi được tên.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!editing) {
+    return (
+      <div className="mt-5 flex items-start gap-2">
+        <p className="font-display text-3xl font-bold [overflow-wrap:anywhere]">{name}</p>
+        <button
+          type="button"
+          onClick={() => {
+            setValue(name);
+            setEditing(true);
+          }}
+          aria-label="Đổi tên hiển thị"
+          className="mt-1 rounded-full p-2 text-ink-2 transition-colors hover:bg-wash hover:text-ink"
+        >
+          <Pencil aria-hidden="true" className="size-4" />
+        </button>
+      </div>
+    );
+  }
+  return (
+    <form onSubmit={(event) => void save(event)} className="mt-5 flex items-center gap-2">
+      <label className="sr-only" htmlFor="display-name">
+        Tên hiển thị
+      </label>
+      <input
+        id="display-name"
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+        maxLength={120}
+        autoComplete="name"
+        autoFocus
+        className={`${FIELD} mt-0 min-w-0 flex-1`}
+      />
+      <button
+        type="submit"
+        disabled={busy}
+        aria-label="Lưu tên"
+        className="rounded-full p-3 text-ink transition-colors hover:bg-wash"
+      >
+        <Check aria-hidden="true" className="size-5" />
+      </button>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => setEditing(false)}
+        aria-label="Huỷ đổi tên"
+        className="rounded-full p-3 text-ink-2 transition-colors hover:bg-wash"
+      >
+        <X aria-hidden="true" className="size-5" />
+      </button>
+    </form>
+  );
+}
+
+const SYNCED_AT = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit' });
+
+/** Where the library lives now that there is an account. */
+function SyncLine() {
+  const { state, lastSyncedAt, message: problem } = useSyncStatus();
+  const text =
+    state === 'syncing'
+      ? 'Đang đồng bộ thư viện và cài đặt…'
+      : state === 'offline'
+        ? 'Ngoại tuyến: thư viện sẽ đồng bộ khi có mạng.'
+        : state === 'error'
+          ? `Chưa đồng bộ được${problem ? `: ${problem}` : '.'}`
+          : lastSyncedAt !== null
+            ? `Thư viện và cài đặt đồng bộ với tài khoản · lúc ${SYNCED_AT.format(lastSyncedAt)}`
+            : 'Thư viện và cài đặt đồng bộ với tài khoản.';
+  return (
+    <p
+      className={`mt-2 text-xs ${state === 'error' ? 'text-warn' : 'text-ink-3'}`}
+      aria-live="polite"
+    >
+      {text}
+    </p>
   );
 }
 
@@ -314,7 +403,7 @@ function SignedIn() {
   return (
     <div>
       <Picture name={name} />
-      <p className="font-display mt-5 text-3xl font-bold [overflow-wrap:anywhere]">{name}</p>
+      <Name key={name} name={name} />
       <p className="text-ink-2 [overflow-wrap:anywhere]">
         {user.email ?? user.user_name}
         {user.role === 'admin' && ' · Quản trị viên'}
@@ -334,19 +423,20 @@ function SignedIn() {
           </div>
         ))}
       </dl>
-      <p className="mt-2 text-xs text-ink-3">Thư viện này nằm trên thiết bị đang dùng.</p>
+      <SyncLine />
 
       <button
         type="button"
         onClick={() => {
-          void signOut();
-          toast('Đã đăng xuất');
+          void signOut().then(() => toast('Đã đăng xuất'));
         }}
         className={`mt-8 ${ACTION}`}
       >
         <LogOut aria-hidden="true" className="size-4" />
         Đăng xuất
       </button>
+
+      <Security />
     </div>
   );
 }

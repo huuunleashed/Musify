@@ -1,13 +1,13 @@
 # Musify API contract
 
-What the server exposes today: the Rust front door (`apps/server`) for the routes
-marked **served by Rust**, Express (`backend/src`) behind it for the rest. A route
-moved to Rust keeps its Express shape unless a difference is written down here. All HTTP routes live under `/api`;
-errors are JSON `{ "error": string }` with a non-2xx status.
+What the server exposes today. The Rust server (`apps/server`) answers everything
+but Listen Together, which Express (`backend/src`) still serves behind it. A route
+moved to Rust keeps its Express shape unless a difference is written down here. All
+HTTP routes live under `/api`; errors are JSON `{ "error": string }` with a non-2xx
+status, sometimes with a `code` to branch on.
 
-Status column: **verified** = shape observed against the running server and written
-below; **inventory** = route exists, request/response shape still to be written down
-from the source before it is ported.
+Every shape below was checked against the running server. Sections marked (Rust)
+are answered by `apps/server`; the rest by Express through it.
 
 ## Cross-cutting behaviour
 
@@ -18,8 +18,11 @@ The same rules in both servers (`apps/server/src/cors.rs`, `rate_limit.rs`;
   `127.0.0.1`, `capacitor://localhost`, `ionic://localhost`, and the origins in
   `CORS_ORIGIN` (comma-separated). Nothing else.
 - Routes answered by the Rust server add `x-musify-served-by: rust`; everything else
-  is forwarded to Express unchanged, with the caller's address appended to
-  `X-Forwarded-For`.
+  is forwarded to Express, with the caller's address appended to `X-Forwarded-For`
+  and the caller's account in `x-musify-user` (base64url JSON `{ id, name, email }`)
+  when the request carries a valid token: Express no longer reads tokens. Whatever a
+  client sent in `x-musify-user` is dropped. Express listens on the loopback address
+  only.
 - Rate limit: 600 requests / 60 s per client on `/api`, excluding `OPTIONS`,
   `/api/stream*` and `/api/health`. Over the limit → `429` with `Retry-After`. The
   client is the connection's address unless proxies are trusted
@@ -27,6 +30,8 @@ The same rules in both servers (`apps/server/src/cors.rs`, `rate_limit.rs`;
   Rust); then it is read from that far back in `X-Forwarded-For`.
 - The device cookie (`Path=/api; HttpOnly; Secure; SameSite=None; Partitioned`) works
   when the web app is on another site, as on GitHub Pages.
+- `X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin`
+  on everything Rust answers.
 - Compression on everything except `/api/stream*` (it breaks Range requests).
   Audio is served by Rust on a router of its own that has neither layer.
 - When a web build exists the server also serves it (`apps/web/dist`) with an
@@ -330,67 +335,113 @@ Apple devices. The server zeroes the duration fields in the first 64 KB before
 any of it is served (only for a fragmented file with a valid segment index), and
 holds those bytes back until it has.
 
-## Accounts and sessions (`routes/admin.js`, `routes/passwordReset.js`) — inventory
+## Accounts and sessions (Rust)
 
-| Method | Path | Auth |
+Served by Rust (`apps/server/src/accounts`, `routes/auth.rs`, `routes/me.rs`) from
+the SQLite database. Account answers carry `Cache-Control: no-store, private`.
+
+**Sessions.** Signing in creates a session on the server and answers with an access
+token and a device cookie:
+
+- The **access token** goes in `Authorization: Bearer <token>`. It is opaque to the
+  client and valid for a day; every request checks its session too, so signing out
+  elsewhere, a password change, a suspension or deleting the account ends it at
+  once. A refused token is `401`; the web app then calls `/auth/restore` once and
+  retries.
+- The **device cookie** `musify_device_session=<session id>.<secret>`
+  (`Path=/api; Max-Age=15552000; HttpOnly; Secure; SameSite=None; Partitioned`)
+  is traded for a new token by `/auth/restore`, which also renews it for 180 days.
+  Only a hash of the secret is stored.
+- Sessions and cookies from Express are not carried over: everyone signs in once
+  after the move. Passwords are (see the carry-over below).
+
+**The owner account** is the one named by `ADMIN_USERNAME`. It signs in with that
+name (`/admin/login`) and the password in `ADMIN_PASSWORD`, or, when that is unset,
+the one stored for it. It is an admin, has no e-mail address, and cannot be
+deleted, demoted, suspended or given a new address. Every other account signs in
+with its e-mail address.
+
+| Method | Path | Body → answer |
 | --- | --- | --- |
-| GET | `/admin/bootstrap-status` | public |
-| POST | `/admin/bootstrap` | public (first run only) |
-| POST | `/admin/login` | public |
-| POST | `/auth/register-request` | public |
-| POST | `/auth/login` | public |
-| POST | `/auth/device-session` | session |
-| POST | `/auth/restore` | device cookie |
-| POST | `/auth/logout` | session |
-| POST | `/auth/forgot-password` | public |
-| POST | `/auth/reset-password` | public |
-| POST | `/stats/play` | session |
-| POST | `/activity/heartbeat` | user |
-| GET | `/announcements/public` | public (verified, below) |
-| GET | `/announcements/unread` | user (verified, below) |
-| POST | `/announcements/:id/read` | user (verified, below) |
-| GET | `/avatars/:userId`, `/avatars/:userId/meta` | public |
-| PUT, DELETE | `/profile/avatar` | user |
+| POST | `/auth/login` | `{ email, password }` → `{ token, user }` + cookie. `401` "Email hoặc mật khẩu không đúng." for an unknown address and a wrong password alike; `403` with `code` `PENDING_APPROVAL`, `REJECTED` (the reason in the message) or `SUSPENDED` |
+| POST | `/admin/login` | `{ username, password }` → `{ token, user }` + cookie, for the owner. `401` when wrong; `428` `ADMIN_NEEDS_SETUP` when the owner has no password at all |
+| POST | `/auth/register-request` | `{ email, fullName, password, note }` → `201 { ok, status: "pending", request: { id, email, fullName, status }, message }`. `409` for a known address |
+| POST | `/auth/restore` | Cookie, `X-Requested-With: XMLHttpRequest` → `{ authenticated: true, type: "local"\|"admin", token, user }` + renewed cookie, or `{ authenticated: false }` (the cookie is cleared if it was there) |
+| POST | `/auth/logout` | `X-Requested-With: XMLHttpRequest`; the cookie, a Bearer token, or both → `{ ok: true }`, cookie cleared, session ended |
+| GET | `/auth/options` | → `{ passwordReset: bool }`: whether the server can send reset codes |
+| POST | `/auth/forgot-password` | `{ email }` → `{ ok, email, expiresInSec: 600, cooldownSec: 60, message }` |
+| POST | `/auth/reset-password` | `{ email, code, newPassword }` → `{ ok, message }`; every session of the account ends |
 
-### Profile pictures (Express, verified)
+`user` is `{ id, email (null for the owner), full_name, user_name, role, created_at }`.
+
+- **Passwords**: 8–128 characters for anything new. Hashed with Argon2id; Express's
+  scrypt hashes still verify and are replaced at the next sign-in.
+- **Cookie routes** (`restore`, `logout`) need `X-Requested-With: XMLHttpRequest`
+  (a form on another site cannot send it) and, if an `Origin` is sent, one CORS
+  allows or the server's own (`403` otherwise).
+- **Limits** per client address: sign-in 15 per 15 min (both routes together),
+  restore and logout 60 per 15 min, registration 10 per 15 min, reset codes 8 per
+  10 min, reset attempts 15 per 10 min. Per account: 10 sign-in attempts per 15 min.
+- **Password reset** answers the same whether or not the address has an account
+  (unlike Express, which said "chưa được đăng ký"), keeps the same 60 s wait
+  between codes for every address, and sends the letter in the background. Codes
+  are six digits, last 10 minutes, allow 5 wrong tries, work once. Without SMTP
+  settings the reset routes answer `503` and `/auth/options` says `false`.
+
+### Your own account (Rust)
+
+All need a Bearer token.
+
+| Method | Path | Body → answer |
+| --- | --- | --- |
+| GET | `/me` | → `{ user, profile: { id, email, username, fullName, role, isOwner, passwordFixed, createdAt, lastSignInAt, avatarUrl } }`. `passwordFixed`: the owner's password comes from `ADMIN_PASSWORD` |
+| PATCH | `/me` | `{ fullName }` (2–120 characters) → same as `GET /me` |
+| POST | `/me/password` | `{ currentPassword, newPassword }` → `{ ok, endedSessions }`: every other session ends. `400` for a wrong current password; `409` for the owner when `ADMIN_PASSWORD` is set |
+| DELETE | `/me` | `{ password }` → `{ ok }`, cookie cleared. Deletes the account and, with it, its sessions, plays, read receipts, picture, synced library and notices addressed to it. `400` for the owner |
+| GET | `/me/sessions` | → `{ sessions: [{ id, userAgent, createdAt, lastUsedAt, current }] }`, most recently used first |
+| DELETE | `/me/sessions/:id` | → `{ ok }`; `400` for the current one (sign out instead), `404` if unknown |
+| DELETE | `/me/sessions` | → `{ ok, ended }`: every session but the current one |
+| GET | `/me/sync/:kind?since=<revision>` | → `{ revision, data, updatedAt }` (`revision` 0 and `data` null before the first write), or `{ revision, unchanged: true }` when it is still `since` |
+| PUT | `/me/sync/:kind` | `{ baseRevision, data }` → `{ revision, updatedAt }` if the stored revision is still `baseRevision`; otherwise `409 { error, code: "SYNC_CONFLICT", revision, data }` with the current copy |
+
+Sync kinds: `library` (`{ favorites, history, playlists }`, at most 1.5 MB) and
+`settings` (flat keys such as `theme.mode`, `glass.clarity`, `wallpaper.id`, at most
+16 KB). The server stores any JSON object; the web app merges three ways
+(`apps/web/src/sync`).
+
+### Profile pictures (Rust)
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/avatars/:userId/meta` | Always `200`: `{ "exists": bool, "avatarUrl": "/api/avatars/<id>" \| null }` |
-| GET | `/avatars/:userId` | The image, `Cache-Control: public, max-age=300`; `404` when unset |
-| PUT | `/profile/avatar` | Bearer. Body `{ "dataUrl": "data:image/webp;base64,…" }` → `{ "ok": true, "avatarUrl": "/api/avatars/<id>?v=<ms>" }` |
+| GET | `/avatars/:userId/meta` | Always `200`: `{ "exists": bool, "avatarUrl": "/api/avatars/<id>?v=<version>" \| null }` |
+| GET | `/avatars/:userId` | The image. With the current `?v=` it is cached for a year (`immutable`), without it for five minutes; `404` when unset |
+| PUT | `/profile/avatar` | Bearer. `{ "dataUrl": "data:image/webp;base64,…" }` → `{ "ok": true, "avatarUrl": "/api/avatars/<id>?v=<version>" }` |
 | DELETE | `/profile/avatar` | Bearer → `{ "ok": true }` |
 
-- The data URL must be WebP, JPEG or PNG and at most 350 KB decoded
-  (`400 { "error" }` otherwise). The server stores the bytes as given; the client
-  crops and scales (256 × 256).
-- User ids must match `^[a-zA-Z0-9_-]{4,80}$`. The admin account's id
-  (`admin:<name>`) does not, so an admin gets `401` on upload. Fix when this moves
-  to Rust.
+The picture must be WebP, JPEG or PNG by its contents (not only by what it claims),
+at most 350 KB decoded; stored as its real type. Every account, the owner included,
+can have one. `avatarUrl` everywhere (admin lists, Wrap-Up) is this versioned path.
 
-### Play statistics (Express, verified)
+### Play statistics (Rust)
 
-`POST /stats/play` with a session token, body `{ "trackId": "…", "duration": <seconds>, "title"?, "artist"?, "thumbnail"? }`
-→ `{ "ok": true }`; `401 { "error": "Unauthorized" }` without a valid token,
-`400` without a `trackId`. The names are optional (control characters dropped,
-200 characters each; a thumbnail only if it is `https://`) and are stored with the
-row, so the server's summaries name songs instead of ids; rows from before
-2026-11-28 have none. Each call appends one row to the server's play history
-(kept to the latest 20,000), which the admin dashboard and Wrap-Up read. The web
-app calls it once per counted play (30 s heard, or half of a short track).
-`POST /activity/heartbeat` (presence for the admin) is not called by the web app.
+`POST /stats/play` with a Bearer token, body `{ "trackId": "…", "duration": <seconds>, "title"?, "artist"?, "thumbnail"? }`
+→ `{ "ok": true }`; `401` without a valid token, `400` without a `trackId`. Names
+are optional (control characters dropped, 200 characters each; a thumbnail only if
+it is `https://`). At most 120 plays per account per 30 minutes (`429` beyond).
+Rows are kept without a cap and go when the account does. The web app calls it once
+per counted play (30 s heard, or half of a short track).
 
-### Announcements, as listeners get them (Express, verified)
+### Announcements, as listeners get them (Rust)
 
 | Method | Path | Answer |
 | --- | --- | --- |
-| GET | `/announcements/unread` | Bearer. `{ "announcements": [<notice>] }`: active, for everyone or for the caller, not yet read, newest first, at most 50. The built-in admin account always gets `[]`. |
-| POST | `/announcements/:id/read` | Bearer. `{ "ok": true, "id" }`. Idempotent. |
+| GET | `/announcements/unread` | Bearer. `{ "announcements": [<notice>] }`: active, for everyone or for the caller, not yet read, newest first, at most 50. The owner gets them too now. |
+| POST | `/announcements/:id/read` | Bearer. `{ "ok": true, "id" }`. Idempotent; reading someone else's notice is ignored. |
 | GET | `/announcements/public` | No auth. `{ "announcements": [{ id, title, message, level, createdAt }] }`: active notices for everyone, newest 15. |
 
 `<notice>` is `{ id, title, message, level, targetUserId, isActive, createdBy, createdAt }`;
 `level` is `info` | `update` | `warning` | `urgent`. Two conventions ride in the
-title, because the level is fixed by a check constraint in the Supabase schema:
+title (kept from Aurora, whose database fixed the levels):
 
 - **Maintenance**: `[[maintenance]]` (or `[[maintenance:lock]]`, from Aurora) anywhere in
   the title or message. The web app shows such a notice from the public feed as a
@@ -402,41 +453,90 @@ title, because the level is fixed by a check constraint in the Supabase schema:
 The web app asks for unread notices once a minute while visible and when it comes
 back into view; the public feed every five minutes.
 
-## Admin (`requireAdmin`, Express; verified)
+## Admin (Rust)
 
-Every route needs `Authorization: Bearer <token>` of an admin: the built-in admin
-account, or any account whose role is `admin`. Missing token: `401`
-"Yêu cầu đăng nhập quyền Admin."; a token that is not an admin's: `403`.
-Errors are `{ "error" }` in Vietnamese; `404` for an unknown id.
+Every route needs `Authorization: Bearer <token>` of an account whose role is
+`admin` (the owner is one), checked against the database on each request. No
+token: `401` "Yêu cầu đăng nhập quyền Admin."; a token that ran out or was ended:
+`401`; an account that is not an admin: `403`. Errors are `{ "error" }` in
+Vietnamese; `404` for an unknown id.
 
 | Method | Path | Body → answer |
 | --- | --- | --- |
-| GET | `/admin/dashboard` | → `{ mode: "local"\|"supabase", supabaseConfigured, supabaseHost, syncedAt, summary: { totalUsers, approvedUsers, pendingRequests, rejectedRequests, totalPlays, distinctSongs, totalHours }, perUserStats: [{ userId, email, fullName, avatarUrl, role, status, totalPlays, distinctSongs, totalHours, lastPlayedAt }] }`, most plays first |
-| POST | `/admin/sync` | → `{ ok, syncedAt, mode, supabaseHost, backfilledProfiles, dashboard, users }` (rereads everything; with Supabase it also backfills profiles) |
-| GET | `/admin/users` | → `{ users: [{ id, email, fullName, role, status, note, rejectReason, createdAt, lastSignInAt, avatarUrl, totalPlays, distinctSongs, totalHours, lastPlayedAt }] }`, newest first |
-| POST | `/admin/users` | `{ email, fullName, password, role }` → `201 { user }`, approved at once. Password 6–128 characters (the web app asks for 8); `409` for a known e-mail |
-| PATCH | `/admin/users/:id` | any of `{ email, fullName, role, status }` → `{ user }`. `status`: `approved` \| `pending` \| `rejected` \| `suspended` (a suspended account cannot sign in) |
-| POST | `/admin/users/:id/password` | `{ password }` → `{ ok: true }` |
-| DELETE | `/admin/users/:id` | → `{ ok: true }`. Locally the account's plays and read receipts go with it. `400` for the caller's own account |
+| GET | `/admin/dashboard` | → `{ syncedAt, summary: { totalUsers, approvedUsers, pendingRequests, rejectedRequests, totalPlays, distinctSongs, totalHours }, perUserStats: [<managed user>] }`, most plays first |
+| GET | `/admin/users` | → `{ users: [<managed user>] }`, newest first |
+| POST | `/admin/users` | `{ email, fullName, password, role }` → `201 { user }`, approved at once; `409` for a known address |
+| PATCH | `/admin/users/:id` | any of `{ email, fullName, role, status }` → `{ user }`. Suspending or rejecting ends the account's sessions. `400` for changing the owner's role, status or address, or your own role or status |
+| POST | `/admin/users/:id/password` | `{ password }` → `{ ok: true }`; the account's sessions end. `409` for the owner when `ADMIN_PASSWORD` is set |
+| DELETE | `/admin/users/:id` | → `{ ok: true }`, with everything the account had. `400` for yourself and the owner |
 | POST | `/admin/requests/:id/approve` | → `{ ok, user }` (also from `rejected`) |
-| POST | `/admin/requests/:id/reject` | `{ reason }` (300 characters, shown to the person) → `{ ok, user }` |
-| GET | `/admin/announcements` | → `{ storage: "local"\|"supabase", announcements: [<notice> + readCount, readUserIds] }` |
-| POST | `/admin/announcements` | `{ title (160), message (2000), level, targetUserId: "all"\|<id> }` → `201 { announcement }` |
+| POST | `/admin/requests/:id/reject` | `{ reason }` (300 characters, shown to the person) → `{ ok, user }`; sessions end |
+| GET | `/admin/announcements` | → `{ announcements: [<notice> + readCount, readUserIds] }`, newest first |
+| POST | `/admin/announcements` | `{ title (160), message (2000), level, targetUserId: "all"\|<id> }` → `201 { announcement }`. `400` for an unknown recipient. The newest 500 are kept |
 | PATCH | `/admin/announcements/:id` | any of `{ title, message, level, isActive }` → `{ announcement }` |
 | DELETE | `/admin/announcements/:id` | → `{ ok: true }` |
-| GET | `/admin/wrap-up/preview?year=2026\|all&userId=me\|<id>` | → `{ ok, report, availableUsers: [{ id, fullName, email, avatarUrl, totalPlays }] }`. `report` is built from the server's plays: `{ year, periodLabel, isEmpty, user, overview: { totalPlays, totalSeconds, totalMinutes, distinctSongs, distinctArtists, activeDays, longestStreakDays, firstListenAt, peakDay, peakMonth }, topTracks, topArtists, timeBuckets, hourCounts[24], monthCounts[12], persona }`. Credits are not split: "Đen, JustaTee" is one artist. Days are UTC |
-| POST | `/admin/wrap-up/send` | `{ year, targetUserId: "all"\|<id> }` → `201 { ok, year, sentCount, results }`: one `update` notice per approved account, its text a summary of that account's plays |
-| GET | `/admin/server-health` | → `{ status: "healthy"\|"warning"\|"critical", warnings[], collectedAt, host, cpu, memory, disks[], thermals, power, energySummary, network, process, history: [{ at, cpuPercent, ramPercent, … }] (30 points, 10 s apart), services: { adminDb, rooms } }`. Temperature and power only on Linux |
-| PATCH | `/admin/server-health/power-config` | `{ pricePerKwhVnd, systemOverheadWatts }` → `{ ok, energySummary }` (not used by the web app) |
-| GET | `/admin/diagnostics` | → `{ ok, adminDb, rooms: { totalRooms, publicRooms, totalListeners } }` |
-| GET | `/admin/activity` | presence from heartbeats; not used (the web app sends none) |
+| GET | `/admin/wrap-up/preview?year=2026\|all&userId=me\|<id>` | → `{ ok, report, availableUsers: [{ id, fullName, email, avatarUrl, totalPlays }] }` |
+| POST | `/admin/wrap-up/send` | `{ year, targetUserId: "all"\|<id> }` → `201 { ok, year, sentCount, results: [{ userId, fullName, email, totalPlays, totalHours, topTrack }] }`: one `update` notice per approved account |
+| GET | `/admin/server-health` | → see below |
+| GET | `/admin/audio` | → see below |
+
+`<managed user>` is `{ id, email, username, fullName, role, status, isOwner, note,
+rejectReason, createdAt, lastSignInAt, avatarUrl, totalPlays, distinctSongs,
+totalHours, lastPlayedAt }`. The owner's `email` is `null` and `username` is set;
+for everyone else the reverse.
+
+**Wrap-Up report** (`report`), built from the server's plays of one account:
+`{ year, periodLabel, isEmpty, user: { id, fullName, email, avatarUrl }, overview:
+{ totalPlays, totalSeconds, totalMinutes, totalHours, distinctSongs, distinctArtists,
+activeDays, longestStreakDays, avgPlaysPerActiveDay, firstListenAt, peakDay: { date,
+plays }, peakMonth: { month, plays } }, topTracks: [{ id, title, artist, thumbnail,
+duration, count, totalMinutes, sharePct, firstPlayedAt }], topArtists: [{ name,
+count, totalMinutes, thumbnail, topTrackTitle, sharePct, fanPercentile }],
+hourCounts[24], monthCounts[12] }`. Years, days and hours are **Vietnam time
+(UTC+7)**; Express used the server's zone (UTC on Railway). Express's `timeBuckets`,
+`peakPeriod` and `persona` are gone: the web app works them out from `hourCounts`.
+A play with no recorded length counts as 210 s. Credits are not split: "Đen,
+JustaTee" is one artist.
+
+**Dropped with Express** (the web app used none of them): `/admin/sync` (a Supabase
+backfill; the database is always current), `/admin/diagnostics`, `/admin/activity`,
+`/activity/heartbeat`, `/admin/server-health/power-config`, `/admin/bootstrap` and
+`/admin/bootstrap-status` (set `ADMIN_PASSWORD` instead), `/auth/device-session`
+(Supabase), and the `deviceEnvelope` for native shells.
+
+### `GET /admin/server-health` (Rust)
+
+The host, sampled every 10 s in the background:
+
+```json
+{
+  "ok": true,
+  "collectedAt": "2026-11-29T08:50:12.000Z",
+  "status": "warning",
+  "warnings": ["CPU đang tăng cao (76.3%)"],
+  "host": { "platform": "linux", "arch": "x86_64", "release": "…", "runtime": "musify-server 0.1.0", "uptimeSec": 49920 },
+  "cpu": { "model": "…", "cores": 12, "usagePercent": 76.3 },
+  "memory": { "totalBytes": 16958234624, "usedBytes": 13636370432, "usedPercent": 80.4 },
+  "disks": [{ "mount": "/data", "totalBytes": 0, "usedBytes": 0, "usedPercent": 0 }],
+  "thermals": { "available": false, "primaryTempC": null },
+  "process": { "uptimeSec": 240, "rssBytes": 79900672, "schedulerLagMs": 10 },
+  "history": [{ "at": 1795942212000, "cpuPercent": 76.3, "ramPercent": 80.4 }],
+  "services": { "rooms": { "totalRooms": 0, "publicRooms": 0, "totalListeners": 0 } }
+}
+```
+
+- `status`: `critical` at CPU ≥ 90 %, RAM ≥ 92 %, disk ≥ 92 % or 85 °C; `warning` at
+  75 %, 82 %, 85 %, 75 °C (Express's thresholds).
+- Memory in a container is the container's limit and use. Disks are the ones holding
+  the database and the data folder.
+- `schedulerLagMs`: how late the runtime woke a 2 s timer (Express reported its
+  event-loop lag). `rooms` is asked of Express (`/internal/rooms/stats`, which the
+  proxy never forwards) and is `null` if it did not answer in 2 s.
+- Gone with Express: `power`, `energySummary`, `network`, the Node heap figures.
 
 ### `GET /admin/audio` (Rust)
 
-What the audio side is doing. Rust has no accounts yet, so it asks Express: the
-caller's `Authorization` header is sent to `/api/admin/diagnostics` and anything
-but a `200` is passed back as it came. No header: `401` from Rust. Express
-unreachable: `502`.
+What the audio side is doing.
 
 ```json
 {
@@ -450,10 +550,22 @@ unreachable: `502`.
 `version` is asked of yt-dlp once per server run (it takes seconds to start) and is
 `null` if it did not answer within 15 s.
 
+### Carried over from Express
+
+On the first start that finds Express's `admin-store.json` (in `ADMIN_DATA_DIR`) the
+server imports it once and leaves the file as a backup: accounts with their ids,
+statuses and password hashes; plays; announcements and read receipts; pictures
+from `AVATARS_DIR`; and the admin password set through Express's first-run screen,
+if `ADMIN_PASSWORD` is not set. Plays and reads of the old admin account
+(`admin:<name>`) go to the owner. Rows that point at accounts that do not exist,
+or addresses already taken, are skipped and counted in the log.
+
 ## Listen Together
 
 Served by Express (`routes/rooms.js`, `lib/roomManager.js`), reached through the
-Rust front door: the HTTP routes are proxied and `/ws/rooms` is tunnelled. Client:
+Rust front door: the HTTP routes are proxied and `/ws/rooms` is tunnelled. Rust
+checks the token (Bearer, or `token` in the socket's query) and tells Express who
+the caller is in `x-musify-user`; Express never sees a token it has to trust. Client:
 `apps/web/src/rooms/` (`protocol.ts` is the typed form of everything below).
 
 Rooms live in the Express process's memory and are gone when it restarts.
@@ -568,7 +680,7 @@ client moves the room to the next track (the new client: the host's).
 
 ### Known weaknesses (fix when rooms move to Rust)
 
-- The session token travels in the socket's query string. The Rust front door
+- The access token travels in the socket's query string. The Rust front door
   logs request paths only, never the query, for that reason.
 - Every dropped connection writes "left" and "joined" lines to the chat. The new
   client hides a leave that is followed by the same member's return within a minute.

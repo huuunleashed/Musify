@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MotionConfig } from 'motion/react';
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Link, Route, Routes } from 'react-router';
+import { useAccount } from '@/account/store';
 import { EmptyState, Page } from '@/design/Page';
 import HomePage from '@/features/home/HomePage';
 import { AppShell } from '@/shell/AppShell';
@@ -46,6 +47,17 @@ function NotFound() {
     </Page>
   );
 }
+
+// What the server said about one account (its profile, devices, the admin
+// area) is not shown to the next one, even for a moment from the cache.
+let cachedFor: string | null = useAccount.getState().user?.id ?? null;
+useAccount.subscribe((state) => {
+  const id = state.user?.id ?? null;
+  if (id === cachedFor) return;
+  cachedFor = id;
+  queryClient.removeQueries({ queryKey: ['me'] });
+  queryClient.removeQueries({ queryKey: ['admin'] });
+});
 
 export function App() {
   return (

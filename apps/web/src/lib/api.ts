@@ -26,6 +26,26 @@ export function getAuthToken(): string | null {
   return authToken;
 }
 
+/**
+ * Trades the device cookie for a fresh token; resolves to whether it did. Set by
+ * the account store, so a token that ran out (or a server that restarted with
+ * a new key) costs one silent round trip instead of a sign-out.
+ */
+let refreshSession: (() => Promise<boolean>) | null = null;
+let refreshing: Promise<boolean> | null = null;
+
+export function setSessionRefresher(refresher: (() => Promise<boolean>) | null): void {
+  refreshSession = refresher;
+}
+
+function renewOnce(): Promise<boolean> {
+  if (!refreshSession) return Promise.resolve(false);
+  refreshing ??= refreshSession().finally(() => {
+    refreshing = null;
+  });
+  return refreshing;
+}
+
 /** What to tell a person when the server answered with an error and no explanation. */
 export function statusMessage(status: number): string {
   if (status === 502 || status === 503 || status === 504) {
@@ -37,14 +57,13 @@ export function statusMessage(status: number): string {
   return `Yêu cầu không thành công (mã ${status}).`;
 }
 
-export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+async function send(path: string, init: RequestInit | undefined): Promise<Response> {
   const headers = new Headers(init?.headers);
   if (!headers.has('Accept')) headers.set('Accept', 'application/json');
   if (authToken && !headers.has('Authorization'))
     headers.set('Authorization', `Bearer ${authToken}`);
-  let response: Response;
   try {
-    response = await fetch(serverUrl(`/api${path}`), { ...init, headers });
+    return await fetch(serverUrl(`/api${path}`), { ...init, headers });
   } catch (failure) {
     // A cancelled request is not an error to report; let the caller see it as it is.
     if (failure instanceof DOMException && failure.name === 'AbortError') throw failure;
@@ -54,6 +73,17 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
         ? 'Không kết nối được tới máy chủ.'
         : 'Bạn đang ngoại tuyến. Nhạc đã tải về vẫn phát được.',
     );
+  }
+}
+
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  // Sign-in routes are what renewal calls; renewing on their answer would wait on itself.
+  const renewable = !path.startsWith('/auth/') && !new Headers(init?.headers).has('Authorization');
+  const sentToken = renewable ? authToken : null;
+  let response = await send(path, init);
+  // The session's token was refused: renew it once and ask again.
+  if (response.status === 401 && sentToken !== null && (await renewOnce()) && authToken) {
+    response = await send(path, init);
   }
   if (!response.ok) {
     // Proxies answer with pages and status texts in English; say it in the app's words.

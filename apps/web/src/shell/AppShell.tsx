@@ -8,6 +8,7 @@ import { MaintenanceBanner } from '@/features/notices/MaintenanceBanner';
 import { NoticeDialog } from '@/features/notices/NoticeDialog';
 import { PlayerDock } from '@/player/PlayerDock';
 import { usePlayerShortcuts } from '@/player/useShortcuts';
+import { useAccountSync } from '@/sync/useAccountSync';
 import { AmbientPalette } from './AmbientPalette';
 import { AuroraField } from './AuroraField';
 import { ChillExit, useChillKeys } from './ChillExit';
@@ -35,6 +36,7 @@ export function AppShell() {
   const chill = useChill((state) => state.on);
   usePlayerShortcuts();
   useNoticePolling();
+  useAccountSync();
   useChillKeys(pathname);
   return (
     <>

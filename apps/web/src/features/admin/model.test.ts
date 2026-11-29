@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addressOf,
+  changesFrom,
   formatBytes,
   formatHours,
   formatUptime,
@@ -9,6 +11,19 @@ import {
   parseDashboard,
   parseUsers,
 } from './model';
+
+describe('editing', () => {
+  it('sends only what changed', () => {
+    const before = { fullName: 'A', email: 'a@x.vn', role: 'user', status: 'approved' };
+    expect(changesFrom(before, { ...before, fullName: 'B' })).toEqual({ fullName: 'B' });
+    expect(changesFrom(before, before)).toEqual({});
+  });
+
+  it('shows the owner by its sign-in name, others by address', () => {
+    expect(addressOf({ email: '', username: 'admin' })).toBe('Đăng nhập bằng tên: admin');
+    expect(addressOf({ email: 'a@x.vn', username: '' })).toBe('a@x.vn');
+  });
+});
 
 describe('parsing', () => {
   it('reads users and drops rows without an id', () => {
@@ -40,7 +55,6 @@ describe('parsing', () => {
 
   it('reads the dashboard, whose rows name the user `userId`', () => {
     const dashboard = parseDashboard({
-      mode: 'local',
       syncedAt: '2026-11-28T09:00:00.000Z',
       summary: { totalUsers: 2, pendingRequests: 1, totalPlays: -3 },
       perUserStats: [{ userId: 'u1', fullName: 'A', status: 'approved', totalPlays: 4 }],
@@ -48,7 +62,20 @@ describe('parsing', () => {
     expect(dashboard.summary.totalUsers).toBe(2);
     expect(dashboard.summary.totalPlays).toBe(0);
     expect(dashboard.listeners[0]?.id).toBe('u1');
-    expect(dashboard.mode).toBe('local');
+    expect(dashboard.syncedAt).toBe(Date.parse('2026-11-28T09:00:00.000Z'));
+  });
+
+  it('marks the owner and keeps only the server’s own picture addresses', () => {
+    const [owner, member] = parseUsers({
+      users: [
+        { id: 'o', username: 'admin', isOwner: true, avatarUrl: '/api/avatars/o?v=5' },
+        { id: 'm', email: 'm@example.com', avatarUrl: 'https://evil.example/x.png' },
+      ],
+    });
+    expect(owner).toMatchObject({ isOwner: true, username: 'admin', email: '' });
+    expect(owner?.avatarUrl).toBe('/api/avatars/o?v=5');
+    expect(member?.isOwner).toBe(false);
+    expect(member?.avatarUrl).toBeNull();
   });
 
   it('reads announcements and treats a missing flag as active', () => {

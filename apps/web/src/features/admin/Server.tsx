@@ -63,7 +63,7 @@ function Machine({ health }: { health: Health }) {
   const status = STATUS[health.status];
   const Icon = status.icon;
   return (
-    <Section title="Máy chủ chính (Express)">
+    <Section title="Máy chủ">
       <div className="flex flex-wrap items-center gap-3">
         <Icon aria-hidden="true" className={`size-6 ${status.tone}`} />
         <p className="font-semibold">{status.label}</p>
@@ -122,18 +122,15 @@ function Machine({ health }: { health: Health }) {
         <Figure
           label="Đã chạy"
           value={formatUptime(health.process.uptimeSec)}
-          detail={`Máy bật ${formatUptime(health.host.uptimeSec)} · Node ${health.host.nodeVersion}`}
+          detail={`Máy bật ${formatUptime(health.host.uptimeSec)} · ${health.host.runtime}`}
         />
         {health.temperatureC !== null && (
           <Figure label="Nhiệt độ" value={`${Math.round(health.temperatureC)}°C`} />
         )}
-        {health.watts !== null && (
-          <Figure label="Công suất" value={`${Math.round(health.watts)} W`} />
-        )}
         <Figure
           label="Bộ nhớ tiến trình"
           value={formatBytes(health.process.rssBytes)}
-          detail={`Trễ vòng sự kiện ${Math.round(health.process.eventLoopLagMs)} ms`}
+          detail={`Trễ hẹn giờ ${Math.round(health.process.schedulerLagMs)} ms`}
         />
         {health.rooms && (
           <Figure
@@ -168,7 +165,7 @@ function Audio() {
   const data = audio.data;
   const share = data.maxBytes > 0 ? (data.bytes / data.maxBytes) * 100 : 0;
   return (
-    <Section title="Âm thanh (Rust)">
+    <Section title="Âm thanh">
       <dl className="grid gap-x-10 gap-y-10 sm:grid-cols-2 2xl:grid-cols-4">
         <div>
           <Figure

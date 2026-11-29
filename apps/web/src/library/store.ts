@@ -1,9 +1,9 @@
 /**
  * The listener's library, kept on this device.
  *
- * It lives in localStorage for now: it is small (track metadata only) and
- * works without an account. Syncing to an account and offline audio need
- * IndexedDB and come with the auth and downloads ports.
+ * It lives in localStorage: it is small (track metadata only) and works
+ * without an account. Signed in, `sync/` keeps it in step with the account's
+ * copy through `adoptSynced`.
  */
 
 import { create } from 'zustand';
@@ -40,6 +40,8 @@ interface LibraryState extends LibraryData {
   clearRecentSearches: () => void;
   /** Merges an exported library into this one. Nothing already here is lost. */
   importData: (incoming: LibraryData) => void;
+  /** Takes the library as merged with the account's copy. Recent searches stay as they are. */
+  adoptSynced: (data: Pick<LibraryData, 'favorites' | 'history' | 'playlists'>) => void;
 }
 
 function load(): LibraryData {
@@ -110,6 +112,8 @@ export const useLibrary = create<LibraryState>((set, get) => {
       const { favorites, history, playlists, recentSearches } = get();
       commit(mergeLibraries({ favorites, history, playlists, recentSearches }, incoming));
     },
+
+    adoptSynced: ({ favorites, history, playlists }) => commit({ favorites, history, playlists }),
   };
 });
 

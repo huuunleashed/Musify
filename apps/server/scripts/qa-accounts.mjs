@@ -1,4 +1,4 @@
-// Throwaway accounts on the LOCAL Express server, for testing the admin area
+// Throwaway accounts on the LOCAL server, for testing the admin area
 // and anything else that needs a signed-in admin or listener in a browser.
 //
 //   node apps/server/scripts/qa-accounts.mjs create   QA admin + QA listener
@@ -7,7 +7,7 @@
 //
 // The generated passwords go to musify-qa-accounts.json in the system temp
 // folder (read it to sign a browser in; do not paste them anywhere). Signs in
-// with the local admin from backend/.env and never prints that password.
+// with the local owner account from apps/server/.env and never prints that password.
 import { randomBytes } from 'node:crypto';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,9 +17,9 @@ import { fileURLToPath } from 'node:url';
 const [action] = process.argv.slice(2);
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const store = join(tmpdir(), 'musify-qa-accounts.json');
-const base = 'http://127.0.0.1:4001';
+const base = process.env.MUSIFY_URL ?? 'http://127.0.0.1:4000';
 const env = Object.fromEntries(
-  readFileSync(join(repo, 'backend', '.env'), 'utf8')
+  readFileSync(join(repo, 'apps', 'server', '.env'), 'utf8')
     .split(/\r?\n/)
     .filter((line) => line && !line.startsWith('#') && line.includes('='))
     .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
@@ -88,7 +88,7 @@ if (action === 'create') {
 } else if (action === 'delete') {
   const { users } = await call('/api/admin/users', { token: admin });
   for (const user of users) {
-    if (user.email.endsWith('@musify.test')) {
+    if (user.email?.endsWith('@musify.test')) {
       await call(`/api/admin/users/${encodeURIComponent(user.id)}`, { token: admin, method: 'DELETE' });
       console.log('deleted account', user.email);
     }

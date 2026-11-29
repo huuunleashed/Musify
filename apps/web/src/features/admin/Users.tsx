@@ -9,6 +9,7 @@ import { MenuItem, Popover, usePopover } from '@/design/Popover';
 import { toast } from '@/design/toast';
 import { createUser, deleteUser, fetchUsers, setPassword, updateUser } from './api';
 import {
+  changesFrom,
   COUNT,
   formatWhen,
   matchesSearch,
@@ -138,20 +139,30 @@ function CreateDialog({ open, onClose }: { open: boolean; onClose: () => void })
 
 function EditDialog({ user, onClose }: { user: ManagedUser; onClose: () => void }) {
   const refresh = useRefresh();
-  const [form, setForm] = useState({
+  const self = useAccount((state) => state.user?.id === user.id);
+  // The owner keeps its access whatever is chosen here, and nobody may lock
+  // themselves out: the server refuses both, so they are not offered.
+  const fixedAccess = user.isOwner || self;
+  const before = {
     fullName: user.fullName,
     email: user.email,
     role: user.role,
     status: user.status,
-  });
+  };
+  const [form, setForm] = useState(before);
   const save = useMutation({
-    mutationFn: () =>
-      updateUser(user.id, {
+    mutationFn: () => {
+      const { email, role, status, fullName } = changesFrom(before, {
+        ...form,
         fullName: form.fullName.trim(),
         email: form.email.trim(),
-        role: form.role,
-        status: form.status,
-      }),
+      });
+      return updateUser(user.id, {
+        fullName,
+        ...(user.isOwner ? {} : { email }),
+        ...(fixedAccess ? {} : { role, status }),
+      });
+    },
     onSuccess: () => {
       refresh();
       toast('Đã lưu thay đổi');
@@ -171,39 +182,52 @@ function EditDialog({ user, onClose }: { user: ManagedUser; onClose: () => void 
           value={form.fullName}
           onChange={(event) => setForm({ ...form, fullName: event.target.value })}
         />
-        <Field
-          label="E-mail"
-          type="email"
-          value={form.email}
-          onChange={(event) => setForm({ ...form, email: event.target.value })}
-          autoCapitalize="none"
-          spellCheck={false}
-          required
-        />
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Select
-            label="Vai trò"
-            value={form.role}
-            onChange={(event) => setForm({ ...form, role: event.target.value as UserRole })}
-          >
-            <option value="user">Người dùng</option>
-            <option value="admin">Quản trị viên</option>
-          </Select>
-          <Select
-            label="Trạng thái"
-            value={form.status}
-            onChange={(event) => setForm({ ...form, status: event.target.value as UserStatus })}
-          >
-            {(Object.keys(STATUS_LABEL) as UserStatus[]).map((status) => (
-              <option key={status} value={status}>
-                {STATUS_LABEL[status]}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <p className="text-xs text-ink-3">
-          Tài khoản bị tạm khóa không đăng nhập được cho tới khi mở lại.
-        </p>
+        {!user.isOwner && (
+          <Field
+            label="E-mail"
+            type="email"
+            value={form.email}
+            onChange={(event) => setForm({ ...form, email: event.target.value })}
+            autoCapitalize="none"
+            spellCheck={false}
+            required
+          />
+        )}
+        {fixedAccess ? (
+          <p className="text-sm text-ink-2">
+            {user.isOwner
+              ? 'Đây là tài khoản chủ máy chủ (ADMIN_USERNAME): luôn là quản trị viên và luôn hoạt động.'
+              : 'Bạn không tự đổi vai trò hay trạng thái của chính mình được.'}
+          </p>
+        ) : (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Select
+              label="Vai trò"
+              value={form.role}
+              onChange={(event) => setForm({ ...form, role: event.target.value as UserRole })}
+            >
+              <option value="user">Người dùng</option>
+              <option value="admin">Quản trị viên</option>
+            </Select>
+            <Select
+              label="Trạng thái"
+              value={form.status}
+              onChange={(event) => setForm({ ...form, status: event.target.value as UserStatus })}
+            >
+              {(Object.keys(STATUS_LABEL) as UserStatus[]).map((status) => (
+                <option key={status} value={status}>
+                  {STATUS_LABEL[status]}
+                </option>
+              ))}
+            </Select>
+          </div>
+        )}
+        {!fixedAccess && (
+          <p className="text-xs text-ink-3">
+            Tài khoản bị tạm khóa không đăng nhập được cho tới khi mở lại, và bị đăng xuất khỏi mọi
+            thiết bị ngay.
+          </p>
+        )}
         <Problem error={save.error} />
         <div className="flex flex-wrap justify-end gap-2 pt-2">
           <button type="button" onClick={onClose} disabled={save.isPending} className={BUTTON}>
@@ -352,10 +376,12 @@ function RowMenu({ user, onPick }: { user: ManagedUser; onPick: (editing: Editin
         <MenuItem icon={<Pencil className="size-4" />} onSelect={() => pick('edit')}>
           Sửa thông tin
         </MenuItem>
-        <MenuItem icon={<KeyRound className="size-4" />} onSelect={() => pick('password')}>
-          Đặt mật khẩu mới
-        </MenuItem>
-        {!self && (
+        {!user.isOwner && (
+          <MenuItem icon={<KeyRound className="size-4" />} onSelect={() => pick('password')}>
+            Đặt mật khẩu mới
+          </MenuItem>
+        )}
+        {!self && !user.isOwner && (
           <MenuItem icon={<Trash2 className="size-4" />} onSelect={() => pick('delete')} danger>
             Xóa tài khoản
           </MenuItem>

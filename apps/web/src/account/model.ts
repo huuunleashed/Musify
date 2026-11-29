@@ -66,3 +66,83 @@ export function registrationProblem(input: RegistrationInput): string | null {
   }
   return null;
 }
+
+/** What the account page shows about the signed-in person beyond who they are. */
+export interface Profile {
+  username: string | null;
+  isOwner: boolean;
+  /** The owner's password comes from the server's settings and is changed there. */
+  passwordFixed: boolean;
+  createdAt: number | null;
+}
+
+const timeOf = (value: unknown): number | null => {
+  const parsed = typeof value === 'string' ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+export function parseProfile(raw: unknown): Profile | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const value = raw as Record<string, unknown>;
+  return {
+    username: typeof value.username === 'string' ? value.username : null,
+    isOwner: value.isOwner === true,
+    passwordFixed: value.passwordFixed === true,
+    createdAt: timeOf(value.createdAt),
+  };
+}
+
+/** A device signed in to the account. */
+export interface DeviceSession {
+  id: string;
+  label: string;
+  createdAt: number | null;
+  lastUsedAt: number | null;
+  current: boolean;
+}
+
+export function parseSessions(raw: unknown): DeviceSession[] {
+  const list = (raw as Record<string, unknown> | null)?.sessions;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((item: unknown) => {
+    if (typeof item !== 'object' || item === null) return [];
+    const row = item as Record<string, unknown>;
+    if (typeof row.id !== 'string' || !row.id) return [];
+    return [
+      {
+        id: row.id,
+        label: deviceLabel(typeof row.userAgent === 'string' ? row.userAgent : ''),
+        createdAt: timeOf(row.createdAt),
+        lastUsedAt: timeOf(row.lastUsedAt),
+        current: row.current === true,
+      },
+    ];
+  });
+}
+
+/** "Chrome trên Windows" from a browser's user agent. Order matters: Edge says it is Chrome too. */
+export function deviceLabel(userAgent: string): string {
+  const ua = userAgent;
+  const browser = (
+    [
+      [/Edg(A|iOS)?\//, 'Edge'],
+      [/OPR\/|Opera/, 'Opera'],
+      [/SamsungBrowser\//, 'Samsung Internet'],
+      [/Firefox\/|FxiOS\//, 'Firefox'],
+      [/CriOS\/|Chrome\//, 'Chrome'],
+      [/Safari\//, 'Safari'],
+    ] as const
+  ).find(([pattern]) => pattern.test(ua))?.[1];
+  const system = (
+    [
+      [/iPhone|iPad|iPod/, 'iOS'],
+      [/Android/, 'Android'],
+      [/CrOS/, 'ChromeOS'],
+      [/Windows/, 'Windows'],
+      [/Mac OS X|Macintosh/, 'macOS'],
+      [/Linux/, 'Linux'],
+    ] as const
+  ).find(([pattern]) => pattern.test(ua))?.[1];
+  if (browser && system) return `${browser} trên ${system}`;
+  return browser ?? system ?? 'Thiết bị không rõ';
+}

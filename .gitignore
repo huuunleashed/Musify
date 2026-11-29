@@ -26,11 +26,6 @@ build/
 !**/*.example.json
 backend/data/
 
-# Supabase CLI local state (access tokens, branch metadata)
-supabase/.branches/
-supabase/.temp/
-.supabase/
-
 # Logs
 *.log
 npm-debug.log*
@@ -65,5 +60,6 @@ apps/web/dev-dist/
 .claude/settings.local.json
 .claude/*.lock
 
-# Rust build output
+# Rust build output, and the server's database in a development checkout
 apps/server/target/
+apps/server/data/
