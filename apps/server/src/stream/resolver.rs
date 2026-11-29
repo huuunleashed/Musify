@@ -430,7 +430,13 @@ pub fn error_line(stderr: &str) -> Option<String> {
     let line = stderr.lines().find(|line| line.starts_with("ERROR:"))?;
     let words: Vec<&str> = line
         .split_whitespace()
-        .map(|word| if word.contains("://") { "<address>" } else { word })
+        .map(|word| {
+            if word.contains("://") {
+                "<address>"
+            } else {
+                word
+            }
+        })
         .collect();
     Some(words.join(" ").chars().take(200).collect())
 }
@@ -654,7 +660,12 @@ ERROR: later";
         assert!(line.contains("<address>"));
         assert!(!line.contains("secret"));
         assert_eq!(error_line("WARNING: only a warning"), None);
-        assert!(error_line(&format!("ERROR: {}", "x".repeat(500))).unwrap().len() <= 200);
+        assert!(
+            error_line(&format!("ERROR: {}", "x".repeat(500)))
+                .unwrap()
+                .len()
+                <= 200
+        );
     }
 
     #[test]

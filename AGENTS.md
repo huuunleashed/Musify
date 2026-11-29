@@ -46,7 +46,7 @@ Run from the repository root.
 | `npm run dev` | Web app dev server on port 3100 (sends `/api` and `/ws` to 4000). |
 | `npm run dev:server` | Rust server on port 4000 (`apps/server/.env`, from `.env.example`). Answers everything but rooms. |
 | `npm run dev:legacy` | Express on port 4001, rooms only (`backend/.env`, from `backend/.env.example`). |
-| `npm run check` | Web typecheck, lint, format check and tests; Express tests; Rust clippy and tests. Must pass before you stop. |
+| `npm run check` | Web typecheck, lint, format check and tests; Express tests; Rust format check, clippy and tests (what CI runs). Must pass before you stop. |
 | `npm run build` | Production build of the web app into `apps/web/dist`. |
 | `node apps/server/scripts/smoke.mjs` | End-to-end check through the Rust server (all three processes running). |
 | `node apps/server/scripts/room-peer.mjs` | A scripted second member for testing Listen Together by hand (see `verify-changes`). |
