@@ -82,7 +82,10 @@ Use a **throwaway** Google account, never your own: YouTube may flag it.
    then open <https://www.youtube.com/robots.txt> in the same tab.
 2. Export the cookies for youtube.com in Netscape format, for example with the
    "Get cookies.txt LOCALLY" browser extension (allowed in private windows), and
-   save them as `cookies.txt`.
+   save them as `cookies.txt`. Use **Export** on the youtube.com tab, not "Export
+   All Cookies": that one writes every site's sign-ins (thousands of cookies, about
+   1 MB), which must not go to the server and does not fit in a variable anyway.
+   The right file is a few KB, all youtube.com.
 3. **Close the private window** without signing out, so the browser never touches
    that session again (YouTube rotates cookies in an open session).
 4. Store the file on Railway and delete the local copy (PowerShell):
@@ -92,10 +95,13 @@ Use a **throwaway** Google account, never your own: YouTube may flag it.
    ```
 
 The start script writes the variable to `/data/secrets/youtube-cookies.txt`, which
-yt-dlp keeps up to date, and asks yt-dlp to use clients that send cookies
-(`YTDLP_COOKIE_CLIENTS` overrides its choice). The Rust quick start cannot use
-them, so on a refusing host songs start through yt-dlp, in a few seconds instead
-of under one.
+yt-dlp keeps up to date. yt-dlp keeps asking as the `visionos` client, with the
+cookies: left to itself, yt-dlp switches to `tv_samsung`, `web_embedded` and `web`
+when it has cookies, and the CDN refuses their addresses part-way through a song
+without a PO token, so playback stopped after the opening (found on Railway on
+2026-11-29). `YTDLP_COOKIE_CLIENTS` overrides the client. The Rust quick start
+cannot use cookies, so on a refusing host songs start through yt-dlp, in a few
+seconds instead of under one.
 
 ### The owner's password
 
@@ -196,7 +202,7 @@ Environment variables on the service. The image's defaults are in the `Dockerfil
 | `MUSIFY_WARP_DEBUG` | unset | `1` logs wireproxy's own messages, handshakes included. |
 | `YTDLP_PLAYER_CLIENTS` | `visionos` | The YouTube client yt-dlp asks as. With Deno present yt-dlp would choose the TV client, whose addresses refuse about half of all requests past the start of a file. |
 | `YTDLP_COOKIES_TXT` | unset | A Netscape `cookies.txt`, as text. Written to `/data/secrets` and used by yt-dlp. |
-| `YTDLP_COOKIE_CLIENTS` | yt-dlp's choice | The YouTube clients to ask as while cookies are in use. |
+| `YTDLP_COOKIE_CLIENTS` | `visionos` | The YouTube clients to ask as while cookies are in use. yt-dlp's own choice with cookies gets addresses the CDN refuses part-way. |
 | `YTDLP_COOKIES`, `YTDLP_PROXY`, `POT_PROVIDER_URL` | unset | Passed to yt-dlp when YouTube refuses the server. `YTDLP_COOKIES` is a file path and is set for you from `YTDLP_COOKIES_TXT`; `YTDLP_PROXY` is set for you when WARP is on. |
 | `SMTP_USER`, `SMTP_PASS` | unset | The mailbox that sends password reset codes. Without both the app does not offer password reset. For Gmail, an app password. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_FROM` | `smtp.gmail.com`, `465`, TLS from the start on 465, `Musify <SMTP_USER>` | The rest of the mail settings. `SMTP_SECURE=false` uses STARTTLS. |

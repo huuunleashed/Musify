@@ -172,6 +172,15 @@ Measured on 2026-11-28; YouTube changes this side often, so measure again
 - Do not force a yt-dlp player client unless you have to. Express forced
   `web_embedded`, which failed here and fell back to a muxed video file five
   times the size.
+- **With cookies, keep `visionos`.** Given cookies, yt-dlp switches to
+  `tv_samsung`, `web_embedded` and `web`. On Railway (2026-11-29) `tv_samsung`
+  gave format 251 whose address the CDN refused at 80 % of the file (403), so songs
+  stopped when the quick opening ran out; `web`, `web_safari`, `mweb`, `tv` gave no
+  address at all; `visionos` with the same cookies was served to the end. The
+  server logs this only as "audio download failed" with the generic CDN message
+  (the refusal is a debug line), so check a client by asking yt-dlp for the URL
+  and fetching a range near the end of the file, inside the container
+  (`railway ssh --service musify -i ~/.ssh/railway_musify`).
 - The source logic is tested against a fake CDN (an axum server on a free port)
   and a scripted resolver in `stream/mod.rs`; add a case there for every new
   rule about what the CDN accepts.

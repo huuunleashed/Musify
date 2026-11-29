@@ -30,12 +30,12 @@ if [ -n "${YTDLP_COOKIES_TXT:-}" ]; then
     printf '%s' "$digest" >"$cookie_file.source"
   fi
   export YTDLP_COOKIES="$cookie_file"
-  # The image asks as visionOS, which ignores cookies; let yt-dlp pick clients
-  # that send them unless told otherwise.
+  # Keep asking as visionOS. With cookies yt-dlp's own choice (tv_samsung,
+  # web_embedded, web) gives addresses the CDN refuses part-way without a PO
+  # token; visionOS with the cookies is served to the end (checked on Railway,
+  # 2026-11-29). YTDLP_COOKIE_CLIENTS overrides it.
   if [ -n "${YTDLP_COOKIE_CLIENTS:-}" ]; then
     export YTDLP_PLAYER_CLIENTS="$YTDLP_COOKIE_CLIENTS"
-  else
-    unset YTDLP_PLAYER_CLIENTS
   fi
   echo "YouTube cookies: in use." >&2
 fi

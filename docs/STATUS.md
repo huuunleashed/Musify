@@ -215,8 +215,8 @@ Features:
 
 ## Next up
 
-1. Audio on the live server: `YTDLP_COOKIES_TXT` is set (2026-11-29) and the server
-   reports "YouTube cookies: in use"; check, signed in, that whole songs play.
+1. Audio on the live server: cookies set and the client fixed (log, 2026-11-29);
+   confirm, signed in, that whole songs play to the end.
 2. Make yt-dlp's time limit a setting and give the quick start more room on slow
    hosts (at 0.1 CPU yt-dlp needs about 60 s against a fixed 25 s), so a free
    0.1-CPU host becomes an option again.
@@ -390,3 +390,13 @@ Newest last. One entry per milestone or owner request.
   listen, no SMTP so no reset codes), Vietnamese mood names, `/stream` and
   `/me/plays` refusing without a session, the Pages site. Not checked live: signing
   in and a whole song playing (needs the owner's password).
+- 2026-11-29 — **Live songs stopped at about 38 s.** The owner's first play: the
+  quick opening played, then the whole-file download failed four times ("audio
+  download failed", the generic CDN message). Checked inside the container
+  (`railway ssh`, a key `railway-musify` registered for it): with cookies yt-dlp
+  switches to `tv_samsung`/`web_embedded`/`web`; `tv_samsung`'s address was refused
+  by the CDN at 80 % of the file (403), the others gave none; `visionos` with the
+  same cookies was served to the end (206). `deploy/start.sh` used to drop
+  `visionos` when cookies were set. Fixed live with `YTDLP_COOKIE_CLIENTS=visionos`
+  on Railway (the running server confirmed); in the repo `start.sh` now keeps
+  `visionos` by default and the CDN refusal is logged as a warning. Not pushed yet.

@@ -367,7 +367,9 @@ impl<R: AudioResolver> Source<R> {
                     });
                 }
                 Answer::Refused => {
-                    tracing::debug!(id = self.id, offset, "cdn refused the whole-file address");
+                    // Worth seeing in production: it is how a client whose
+                    // addresses need a PO token shows up (songs stop mid-way).
+                    tracing::warn!(id = self.id, offset, "cdn refused the whole-file address");
                     *self.whole.lock().await = Lookup::NotAsked;
                 }
                 Answer::Unreachable => return Err(cdn_unreachable(true)),
