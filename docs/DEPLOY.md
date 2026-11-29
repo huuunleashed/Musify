@@ -67,6 +67,31 @@ Service variables:
 | `ADMIN_SESSION_SECRET` | A long random string. Without it every restart signs everyone out. |
 | `RAILWAY_RUN_UID` | `0`. Railway mounts the volume as root and the image runs as user 1000 otherwise. |
 | `MUSIFY_WARP` | Not set. WARP would get past YouTube's refusal, but it carries no traffic from Railway (see [Limits](#limits)). |
+| `YTDLP_COOKIES_TXT` | The contents of a `cookies.txt` from a throwaway YouTube account, so YouTube lets the server fetch audio (see below). |
+
+### YouTube cookies
+
+YouTube refuses Railway's address unless the request carries a signed-in session.
+Use a **throwaway** Google account, never your own: YouTube may flag it.
+
+1. Create the account. Open a **private window**, sign in to youtube.com with it,
+   then open <https://www.youtube.com/robots.txt> in the same tab.
+2. Export the cookies for youtube.com in Netscape format, for example with the
+   "Get cookies.txt LOCALLY" browser extension (allowed in private windows), and
+   save them as `cookies.txt`.
+3. **Close the private window** without signing out, so the browser never touches
+   that session again (YouTube rotates cookies in an open session).
+4. Store the file on Railway and delete the local copy (PowerShell):
+
+   ```powershell
+   Get-Content .\cookies.txt -Raw | railway variable set YTDLP_COOKIES_TXT --stdin --service musify; Remove-Item .\cookies.txt
+   ```
+
+The start script writes the variable to `/data/secrets/youtube-cookies.txt`, which
+yt-dlp keeps up to date, and asks yt-dlp to use clients that send cookies
+(`YTDLP_COOKIE_CLIENTS` overrides its choice). The Rust quick start cannot use
+them, so on a refusing host songs start through yt-dlp, in a few seconds instead
+of under one.
 | `CORS_ORIGIN` | Only when the Pages site is not `https://huuunleashed.github.io`. |
 
 Setting a password without it showing on screen or in a shell history (PowerShell):
@@ -160,7 +185,9 @@ Environment variables on the service. The image's defaults are in the `Dockerfil
 | `MUSIFY_WARP_ENDPOINT`, `MUSIFY_WARP_MTU` | `162.159.192.1:2408`, `1280` | The WARP server to dial (IPv4, since many hosts have no IPv6 out) and the tunnel's packet size. |
 | `MUSIFY_WARP_DEBUG` | unset | `1` logs wireproxy's own messages, handshakes included. |
 | `YTDLP_PLAYER_CLIENTS` | `visionos` | The YouTube client yt-dlp asks as. With Deno present yt-dlp would choose the TV client, whose addresses refuse about half of all requests past the start of a file. |
-| `YTDLP_COOKIES`, `YTDLP_PROXY`, `POT_PROVIDER_URL` | unset | Passed to yt-dlp when YouTube refuses the server. `YTDLP_PROXY` is set for you when WARP is on. |
+| `YTDLP_COOKIES_TXT` | unset | A Netscape `cookies.txt`, as text. Written to `/data/secrets` and used by yt-dlp. |
+| `YTDLP_COOKIE_CLIENTS` | yt-dlp's choice | The YouTube clients to ask as while cookies are in use. |
+| `YTDLP_COOKIES`, `YTDLP_PROXY`, `POT_PROVIDER_URL` | unset | Passed to yt-dlp when YouTube refuses the server. `YTDLP_COOKIES` is a file path and is set for you from `YTDLP_COOKIES_TXT`; `YTDLP_PROXY` is set for you when WARP is on. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | unset | Email for password reset. Without them, no reset email can be sent. |
 
 ## Run the image yourself

@@ -17,6 +17,32 @@ if [ -z "${ADMIN_SESSION_SECRET:-}" ]; then
   echo "ADMIN_SESSION_SECRET is not set: every restart signs everyone out." >&2
 fi
 
+# YouTube cookies from a throwaway account (YTDLP_COOKIES_TXT: the contents of a
+# Netscape cookies.txt). YouTube refuses many hosting providers' addresses unless
+# the request carries a signed-in session. The file lives on the volume because
+# yt-dlp writes rotated cookies back into it; it is replaced only when the
+# variable changes.
+if [ -n "${YTDLP_COOKIES_TXT:-}" ]; then
+  secrets="${MUSIFY_SECRETS_DIR:-/data/secrets}"
+  mkdir -p "$secrets"
+  chmod 700 "$secrets"
+  cookie_file="$secrets/youtube-cookies.txt"
+  digest=$(printf '%s' "$YTDLP_COOKIES_TXT" | sha256sum | cut -c1-32)
+  if [ ! -f "$cookie_file" ] || [ "$(cat "$cookie_file.source" 2>/dev/null)" != "$digest" ]; then
+    (umask 077 && printf '%s\n' "$YTDLP_COOKIES_TXT" >"$cookie_file")
+    printf '%s' "$digest" >"$cookie_file.source"
+  fi
+  export YTDLP_COOKIES="$cookie_file"
+  # The image asks as visionOS, which ignores cookies; let yt-dlp pick clients
+  # that send them unless told otherwise.
+  if [ -n "${YTDLP_COOKIE_CLIENTS:-}" ]; then
+    export YTDLP_PLAYER_CLIENTS="$YTDLP_COOKIE_CLIENTS"
+  else
+    unset YTDLP_PLAYER_CLIENTS
+  fi
+  echo "YouTube cookies: in use." >&2
+fi
+
 # Cloudflare WARP (MUSIFY_WARP=1): YouTube refuses many hosting providers'
 # addresses but not WARP's. The front door's outbound HTTPS and yt-dlp go through a
 # local proxy into WARP, so a track is resolved and downloaded from one address.
