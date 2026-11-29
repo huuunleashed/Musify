@@ -22,6 +22,17 @@ RUN npm ci --no-audit --no-fund
 COPY apps/web apps/web
 RUN npm run build --workspace=@musify/web
 
+# --- Proof-of-origin tokens (bgutil) --------------------------------------------------
+# Signed in, YouTube hands whole-file addresses only to players that show a
+# proof-of-origin token; bgutil makes one the way a browser does. Built as its own
+# project builds it (server/Dockerfile upstream). Pinned and checked.
+FROM node:22-bookworm-slim AS pot
+ARG POT_VERSION=2.0.2
+ARG POT_SOURCE_SHA256=1f2ae9ec39405b8e80397dfc2551f58deed09d8dff4b2b8fbc314df8e091c0a1
+RUN apt-get update   && apt-get install -y --no-install-recommends ca-certificates curl   && rm -rf /var/lib/apt/lists/*
+WORKDIR /pot
+RUN curl -fsSL -o /tmp/pot.tar.gz "https://github.com/Brainicism/bgutil-ytdlp-pot-provider/archive/refs/tags/${POT_VERSION}.tar.gz"   && echo "${POT_SOURCE_SHA256}  /tmp/pot.tar.gz" | sha256sum -c -   && tar -xzf /tmp/pot.tar.gz --strip-components=2 "bgutil-ytdlp-pot-provider-${POT_VERSION}/server"   && rm /tmp/pot.tar.gz   && npm ci --no-audit --no-fund   && npx tsc   && npm prune --omit=dev --no-audit --no-fund
+
 # --- Runtime -----------------------------------------------------------------------
 FROM node:22-bookworm-slim
 RUN apt-get update \
@@ -49,6 +60,13 @@ RUN curl -fsSL -o /usr/local/bin/wgcf "https://github.com/ViRb3/wgcf/releases/do
   && echo "${WIREPROXY_SHA256}  /tmp/wireproxy.tar.gz" | sha256sum -c - \
   && tar -xzf /tmp/wireproxy.tar.gz -C /usr/local/bin wireproxy \
   && rm /tmp/wireproxy.tar.gz
+
+# The provider (started by deploy/start.sh on the loopback) and the yt-dlp plugin
+# that asks it, from the same release.
+ARG POT_VERSION=2.0.2
+ARG POT_PLUGIN_SHA256=a26b980bf6d8e8400d8f21445daa4d8381bf6183d20f0be309391f86b31e27ef
+RUN mkdir -p /etc/yt-dlp/plugins   && curl -fsSL -o /etc/yt-dlp/plugins/bgutil-ytdlp-pot-provider.zip "https://github.com/Brainicism/bgutil-ytdlp-pot-provider/releases/download/${POT_VERSION}/bgutil-ytdlp-pot-provider.zip"   && echo "${POT_PLUGIN_SHA256}  /etc/yt-dlp/plugins/bgutil-ytdlp-pot-provider.zip" | sha256sum -c -
+COPY --from=pot /pot /opt/pot
 
 WORKDIR /app
 COPY package.json package-lock.json ./

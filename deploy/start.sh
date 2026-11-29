@@ -102,6 +102,21 @@ if [ "${MUSIFY_WARP:-}" = "1" ]; then
   fi
 fi
 
+# The proof-of-origin token provider (bgutil, built into the image), on the
+# loopback only. Signed in, YouTube hands whole-file addresses only to players
+# that show such a token (Railway, 2026-11-29: with a signed-in session, visionOS
+# was skipped, the web clients were refused without one and the TV clients' files
+# stopped after a minute). yt-dlp asks it through POT_PROVIDER_URL. It is not
+# watched: if it stops, audio falls back to what works without tokens.
+pot_pid=""
+if [ -z "${POT_PROVIDER_URL:-}" ] && [ -f /opt/pot/build/main.js ]; then
+  # Quiet: its log prints the tokens it makes.
+  node /opt/pot/build/main.js --port 4416 >/dev/null 2>&1 &
+  pot_pid=$!
+  export POT_PROVIDER_URL="http://127.0.0.1:4416"
+  echo "PO tokens: bgutil on 127.0.0.1:4416." >&2
+fi
+
 PORT=4001 HOST=127.0.0.1 node /app/backend/src/index.js &
 express=$!
 if [ -n "$warp_proxy" ]; then
@@ -114,8 +129,10 @@ front=$!
 
 watched=("$express" "$front")
 if [ -n "$warp_pid" ]; then watched+=("$warp_pid"); fi
-trap 'kill "${watched[@]}" 2>/dev/null || true' TERM INT
+others=()
+if [ -n "$pot_pid" ]; then others+=("$pot_pid"); fi
+trap 'kill "${watched[@]}" "${others[@]}" 2>/dev/null || true' TERM INT
 wait -n "${watched[@]}"
 status=$?
-kill "${watched[@]}" 2>/dev/null || true
+kill "${watched[@]}" "${others[@]}" 2>/dev/null || true
 exit "$status"
