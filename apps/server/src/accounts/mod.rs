@@ -290,13 +290,12 @@ impl Accounts {
     }
 
     fn carry_over_express(&self, data_dir: &Path, avatars_dir: &Path) {
-        let username = self.owner_username.clone();
         let (data_dir, avatars_dir) = (data_dir.to_owned(), avatars_dir.to_owned());
         let outcome = self.db.run_now(move |c| {
             let Some(owner) = store::owner(c)? else {
                 return Ok(Ok(None));
             };
-            Ok(import::run(c, &data_dir, &avatars_dir, &owner, &username))
+            Ok(import::run(c, &data_dir, &avatars_dir, &owner))
         });
         match outcome {
             Ok(Ok(Some(imported))) => {

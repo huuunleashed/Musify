@@ -3,7 +3,8 @@
 //!
 //! The file is left where it is, as a backup. Accounts keep their ids and
 //! password hashes (scrypt, upgraded at the next sign-in). Plays and reads of
-//! the old admin account (`admin:<name>`) go to the owner. Rows that point at
+//! the old admin account (`admin:<name>`) go to the owner, whatever the name:
+//! Express had one admin, and the owner may since have been renamed. Rows that point at
 //! accounts that no longer exist, or whose address is already taken, are
 //! skipped and counted.
 
@@ -48,7 +49,6 @@ pub fn run(
     data_dir: &Path,
     avatars_dir: &Path,
     owner: &User,
-    old_admin_username: &str,
 ) -> Result<Option<Imported>, String> {
     let file = data_dir.join("admin-store.json");
     if !file.exists()
@@ -61,14 +61,8 @@ pub fn run(
     let raw = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
     let document: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let transaction = conn.transaction().map_err(|e| e.to_string())?;
-    let imported = import_document(
-        &transaction,
-        &document,
-        avatars_dir,
-        owner,
-        old_admin_username,
-    )
-    .map_err(|e| e.to_string())?;
+    let imported =
+        import_document(&transaction, &document, avatars_dir, owner).map_err(|e| e.to_string())?;
     store::set_meta(&transaction, DONE_KEY, &clock::iso(clock::now_ms()))
         .map_err(|e| e.to_string())?;
     transaction.commit().map_err(|e| e.to_string())?;
@@ -80,7 +74,6 @@ fn import_document(
     document: &Value,
     avatars_dir: &Path,
     owner: &User,
-    old_admin_username: &str,
 ) -> rusqlite::Result<Imported> {
     let mut imported = Imported::default();
     let empty = Vec::new();
@@ -90,9 +83,8 @@ fn import_document(
             .and_then(Value::as_array)
             .unwrap_or(&empty)
     };
-    let old_admin_id = format!("admin:{old_admin_username}");
     let resolve = |id: &str| {
-        if id == old_admin_id {
+        if id.starts_with("admin:") {
             Some(owner.id.clone())
         } else {
             model::is_safe_id(id).then(|| id.to_owned())
@@ -290,8 +282,9 @@ mod tests {
 
         let db = Db::in_memory();
         db.run_now(|c| {
-            let owner = store::ensure_owner(c, "admin", "owner-id", 1)?;
-            let first = run(c, &folder, &avatars, &owner, "admin").unwrap().unwrap();
+            // Renamed since Express: its plays were "admin:admin".
+            let owner = store::ensure_owner(c, "JacobHuynh", "owner-id", 1)?;
+            let first = run(c, &folder, &avatars, &owner).unwrap().unwrap();
             assert_eq!(
                 first,
                 Imported {
@@ -303,7 +296,7 @@ mod tests {
                     skipped: 4
                 }
             );
-            assert_eq!(run(c, &folder, &avatars, &owner, "admin").unwrap(), None);
+            assert_eq!(run(c, &folder, &avatars, &owner).unwrap(), None);
 
             let member = store::user(c, member_id)?.unwrap();
             assert_eq!(member.email.as_deref(), Some("lan@example.vn"));
