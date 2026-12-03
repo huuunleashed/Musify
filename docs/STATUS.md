@@ -520,3 +520,29 @@ Newest last. One entry per milestone or owner request.
   - Not verified: on a real iPhone (lock screen, app switch, a track change in the
     background, downloads); the speed-up on Railway under load; whether InnerTube
     refuses Railway now (the log says so on the first play).
+- 2026-12-03 — **Maintenance: songs stopping after 40 seconds.** The owner asked
+  for a read of the last days' logs. Four days (29/11–03/12), 698 server lines and
+  2460 requests:
+  - **Audio:** from 2 Dec 17:45 every song stopped at the end of its quick opening:
+    the CDN refused the yt-dlp address at the join (403), four lookups in a row,
+    then the download failed; 24 of the last 24 tracks, in two bursts (17:45–17:52
+    on 2 Dec, 07:31–07:33 on 3 Dec), all for browsers that take Opus. The first
+    failure came with a new YouTube player (21c1f4b5). An hour later, by hand in
+    the container, every way worked (cookie way, `web_music` and `visionos`
+    without cookies, Opus and AAC, open-ended and late ranges, with the server's
+    own yt-dlp cache), so the cause could not be pinned down. The server now keeps
+    three ways to ask yt-dlp and moves on from one that is refused or whose
+    address the CDN cuts off (`ways`, `order`, `AudioResolver::refused`), instead
+    of retrying the same way four times. `visionos` without cookies is first: no
+    token, 1.7 s against 3 s.
+  - **Cookies:** the session ended within an hour of the last deploy (29/11 16:54
+    on): yt-dlp wrote the signed-out cookies back and `web_creator` now answers
+    LOGIN_REQUIRED. The cookie way is now the last resort; re-export only if the
+    others are refused.
+  - **Fine:** no 5xx; 499s are searches the app cancelled; yt-dlp lookups 2.4–3.5 s
+    (p50 3.0); quick starts 150 ms (p50); InnerTube refused the server once (12-02
+    16:40, paused 10 minutes as designed); plays waited for a slot only behind the
+    failing retries (p90 2.3 s). The container slept and woke 19 times; the first
+    request after a wake takes 1–2 s.
+  - Start lines that are not warnings go to stdout, so Railway no longer shows them
+    as errors. DEPLOY.md has a "Reading the logs" section for the next pass.

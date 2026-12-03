@@ -101,14 +101,22 @@ Use a **throwaway** Google account, never your own: YouTube may flag it.
 
 The start script writes the variable to `/data/secrets/youtube-cookies.txt`, which
 yt-dlp keeps up to date, and starts the PO token provider that the image carries
-(bgutil, on `127.0.0.1:4416`, quiet because its log prints tokens). With cookies
-yt-dlp asks as `web_music,web_creator`: with a signed-in session it skips
-`visionos` (that client takes no cookies), `tv_samsung`'s files are refused after
-about a minute and the web clients have no plain addresses, while `web_music` and
-`web_creator` with a PO token are served to the end (checked on Railway,
-2026-11-29). `YTDLP_COOKIE_CLIENTS` overrides the clients. The Rust quick start
-cannot use cookies, so on a refusing host songs start through yt-dlp, in a few
-seconds instead of under one.
+(bgutil, on `127.0.0.1:4416`, quiet because its log prints tokens).
+
+The server keeps three ways of asking yt-dlp and tries them in order: `visionos`
+without cookies (no token needed, under two seconds), `web_music` without cookies
+but with a PO token, and `YTDLP_COOKIE_CLIENTS` (default `web_music,web_creator`)
+with the cookies. A way that YouTube refuses, or whose address the CDN cuts off,
+is set aside for 15 minutes and the next one is used; the log says so ("yt-dlp way
+set aside") and every lookup names its way. With a signed-in session yt-dlp skips
+`visionos` (that client takes no cookies), which is why the cookies go with the web
+clients. The Rust quick start cannot use cookies, so on a refusing host songs
+start through yt-dlp, in a few seconds instead of under one.
+
+YouTube can end the session behind the cookies: it did within an hour on
+2026-11-29, and yt-dlp wrote the signed-out cookies back to the file. The start
+log then says "not a signed-in session". Export again (above) only if the other
+ways are being refused too.
 
 ### The owner's password
 
@@ -208,9 +216,9 @@ Environment variables on the service. The image's defaults are in the `Dockerfil
 | `MUSIFY_WARP` | unset | `1` routes the server's outbound HTTPS and yt-dlp through Cloudflare WARP. |
 | `MUSIFY_WARP_ENDPOINT`, `MUSIFY_WARP_MTU` | `162.159.192.1:2408`, `1280` | The WARP server to dial (IPv4, since many hosts have no IPv6 out) and the tunnel's packet size. |
 | `MUSIFY_WARP_DEBUG` | unset | `1` logs wireproxy's own messages, handshakes included. |
-| `YTDLP_PLAYER_CLIENTS` | `visionos` | The YouTube client yt-dlp asks as. With Deno present yt-dlp would choose the TV client, whose addresses refuse about half of all requests past the start of a file. |
+| `YTDLP_PLAYER_CLIENTS` | `visionos` | The YouTube client of the first way to ask yt-dlp (without cookies). With Deno present yt-dlp would choose the TV client, whose addresses refuse about half of all requests past the start of a file. |
 | `YTDLP_COOKIES_TXT` | unset | A Netscape `cookies.txt`, as text. Written to `/data/secrets` and used by yt-dlp. |
-| `YTDLP_COOKIE_CLIENTS` | `web_music,web_creator` | The YouTube clients to ask as while cookies are in use. They need the PO token provider; yt-dlp's own choice with cookies gets addresses the CDN refuses part-way. |
+| `YTDLP_COOKIE_CLIENTS` | `web_music,web_creator` | The YouTube clients of the last way, the one that sends the cookies. They need the PO token provider; yt-dlp's own choice with cookies gets addresses the CDN refuses part-way. |
 | `YTDLP_COOKIES`, `YTDLP_PROXY`, `POT_PROVIDER_URL` | unset | Passed to yt-dlp when YouTube refuses the server. `YTDLP_COOKIES` is a file path and is set for you from `YTDLP_COOKIES_TXT`; `YTDLP_PROXY` is set for you when WARP is on; `POT_PROVIDER_URL` is set for you to the provider in the image (set it yourself to use another). |
 | `SMTP_USER`, `SMTP_PASS` | unset | The mailbox that sends password reset codes. Without both the app does not offer password reset. For Gmail, an app password. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_FROM` | `smtp.gmail.com`, `465`, TLS from the start on 465, `Musify <SMTP_USER>` | The rest of the mail settings. `SMTP_SECURE=false` uses STARTTLS. |
@@ -244,6 +252,32 @@ node -e "new (require('node:sqlite').DatabaseSync)('/data/musify.db').exec(\"VAC
 and copy the file together with its `-wal` file. The audio
 cache and the other folders can be thrown away.
 
+## Reading the logs
+
+A few days of the server's log, and of the requests it answered, as JSON lines (at
+most 5000 lines a call; more is refused as "Invalid input"):
+
+```powershell
+railway logs --service musify --deployment --since 5d --lines 5000 --json > deploy.jsonl
+railway logs --service musify --http --since 5d --lines 5000 --json > http.jsonl
+```
+
+What to look for, most telling first:
+
+- `audio download failed` and `cdn refused the whole-file address`: songs that
+  stopped part-way. A run of them is YouTube changing something; see which way the
+  lookups took (`yt-dlp lookup ... way=`) and whether one was set aside.
+- `yt-dlp was refused` (YouTube's reason) and `innertube refuses this server`.
+- `yt-dlp lookup` lines: `ms` is the lookup itself (about 2–3 s), `queued_ms` the
+  wait for a slot; plays (`now=true`) waiting often means `YTDLP_CONCURRENCY` is low.
+- The start lines: whether the cookies are still a signed-in session.
+- In the requests: any 5xx. A 499 is the app cancelling its own request (a search
+  overtaken by the next keystroke), and "connection refused" upstream errors are
+  the proxy waiting for a sleeping container to start.
+
+Lines the start script writes to stderr show as errors on Railway; it keeps
+stderr for warnings.
+
 ## Limits
 
 - **Cost.** Railway's Hobby plan includes $5 of use a month; this service adds a
@@ -256,10 +290,13 @@ cache and the other folders can be thrown away.
   one instance. More would need Postgres.
 - **YouTube checks Railway's address for bots.** Seen on 2026-11-28 and again on
   2026-11-29 once a second listener joined: both the quick start and yt-dlp get
-  "Sign in to confirm you're not a bot". What gets past it now: a signed-in
-  cookie export (`YTDLP_COOKIES_TXT`, above) and PO tokens from the provider in
-  the image, with the `web_music`/`web_creator` clients. If YouTube changes the
-  rule again, the log says so ("yt-dlp was refused" with YouTube's reason). WARP gets past the refusal from a home connection, but
+  "Sign in to confirm you're not a bot". It comes and goes: on 2026-12-03
+  `visionos` and `web_music` both worked without cookies. What gets past it when
+  it is on: a signed-in cookie export (`YTDLP_COOKIES_TXT`, above) and PO tokens
+  from the provider in the image, with the `web_music`/`web_creator` clients. The
+  server moves between these by itself (the three ways, above). If YouTube changes
+  the rule again, the log says so ("yt-dlp was refused" with YouTube's reason, and
+  "yt-dlp way set aside"). WARP gets past the refusal from a home connection, but
   from Railway Cloudflare answers the tunnel's handshake and then carries no data
   (tried packet sizes 1100, 1200 and 1280 and ports 2408 and 4500). Other ways,
   should the cookies and tokens stop working: run the server where YouTube accepts

@@ -30,17 +30,16 @@ if [ -n "${YTDLP_COOKIES_TXT:-}" ]; then
     printf '%s' "$digest" >"$cookie_file.source"
   fi
   export YTDLP_COOKIES="$cookie_file"
-  # Which players to ask as. With a signed-in session yt-dlp skips visionOS (it
-  # takes no cookies); tv_samsung's files stop after a minute and the web
-  # clients have no plain addresses. web_music and web_creator, with a PO token
-  # (below), were served to the end (Railway, 2026-11-29). YTDLP_COOKIE_CLIENTS
-  # overrides it.
-  export YTDLP_PLAYER_CLIENTS="${YTDLP_COOKIE_CLIENTS:-web_music,web_creator}"
+  # The server asks with the cookies only when its other ways fail, and then as
+  # YTDLP_COOKIE_CLIENTS (default web_music,web_creator: with a signed-in session
+  # yt-dlp skips visionOS, which takes no cookies). See `ways` in resolver.rs.
   # Only a signed-in session gets past YouTube's bot check. An export taken
   # before signing in, or from the wrong place, lacks these and is no help
-  # (2026-11-29: the live cookies had only the third-party copies).
+  # (2026-11-29: the live cookies had only the third-party copies). YouTube can
+  # also end the session: it did within an hour on 2026-11-29, and yt-dlp wrote
+  # the signed-out cookies back.
   if grep -qE $'\t(SID|__Secure-1PSID|LOGIN_INFO)\t' "$cookie_file"; then
-    echo "YouTube cookies: in use." >&2
+    echo "YouTube cookies: in use."
   else
     echo "YouTube cookies: in use, but not a signed-in session (no SID, __Secure-1PSID or LOGIN_INFO). Export them again while signed in to YouTube." >&2
   fi
@@ -82,7 +81,7 @@ EOF
   local trace=""
   for _ in $(seq 1 3); do
     if trace=$(curl -fsS -m 10 -x http://127.0.0.1:40080 https://www.cloudflare.com/cdn-cgi/trace 2>&1); then
-      echo "WARP: $(printf '%s\n' "$trace" | grep -E '^(warp|colo)=' | tr '\n' ' ')" >&2
+      echo "WARP: $(printf '%s\n' "$trace" | grep -E '^(warp|colo)=' | tr '\n' ' ')"
       warp_proxy="http://127.0.0.1:40080"
       return 0
     fi
@@ -95,7 +94,7 @@ EOF
 }
 if [ "${MUSIFY_WARP:-}" = "1" ]; then
   if start_warp; then
-    echo "WARP: outbound traffic goes through Cloudflare WARP." >&2
+    echo "WARP: outbound traffic goes through Cloudflare WARP."
   else
     echo "WARP could not start; going out directly." >&2
   fi
@@ -113,7 +112,7 @@ if [ -z "${POT_PROVIDER_URL:-}" ] && [ -f /opt/pot/build/main.js ]; then
   node /opt/pot/build/main.js --port 4416 >/dev/null 2>&1 &
   pot_pid=$!
   export POT_PROVIDER_URL="http://127.0.0.1:4416"
-  echo "PO tokens: bgutil on 127.0.0.1:4416." >&2
+  echo "PO tokens: bgutil on 127.0.0.1:4416."
 fi
 
 PORT=4001 HOST=127.0.0.1 node /app/backend/src/index.js &

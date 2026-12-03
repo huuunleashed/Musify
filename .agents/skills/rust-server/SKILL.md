@@ -32,7 +32,7 @@ browser ──► Rust (MUSIFY_PORT, default 4000) ──► native routes
 | `AUDIO_CACHE_MAX_MB` | `4096` | Audio kept on disk; the least recently played tracks go first. The container sets 3000. |
 | `YTDLP_CONCURRENCY` | `4` | yt-dlp lookups at once, 1 to 16. Work ahead may hold half (`stream/priority.rs`). |
 | `YTDLP_PATH` | first `yt-dlp` on `PATH` | The yt-dlp binary. **Needed**: without it most tracks stop after their first minute. |
-| `YTDLP_COOKIES`, `YTDLP_PROXY`, `YTDLP_PLAYER_CLIENTS`, `POT_PROVIDER_URL` | unset | Passed to yt-dlp when YouTube starts refusing the server. The container sets `YTDLP_PLAYER_CLIENTS=visionos`: with Deno installed yt-dlp picks the TV client, whose addresses refuse about half of all ranged requests past the start of a file (measured), which breaks the whole-file continuation. |
+| `YTDLP_COOKIES`, `YTDLP_PROXY`, `YTDLP_PLAYER_CLIENTS`, `YTDLP_COOKIE_CLIENTS`, `POT_PROVIDER_URL` | unset | Passed to yt-dlp when YouTube starts refusing the server; together they make the ways to ask (see the audio notes below). The container sets `YTDLP_PLAYER_CLIENTS=visionos`: with Deno installed yt-dlp picks the TV client, whose addresses refuse about half of all ranged requests past the start of a file (measured), which breaks the whole-file continuation. |
 | `HTTPS_PROXY`, `NO_PROXY` | unset | Honoured by every reqwest client here and by rustypipe (system proxies are on by default; keep it that way, never call `no_proxy()`). The container points them at Cloudflare WARP when `MUSIFY_WARP=1`, so resolving and downloading a track share one address. |
 | `MUSIFY_TRUSTED_PROXIES` | `0` | Proxies in front of the server. Rate limits take the client address from that many entries from the end of `X-Forwarded-For`; at 0 the header is ignored. |
 | `CORS_ORIGIN` | unset | Extra origins allowed with credentials, comma-separated. Localhost and the Capacitor schemes are always allowed. |
@@ -173,6 +173,14 @@ Measured on 2026-11-28; YouTube changes this side often, so measure again
 - Do not force a yt-dlp player client unless you have to. Express forced
   `web_embedded`, which failed here and fell back to a muxed video file five
   times the size.
+- **Three ways to ask yt-dlp, with failover** (`ways` and `order` in
+  `resolver.rs`): `YTDLP_PLAYER_CLIENTS` without cookies, `web_music` without
+  cookies (with a token provider), then `YTDLP_COOKIE_CLIENTS` with the cookies.
+  A way YouTube refuses, or whose address the CDN refuses (the stream calls
+  `AudioResolver::refused`), is set aside for 15 minutes. Why: on 2026-12-02 and
+  -03 every song stopped after its quick opening, the CDN refusing the cookie
+  way's addresses at the join four times in a row, while by hand an hour later
+  every way worked. One way retried is the same failure four times.
 - **With signed-in cookies, ask as `web_music,web_creator` with PO tokens**
   (`deploy/start.sh`; the image runs bgutil on 127.0.0.1:4416). A signed-in
   session makes yt-dlp skip `visionos` (it takes no cookies), the web clients are

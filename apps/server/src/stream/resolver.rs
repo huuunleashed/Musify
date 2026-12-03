@@ -54,6 +54,8 @@ pub struct ResolvedAudio {
     /// How much of the file the CDN is known to serve from this address,
     /// counted from the start; `None` when it serves all of it.
     pub covers: Option<u64>,
+    /// Which of the resolver's ways found it, so a refusal can be traced back.
+    pub way: Option<usize>,
 }
 
 /// Addresses from the InnerTube player (iOS client) come without a PO token,
@@ -113,6 +115,10 @@ pub trait AudioResolver: Send + Sync + 'static {
         itag: Option<u32>,
         urgency: &Urgency,
     ) -> impl Future<Output = Result<ResolvedAudio, ResolveError>> + Send;
+
+    /// The CDN refused an address this resolver gave: the way it was found
+    /// has stopped working for now.
+    fn refused(&self, _audio: &ResolvedAudio) {}
 }
 
 const UNPLAYABLE: &str = "Bài này không phát được trên YouTube (đã gỡ, riêng tư hoặc bị giới hạn).";
@@ -277,10 +283,78 @@ async fn resolve_with_innertube(
         headers: Vec::new(),
         itag: stream.map(|stream| stream.itag),
         covers: Some(quick_reach(chosen.bitrate)),
+        way: None,
     })
 }
 
 // --- yt-dlp ---------------------------------------------------------------------
+
+/// One way of asking yt-dlp: which YouTube players to pose as, and whether
+/// to send the cookies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Way {
+    /// `None` leaves the choice to yt-dlp.
+    pub clients: Option<String>,
+    pub cookies: bool,
+}
+
+impl Way {
+    pub fn label(&self) -> String {
+        let clients = self.clients.as_deref().unwrap_or("yt-dlp's choice");
+        if self.cookies {
+            format!("{clients} with cookies")
+        } else {
+            clients.to_owned()
+        }
+    }
+}
+
+/// The ways to try, in order. What YouTube lets through changes by the week
+/// and differs by address, so the server keeps several and moves on from one
+/// that stops working:
+///
+/// 1. the operator's clients (`YTDLP_PLAYER_CLIENTS`; the image sets visionOS,
+///    which needs no token and answers in under two seconds), no cookies;
+/// 2. with a PO token provider, `web_music`, no cookies: its addresses carry a
+///    token, and it was served to the end when visionOS was not;
+/// 3. with cookies, `YTDLP_COOKIE_CLIENTS` (default `web_music,web_creator`)
+///    with them: the only way past a bot check, while the session lasts.
+pub fn ways(
+    player_clients: Option<String>,
+    cookie_clients: Option<String>,
+    cookies: bool,
+    tokens: bool,
+) -> Vec<Way> {
+    let mut ways = vec![Way {
+        clients: player_clients,
+        cookies: false,
+    }];
+    let candidates = [
+        (tokens, Some("web_music".to_owned()), false),
+        (
+            cookies,
+            Some(cookie_clients.unwrap_or_else(|| "web_music,web_creator".to_owned())),
+            true,
+        ),
+    ];
+    for (wanted, clients, cookies) in candidates {
+        let way = Way { clients, cookies };
+        if wanted && !ways.contains(&way) {
+            ways.push(way);
+        }
+    }
+    ways
+}
+
+/// The order to try the ways in: those not set aside first, then the first
+/// set-aside one, once, in case it has recovered.
+pub fn order(set_aside: &[bool]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..set_aside.len()).filter(|&at| !set_aside[at]).collect();
+    if let Some(first) = (0..set_aside.len()).find(|&at| set_aside[at]) {
+        order.push(first);
+    }
+    order
+}
 
 /// Where yt-dlp is, and the options the operator set for it.
 #[derive(Debug, Clone)]
@@ -290,8 +364,7 @@ pub struct YtDlp {
     cookies: Option<PathBuf>,
     proxy: Option<String>,
     pot_provider: Option<String>,
-    /// `YTDLP_PLAYER_CLIENTS`: forces the player clients; by default yt-dlp chooses.
-    player_clients: Option<String>,
+    ways: Vec<Way>,
 }
 
 /// The first of `names` found in a directory of `path`.
@@ -324,15 +397,23 @@ impl YtDlp {
                     Path::is_file,
                 )
             })?;
+        let cookies = value("YTDLP_COOKIES")
+            .map(PathBuf::from)
+            .filter(|path| path.is_file());
+        let pot_provider = value("POT_PROVIDER_URL");
+        let ways = ways(
+            value("YTDLP_PLAYER_CLIENTS"),
+            value("YTDLP_COOKIE_CLIENTS"),
+            cookies.is_some(),
+            pot_provider.is_some(),
+        );
         Some(Self {
             bin,
             cache_dir,
-            cookies: value("YTDLP_COOKIES")
-                .map(PathBuf::from)
-                .filter(|path| path.is_file()),
+            cookies,
             proxy: value("YTDLP_PROXY"),
-            pot_provider: value("POT_PROVIDER_URL"),
-            player_clients: value("YTDLP_PLAYER_CLIENTS"),
+            pot_provider,
+            ways,
         })
     }
 
@@ -361,6 +442,7 @@ impl YtDlp {
         quality: Quality,
         container: Container,
         itag: Option<u32>,
+        way: &Way,
     ) -> Vec<OsString> {
         let mut args: Vec<OsString> = [
             "--no-config",
@@ -374,7 +456,7 @@ impl YtDlp {
         .map(OsString::from)
         .to_vec();
         args.push(self.cache_dir.clone().into());
-        if let Some(clients) = &self.player_clients {
+        if let Some(clients) = &way.clients {
             args.push("--extractor-args".into());
             args.push(format!("youtube:player_client={clients}").into());
         }
@@ -382,7 +464,7 @@ impl YtDlp {
             args.push("--extractor-args".into());
             args.push(format!("youtubepot-bgutilhttp:base_url={base}").into());
         }
-        if let Some(cookies) = &self.cookies {
+        if let Some(cookies) = self.cookies.as_ref().filter(|_| way.cookies) {
             args.push("--cookies".into());
             args.push(cookies.clone().into());
         }
@@ -419,9 +501,10 @@ impl YtDlp {
         quality: Quality,
         container: Container,
         itag: Option<u32>,
+        way: &Way,
     ) -> Result<ResolvedAudio, ResolveError> {
         let run = Command::new(&self.bin)
-            .args(self.arguments(id, quality, container, itag))
+            .args(self.arguments(id, quality, container, itag, way))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -444,7 +527,7 @@ impl YtDlp {
         // YouTube's own words, so the log says why (a bot check, a removed video)
         // and not only the message the listener sees.
         if let Some(reason) = error_line(&stderr) {
-            tracing::warn!(id, %reason, "yt-dlp was refused");
+            tracing::warn!(id, way = %way.label(), %reason, "yt-dlp was refused");
         }
         Err(explain_stderr(&stderr))
     }
@@ -493,6 +576,7 @@ pub fn parse_output(stdout: &str) -> Option<ResolvedAudio> {
         // A format id is the itag, sometimes with a suffix ("251-drc", "140-0").
         itag: field(5).and_then(|raw| raw.parse().ok()),
         covers: None,
+        way: None,
     })
 }
 
@@ -536,11 +620,16 @@ pub fn explain_stderr(stderr: &str) -> ResolveError {
 
 // --- Both, in order ---------------------------------------------------------------
 
+/// How long a way that stopped working is set aside.
+const WAY_PAUSE: Duration = Duration::from_secs(15 * 60);
+
 pub struct Resolvers {
     innertube: RustyPipe,
     quick_pause: Pause,
     ytdlp: Option<YtDlp>,
     ytdlp_slots: Slots,
+    /// One per way of asking yt-dlp, in the same order.
+    way_pauses: Vec<Pause>,
 }
 
 impl Resolvers {
@@ -558,6 +647,7 @@ impl Resolvers {
             Some(found) => tracing::info!(
                 bin = %found.bin.display(),
                 at_once = slots.size(),
+                ways = %found.ways.iter().map(Way::label).collect::<Vec<_>>().join("; "),
                 "yt-dlp found"
             ),
             None => tracing::warn!(
@@ -565,12 +655,32 @@ impl Resolvers {
                  Install it or set YTDLP_PATH."
             ),
         }
+        let way_pauses = ytdlp.as_ref().map_or(0, |found| found.ways.len()).max(1);
         Ok(Self {
             innertube,
             quick_pause: Pause::new(QUICK_PAUSE),
             ytdlp,
             ytdlp_slots: slots,
+            way_pauses: (0..way_pauses).map(|_| Pause::new(WAY_PAUSE)).collect(),
         })
+    }
+
+    /// Sets a way aside, saying so once.
+    fn set_aside(&self, at: usize, why: &str) {
+        let Some(way) = self.ytdlp.as_ref().and_then(|found| found.ways.get(at)) else {
+            return;
+        };
+        if let Some(pause) = self.way_pauses.get(at)
+            && pause.start(Instant::now())
+            && self.way_pauses.len() > 1
+        {
+            tracing::info!(
+                way = %way.label(),
+                why,
+                minutes = WAY_PAUSE.as_secs() / 60,
+                "yt-dlp way set aside"
+            );
+        }
     }
 }
 
@@ -627,18 +737,47 @@ impl AudioResolver for Resolvers {
             .take(urgency)
             .await
             .map_err(|_| ResolveError::Temporary(UNREACHABLE.into()))?;
-        let started = Instant::now();
-        let result = ytdlp.resolve(id, quality, container, itag).await;
-        // The figures that say whether there are slots enough.
-        tracing::info!(
-            id,
-            now = urgency.is_now(),
-            queued_ms = started.duration_since(asked).as_millis(),
-            ms = started.elapsed().as_millis(),
-            ok = result.is_ok(),
-            "yt-dlp lookup"
-        );
-        result
+        let now = Instant::now();
+        let set_aside: Vec<bool> = self.way_pauses.iter().map(|p| p.paused(now)).collect();
+        let mut last = ResolveError::Temporary(BLOCKED.into());
+        for at in order(&set_aside) {
+            let Some(way) = ytdlp.ways.get(at) else {
+                continue;
+            };
+            let started = Instant::now();
+            let result = ytdlp.resolve(id, quality, container, itag, way).await;
+            // The figures that say whether there are slots enough, and which
+            // ways work.
+            tracing::info!(
+                id,
+                now = urgency.is_now(),
+                way = %way.label(),
+                queued_ms = started.duration_since(asked).as_millis(),
+                ms = started.elapsed().as_millis(),
+                ok = result.is_ok(),
+                "yt-dlp lookup"
+            );
+            match result {
+                Ok(mut audio) => {
+                    audio.way = Some(at);
+                    return Ok(audio);
+                }
+                // The video, or yt-dlp itself: another way would fare no better.
+                Err(error @ ResolveError::Unplayable(_)) => return Err(error),
+                Err(error) if error.message() == UNREACHABLE => return Err(error),
+                Err(error) => {
+                    self.set_aside(at, "refused by YouTube");
+                    last = error;
+                }
+            }
+        }
+        Err(last)
+    }
+
+    fn refused(&self, audio: &ResolvedAudio) {
+        if let Some(at) = audio.way {
+            self.set_aside(at, "its address was refused by the CDN");
+        }
     }
 }
 
@@ -697,22 +836,78 @@ mod tests {
         args[at + 1].to_string_lossy().into_owned()
     }
 
-    #[test]
-    fn asks_ytdlp_for_the_same_encoding_first_when_one_is_named() {
-        let ytdlp = YtDlp {
+    fn ytdlp(cookies: Option<&str>) -> YtDlp {
+        YtDlp {
             bin: PathBuf::from("yt-dlp"),
             cache_dir: PathBuf::from("cache"),
-            cookies: None,
+            cookies: cookies.map(PathBuf::from),
             proxy: None,
             pot_provider: None,
-            player_clients: None,
-        };
+            ways: Vec::new(),
+        }
+    }
+
+    const ANY_WAY: Way = Way {
+        clients: None,
+        cookies: false,
+    };
+
+    #[test]
+    fn asks_ytdlp_for_the_same_encoding_first_when_one_is_named() {
+        let ytdlp = ytdlp(None);
         let usual = YtDlp::format_selector(Quality::Best, Container::Any);
-        let plain = ytdlp.arguments("abc", Quality::Best, Container::Any, None);
+        let plain = ytdlp.arguments("abc", Quality::Best, Container::Any, None, &ANY_WAY);
         assert_eq!(selector_of(&plain), usual);
-        let exact = ytdlp.arguments("abc", Quality::Best, Container::Any, Some(251));
+        let exact = ytdlp.arguments("abc", Quality::Best, Container::Any, Some(251), &ANY_WAY);
         assert_eq!(selector_of(&exact), format!("251/{usual}"));
         assert!(exact.iter().any(|arg| arg == "%(format_id)s"));
+    }
+
+    #[test]
+    fn a_way_says_which_players_and_whether_the_cookies_go() {
+        let ytdlp = ytdlp(Some("cookies.txt"));
+        let with = Way {
+            clients: Some("web_music".into()),
+            cookies: true,
+        };
+        let args = ytdlp.arguments("abc", Quality::Best, Container::Any, None, &with);
+        assert!(
+            args.iter()
+                .any(|arg| arg == "youtube:player_client=web_music")
+        );
+        assert!(args.iter().any(|arg| arg == "cookies.txt"));
+        let without = ytdlp.arguments("abc", Quality::Best, Container::Any, None, &ANY_WAY);
+        assert!(!without.iter().any(|arg| arg == "--cookies"));
+        assert!(!without.iter().any(|arg| arg == "--extractor-args"));
+    }
+
+    #[test]
+    fn keeps_several_ways_to_ask() {
+        let all = ways(Some("visionos".into()), None, true, true);
+        let labels: Vec<String> = all.iter().map(Way::label).collect();
+        assert_eq!(
+            labels,
+            [
+                "visionos",
+                "web_music",
+                "web_music,web_creator with cookies"
+            ]
+        );
+        // Locally: no cookies, no token provider, yt-dlp's own choice.
+        assert_eq!(ways(None, None, false, false), [ANY_WAY]);
+        // The operator's clients already being web_music adds nothing.
+        assert_eq!(ways(Some("web_music".into()), None, false, true).len(), 1);
+        let chosen = ways(None, Some("tv".into()), true, false);
+        assert_eq!(chosen[1].label(), "tv with cookies");
+    }
+
+    #[test]
+    fn tries_the_ways_not_set_aside_then_one_that_was() {
+        assert_eq!(order(&[false, false, false]), [0, 1, 2]);
+        assert_eq!(order(&[true, false, false]), [1, 2, 0]);
+        assert_eq!(order(&[true, true, false]), [2, 0]);
+        assert_eq!(order(&[true, true, true]), [0]);
+        assert_eq!(order(&[false]), [0]);
     }
 
     #[test]

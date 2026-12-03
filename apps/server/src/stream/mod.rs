@@ -393,6 +393,8 @@ impl<R: AudioResolver> Source<R> {
                     // Worth seeing in production: it is how a client whose
                     // addresses need a PO token shows up (songs stop mid-way).
                     tracing::warn!(id = self.id, offset, "cdn refused the whole-file address");
+                    // The next lookup goes another way.
+                    self.resolver.refused(&whole);
                     *self.whole.lock().await = Lookup::NotAsked;
                 }
                 Answer::Unreachable => return Err(cdn_unreachable(true)),
@@ -775,6 +777,7 @@ mod tests {
             headers: Vec::new(),
             itag: Some(itag),
             covers,
+            way: Some(0),
         }
     }
 
@@ -791,6 +794,8 @@ mod tests {
         whole: StdMutex<VecDeque<Result<ResolvedAudio, ResolveError>>>,
         /// The itag each whole-file lookup asked for.
         asked: StdMutex<Vec<Option<u32>>>,
+        /// The addresses the CDN refused, as reported back.
+        refused: StdMutex<Vec<Option<usize>>>,
     }
 
     impl Scripted {
@@ -802,6 +807,7 @@ mod tests {
                 quick,
                 whole: StdMutex::new(whole.into()),
                 asked: StdMutex::new(Vec::new()),
+                refused: StdMutex::new(Vec::new()),
             })
         }
     }
@@ -831,6 +837,10 @@ mod tests {
             } else {
                 answers.front().cloned().unwrap()
             }
+        }
+
+        fn refused(&self, audio: &ResolvedAudio) {
+            self.refused.lock().unwrap().push(audio.way);
         }
     }
 
@@ -1002,6 +1012,8 @@ mod tests {
         let opened = source(resolver.clone(), no_memory()).open(0).await.unwrap();
         assert_eq!(drain(opened.body).await.0, track());
         assert_eq!(resolver.asked.lock().unwrap().len(), 2);
+        // Told, so the next lookup can go another way.
+        assert_eq!(*resolver.refused.lock().unwrap(), [Some(0)]);
     }
 
     #[tokio::test]
