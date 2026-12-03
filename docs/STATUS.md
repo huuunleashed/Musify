@@ -546,3 +546,9 @@ Newest last. One entry per milestone or owner request.
     request after a wake takes 1–2 s.
   - Start lines that are not warnings go to stdout, so Railway no longer shows them
     as errors. DEPLOY.md has a "Reading the logs" section for the next pass.
+  - Verified live (deployment 628e7d16): the server lists its ways (visionos;
+    web_music; web_music,web_creator with cookies); three songs that failed on 3 Dec,
+    asked the first way exactly as the server asks, resolved in 1.4–4 s and were
+    served from the join and at 90 %. Not verified: a failover happening in
+    production (it needs YouTube to refuse a way); the log will show "yt-dlp way set
+    aside" when it does.
