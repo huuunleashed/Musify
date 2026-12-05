@@ -13,6 +13,7 @@ import { mostPlayed } from '@/library/stats';
 import { usePlayStats } from '@/library/statsStore';
 import { useLibrary } from '@/library/store';
 import { buildTaste, describeTaste } from '@/library/taste';
+import { useSnapshot } from '@/lib/useSnapshot';
 import { Shelf, TrackCard } from '@/tracks/Shelf';
 import { MixShelf, MoodShelf, NewReleasesShelf, WeekSummary } from './HomeExtras';
 import { greeting, mixCards } from './mixes';
@@ -111,12 +112,15 @@ export default function HomePage() {
   // Recency is judged from when the page opened; it need not tick while it is open.
   const [openedAt] = useState(Date.now);
   const [season] = useState(() => concludeSeason(new Date()));
-  const taste = useMemo(
+  const liveTaste = useMemo(
     () => buildTaste(history, favorites, openedAt),
     [history, favorites, openedAt],
   );
-  // Each refresh asks for a different mix of the same taste.
+  // Each refresh asks for a different mix, and of the taste as it is by then.
+  // Until then the shelf keeps the taste it opened with: a play changes the
+  // taste, and the shelf being remade would lose the listener's place in it.
   const [mix, setMix] = useState(0);
+  const taste = useSnapshot(liveTaste, String(mix));
   const personal = useQuery({
     queryKey: ['personal', taste?.signature, mix],
     queryFn: ({ signal }) =>

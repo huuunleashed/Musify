@@ -181,6 +181,15 @@ Measured on 2026-11-28; YouTube changes this side often, so measure again
   -03 every song stopped after its quick opening, the CDN refusing the cookie
   way's addresses at the join four times in a row, while by hand an hour later
   every way worked. One way retried is the same failure four times.
+- **A failover answer must fit** (`ResolvedAudio::fits`): audio only, and the
+  encoding (`itag`) the quick opening began. Otherwise the next way is asked and
+  the poor answer kept only as a last resort; a way that offers only a video file
+  is set aside. On 2026-12-05 `visionos` was bot-checked, `web_music` without
+  cookies got no PO token (bgutil: "BotGuard challenges could not be obtained")
+  and offered only format 18, a 360p video; the server took it, the join with the
+  Opus opening was refused as a different file, and songs stopped after a few
+  seconds. The cookie way, signed out, still had every audio format.
+- In the container there is no Python; read yt-dlp's format table with `-F`.
 - **With signed-in cookies, ask as `web_music,web_creator` with PO tokens**
   (`deploy/start.sh`; the image runs bgutil on 127.0.0.1:4416). A signed-in
   session makes yt-dlp skip `visionos` (it takes no cookies), the web clients are

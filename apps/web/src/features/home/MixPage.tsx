@@ -6,7 +6,9 @@ import { fetchPersonalized, fetchRecommendations, type Track } from '@/lib/api';
 import { usePlayStats } from '@/library/statsStore';
 import { useLibrary } from '@/library/store';
 import { buildTaste } from '@/library/taste';
+import { useSnapshot } from '@/lib/useSnapshot';
 import { CollectionView } from '@/tracks/CollectionView';
+import { keepMix, keptMix } from './mixMemory';
 import { mixCards } from './mixes';
 
 const MIX_LENGTH = 40;
@@ -17,13 +19,18 @@ const unique = (tracks: readonly Track[]) => {
   return tracks.filter((track) => !seen.has(track.id) && seen.add(track.id));
 };
 
-/** A mix Musify made: some are the listener's own tracks, some ask the server for more. */
+/**
+ * A mix Musify made: some are the listener's own tracks, some ask the server
+ * for more. A mix is made once a day and then kept: it is built from what the
+ * listener plays, and playing from it must not remake it under them.
+ */
 export default function MixPage() {
   const { id = '' } = useParams();
   const history = useLibrary((state) => state.history);
   const favorites = useLibrary((state) => state.favorites);
   const stats = usePlayStats((state) => state.stats);
   const [now] = useState(Date.now);
+  const day = Math.floor(now / DAY);
   const taste = useMemo(() => buildTaste(history, favorites, now), [history, favorites, now]);
   const seeds = useMemo(
     () =>
@@ -32,37 +39,49 @@ export default function MixPage() {
         : [],
     [history, taste],
   );
-  const card = useMemo(
+  const live = useMemo(
     () => mixCards(favorites, stats, seeds, now).find((item) => item.id === id) ?? null,
     [favorites, stats, seeds, now, id],
   );
+  // Plays change the counts the local mixes are made from, and could even drop
+  // an artist from the top two: the page keeps the mix it opened with.
+  const card = useSnapshot(live, id);
+
+  const make = async (signal: AbortSignal): Promise<Track[]> => {
+    if (card?.kind === 'discover' && taste) {
+      const answer = await fetchPersonalized(
+        {
+          seeds: taste.seeds,
+          artists: taste.artists,
+          genres: taste.genres,
+          exclude: taste.exclude,
+          limit: MIX_LENGTH,
+          shuffleSeed: day,
+        },
+        signal,
+      );
+      return answer.results;
+    }
+    if (card?.kind === 'artist' && card.tracks[0]) {
+      const radio = await fetchRecommendations(card.tracks[0].id, MIX_LENGTH, signal);
+      // The artist's own favourites lead, then the radio, mixed in.
+      return unique([...card.tracks.slice(0, 8), ...radio.results]);
+    }
+    return card?.tracks ?? [];
+  };
 
   const remote = useQuery({
-    queryKey: ['mix', id, taste?.signature, Math.floor(now / DAY)],
+    // Not the taste: a play changes it, and the mix would be fetched again.
+    queryKey: ['mix', id, day],
     queryFn: async ({ signal }): Promise<Track[]> => {
-      if (card?.kind === 'discover' && taste) {
-        const answer = await fetchPersonalized(
-          {
-            seeds: taste.seeds,
-            artists: taste.artists,
-            genres: taste.genres,
-            exclude: taste.exclude,
-            limit: MIX_LENGTH,
-            shuffleSeed: Math.floor(now / DAY),
-          },
-          signal,
-        );
-        return answer.results;
-      }
-      if (card?.kind === 'artist' && card.tracks[0]) {
-        const radio = await fetchRecommendations(card.tracks[0].id, MIX_LENGTH, signal);
-        // The artist's own favourites lead, then the radio, mixed in.
-        return unique([...card.tracks.slice(0, 8), ...radio.results]);
-      }
-      return card?.tracks ?? [];
+      const kept = keptMix(id, day);
+      if (kept) return kept;
+      const made = await make(signal);
+      keepMix(id, day, made);
+      return made;
     },
     enabled: card !== null && (card.kind === 'discover' || card.kind === 'artist'),
-    staleTime: 60 * 60 * 1000,
+    staleTime: Infinity,
   });
 
   if (!card) {

@@ -778,6 +778,7 @@ mod tests {
             itag: Some(itag),
             covers,
             way: Some(0),
+            video: false,
         }
     }
 

@@ -552,3 +552,28 @@ Newest last. One entry per milestone or owner request.
     served from the join and at 90 %. Not verified: a failover happening in
     production (it needs YouTube to refuse a way); the log will show "yt-dlp way set
     aside" when it does.
+- 2026-12-05 — **Songs stopping after a few seconds; mixes remade on play.** The
+  owner's report, both fixed.
+  - **Audio:** when YouTube bot-checked `visionos` (3 Dec 10:11, 5 Dec 09:19), the
+    failover went to `web_music` without cookies, whose PO token could not be made
+    (bgutil got no BotGuard challenge), so it offered only format 18, a 360p video.
+    The server took that as the last resort, the join with the Opus opening was
+    refused as a different file ("Nguồn âm thanh đổi giữa chừng"), and the song
+    stopped; the player picked it up again a few seconds later from the whole file,
+    or the listener skipped. 9 of 9 such tracks. Now an answer must fit (audio
+    only, the encoding the opening began) or the next way is asked, and a way that
+    offers only video is set aside. The cookie way, though signed out, had every
+    audio format. Lookups log the encoding asked for and given.
+  - **Mixes:** the mix page fetched "Mix khám phá" under a key holding the taste
+    signature, which a play changes (its top seeds are the latest tracks), so
+    playing from the mix fetched a new one. A mix is now made once a day and kept
+    on the device (`mixMemory.ts`); the page also keeps the card it opened with, so
+    local mixes do not reorder under the listener. Home's "Gợi ý cho bạn" had the
+    same fault: it keeps the taste it opened with until "Làm mới".
+  - Verified: `npm run check` (372 web, 247 Rust tests). In the dev app: the mix
+    page with three plays recorded kept the same 24 tracks and asked the server
+    nothing; after a reload the same mix came from the device; Home's shelf kept
+    its 20 tracks through plays, and "Làm mới" still fetched a new set. In the
+    container: `visionos` bot-checked, `web_music` without cookies down to format
+    18, the cookie way offering 251 and 140. Not verified: a failover that skips
+    a video answer in production.

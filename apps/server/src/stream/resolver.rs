@@ -56,6 +56,17 @@ pub struct ResolvedAudio {
     pub covers: Option<u64>,
     /// Which of the resolver's ways found it, so a refusal can be traced back.
     pub way: Option<usize>,
+    /// The file carries a picture too: five times the bytes, the last resort
+    /// of a client that offers nothing else.
+    pub video: bool,
+}
+
+impl ResolvedAudio {
+    /// Whether this can carry on a file begun in encoding `itag` (any, when
+    /// none was begun) and is sound alone.
+    pub fn fits(&self, itag: Option<u32>) -> bool {
+        !self.video && itag.is_none_or(|itag| self.itag == Some(itag))
+    }
 }
 
 /// Addresses from the InnerTube player (iOS client) come without a PO token,
@@ -284,6 +295,7 @@ async fn resolve_with_innertube(
         itag: stream.map(|stream| stream.itag),
         covers: Some(quick_reach(chosen.bitrate)),
         way: None,
+        video: false,
     })
 }
 
@@ -487,6 +499,7 @@ impl YtDlp {
             "%(duration)s",
             "%(http_headers)j",
             "%(format_id)s",
+            "%(vcodec)s",
         ] {
             args.push("--print".into());
             args.push(field.into());
@@ -577,6 +590,7 @@ pub fn parse_output(stdout: &str) -> Option<ResolvedAudio> {
         itag: field(5).and_then(|raw| raw.parse().ok()),
         covers: None,
         way: None,
+        video: field(6).is_some_and(|codec| codec != "none"),
     })
 }
 
@@ -738,8 +752,11 @@ impl AudioResolver for Resolvers {
             .await
             .map_err(|_| ResolveError::Temporary(UNREACHABLE.into()))?;
         let now = Instant::now();
+        let queued = now.duration_since(asked);
         let set_aside: Vec<bool> = self.way_pauses.iter().map(|p| p.paused(now)).collect();
         let mut last = ResolveError::Temporary(BLOCKED.into());
+        // An answer that does not fit, kept in case no way does better.
+        let mut fallback: Option<ResolvedAudio> = None;
         for at in order(&set_aside) {
             let Some(way) = ytdlp.ways.get(at) else {
                 continue;
@@ -752,15 +769,29 @@ impl AudioResolver for Resolvers {
                 id,
                 now = urgency.is_now(),
                 way = %way.label(),
-                queued_ms = started.duration_since(asked).as_millis(),
+                queued_ms = queued.as_millis(),
                 ms = started.elapsed().as_millis(),
                 ok = result.is_ok(),
+                asked_itag = ?itag,
+                itag = ?result.as_ref().ok().and_then(|audio| audio.itag),
+                video = result.as_ref().is_ok_and(|audio| audio.video),
                 "yt-dlp lookup"
             );
             match result {
                 Ok(mut audio) => {
                     audio.way = Some(at);
-                    return Ok(audio);
+                    if audio.fits(itag) {
+                        return Ok(audio);
+                    }
+                    // A video file means the way could not get the audio
+                    // (2026-12-05: web_music without a PO token offered only
+                    // format 18). Another encoding only means this track's
+                    // opening came from one this way does not offer; joining
+                    // the two is refused, so another way is asked first.
+                    if audio.video {
+                        self.set_aside(at, "offered only a video file");
+                    }
+                    fallback.get_or_insert(audio);
                 }
                 // The video, or yt-dlp itself: another way would fare no better.
                 Err(error @ ResolveError::Unplayable(_)) => return Err(error),
@@ -771,7 +802,7 @@ impl AudioResolver for Resolvers {
                 }
             }
         }
-        Err(last)
+        fallback.ok_or(last)
     }
 
     fn refused(&self, audio: &ResolvedAudio) {
@@ -899,6 +930,34 @@ mod tests {
         assert_eq!(ways(Some("web_music".into()), None, false, true).len(), 1);
         let chosen = ways(None, Some("tv".into()), true, false);
         assert_eq!(chosen[1].label(), "tv with cookies");
+    }
+
+    #[test]
+    fn an_answer_fits_when_it_is_sound_alone_in_the_encoding_begun() {
+        let audio = |itag: Option<u32>, video: bool| ResolvedAudio {
+            url: "https://cdn.test/a".into(),
+            content_type: "audio/webm".into(),
+            size: None,
+            duration: None,
+            headers: Vec::new(),
+            itag,
+            covers: None,
+            way: None,
+            video,
+        };
+        assert!(audio(Some(251), false).fits(Some(251)));
+        assert!(audio(Some(251), false).fits(None));
+        assert!(!audio(Some(140), false).fits(Some(251)));
+        assert!(!audio(None, false).fits(Some(251)));
+        assert!(!audio(Some(18), true).fits(None));
+    }
+
+    #[test]
+    fn knows_a_file_with_a_picture() {
+        let muxed = "https://cdn.test/a\nmp4\n100\n10\n{}\n18\navc1.42001E\n";
+        assert!(parse_output(muxed).unwrap().video);
+        let audio = "https://cdn.test/a\nwebm\n100\n10\n{}\n251\nnone\n";
+        assert!(!parse_output(audio).unwrap().video);
     }
 
     #[test]
