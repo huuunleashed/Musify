@@ -661,3 +661,23 @@ Newest last. One entry per milestone or owner request.
     at rest with the home page loaded (D3D12 takes a good part of it), 0.15 % of one core at
     rest (the window draws no frames when nothing moves).
   - Not verified: sound by ear, a long session, memory while playing in the release build.
+- 2026-12-10 — **Windows client: the library and its sync** (sub-agent, own branch). Ported
+  `library/` (model, sorting, stats, the store), `sync/` (engine, merge) and the library
+  page with the web's list views, playlists and history; hearts and a "more" menu (its
+  library entries) on every track row. The account's library document is the web's, so both
+  apps share one library.
+  - Verified with the QA listener against the local server, headless with an isolated data
+    folder: three favourites made signed out went into the empty account on sign-in
+    (revision 1); a playlist made from a row's menu and a second song added from the picker
+    (revisions 2–3); an edit written by another device mid-run (a favourite, a rename, a new
+    playlist) merged three ways with a local favourite (revision 5, both sides kept, the
+    web's order); signing in as the QA admin replaced the device's library with the admin's
+    empty one and wrote nothing to it; signing back in as the listener brought the
+    listener's back. In a real window a song entered the history when it started and reached
+    the account two seconds later. Snapshots of every view: rows, covers, table, the native
+    sort picker, header sort, filter, playlists, the playlist page, its menu, the delete
+    confirmation, the empty states, history. 35 new unit tests (model, sorting and the
+    collator, stats, merge as `merge.test.ts`, sync decisions, dates against `Intl`).
+  - Not verified: a counted play reaching `/stats/play` (it needs 30 s of sound, longer than
+    a test window may play), the sync on the window coming back, the flush before signing
+    out (the tests must not sign out).
