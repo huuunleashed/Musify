@@ -13,8 +13,7 @@ use crate::browse;
 use crate::glass::{Optics, Variant, mark};
 use crate::theme::font;
 use crate::ui::{
-    Icon, artist_chip, collection_card, cover, icon, icon_button, ranked_track_row, shelf,
-    track_card,
+    Icon, artist_chip, collection_card, cover, icon, icon_button, shelf, track_card, track_row,
 };
 
 const SIZES: [(usize, &str); 3] = [(30, "Top 30"), (50, "Top 50"), (100, "Top 100")];
@@ -398,7 +397,7 @@ fn ranked_rows(
     for &(index, number) in rows {
         grid = grid.child(
             el().w(col_w)
-                .child(ranked_track_row(s, list_key, list, index, number)),
+                .child(track_row(s, list_key, list, index, Some(number))),
         );
     }
     grid

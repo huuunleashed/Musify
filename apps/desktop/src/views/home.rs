@@ -290,21 +290,13 @@ fn mix_tile(s: &State, mix: &MixCard, width: f32) -> El {
                         .wrap(),
                 ),
         );
+    // The web's card opens the mix's page, which is not ported yet (docs/STATUS.md), so the
+    // card shows the mix and does not pretend to open it.
     col()
         .key(format!("mix-{id}"))
-        .role("button")
         .label(mix.title.clone())
-        .focusable(true)
-        .press_on_return()
-        .cursor(Cursor::Pointer)
         .w(width)
         .gap(8.0)
-        .hover_scale(1.03)
-        .press_scale(0.98)
-        .hover_motion(motion::snappy(), motion::snappy())
-        .press_motion(motion::snappy(), motion::snappy())
-        // The mix page belongs to the collection port; this is its hook.
-        .on_press(move |s: &mut State| s.open_collection("mix", &id))
         .child(
             el().size(width, width)
                 .radius(16.0)

@@ -622,27 +622,6 @@ pub fn shuffle_upcoming(tracks: &[Track], seed: u64) -> Vec<Track> {
     copy
 }
 
-/// "Album · 2024", "Danh sách phát · 50 bài" (`collectionLine` in CollectionCard.tsx).
-pub fn collection_line(collection: &Collection) -> String {
-    let mut parts = vec![if collection.kind == "album" {
-        "Album".to_owned()
-    } else {
-        "Danh sách phát".to_owned()
-    }];
-    if let Some(year) = collection.year {
-        parts.push(year.to_string());
-    }
-    if let Some(count) = collection.track_count
-        && count != 0
-    {
-        parts.push(format!("{count} bài"));
-    }
-    if !collection.subtitle.trim().is_empty() {
-        parts.push(collection.subtitle.trim().to_owned());
-    }
-    parts.join(" · ")
-}
-
 /// A "#rrggbb" colour (a genre tile's) as a Rune colour, for its lit glow behind glass.
 pub fn parse_hex_color(hex: &str) -> Color {
     let digits = hex.strip_prefix('#').unwrap_or(hex);
@@ -1373,23 +1352,7 @@ mod tests {
     }
 
     #[test]
-    fn collection_lines_read_like_the_web() {
-        let album = Collection {
-            kind: "album".into(),
-            year: Some(2024),
-            ..Collection::default()
-        };
-        assert_eq!(collection_line(&album), "Album · 2024");
-        let list = Collection {
-            kind: "playlist".into(),
-            track_count: Some(50),
-            subtitle: "YouTube Charts".into(),
-            ..Collection::default()
-        };
-        assert_eq!(
-            collection_line(&list),
-            "Danh sách phát · 50 bài · YouTube Charts"
-        );
+    fn taste_reads_like_the_web() {
         let describe = describe_taste(
             &["Đen".into(), "Sơn Tùng M-TP".into(), "MIN".into()],
             &["V-Pop".into(), "Rap / Hip-Hop".into()],

@@ -56,6 +56,7 @@ no sound and Rune's player time does not run there; play audio in a real window
 | `src/stream.rs` | Audio over HTTP `Range` for Rune's player, with the session as a Bearer header. |
 | `src/player.rs` | The queue, the clip, moving through the queue, fetching ahead, its own clock. |
 | `src/art.rs` | Artwork: fetched on workers, decoded at the size it is drawn. |
+| `src/catalog.rs` | Search, artist, playlist, album and genre data: what is fetched and kept, recent searches, the actions those pages call (`open_artist`, `open_collection`, `open_genre`). |
 | `src/aurora.rs` | The aurora field, drawn on the CPU into a small picture. |
 | `src/glass.rs` | Liquid Glass: the web engine's optics as a shader, run at every glass slot. |
 | `src/session.rs` | The device cookie in Credential Manager. |

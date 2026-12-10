@@ -9,6 +9,7 @@ mod app;
 mod art;
 mod aurora;
 mod browse;
+mod catalog;
 mod config;
 mod glass;
 mod player;
