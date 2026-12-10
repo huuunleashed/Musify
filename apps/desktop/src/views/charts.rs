@@ -5,12 +5,12 @@
 
 use rune::{Color, Cursor, El, LocalTime, col, el, row, text, text_input};
 
-use super::glass_panel;
+use super::glass_panel_with;
 use crate::api::GenreChip;
 use crate::app::{Load, State};
 use crate::art::Size;
 use crate::browse;
-use crate::glass::{Variant, mark};
+use crate::glass::{Optics, Variant, mark};
 use crate::theme::font;
 use crate::ui::{
     Icon, artist_chip, collection_card, cover, icon, icon_button, ranked_track_row, shelf,
@@ -105,12 +105,17 @@ fn region_switch(s: &State) -> El {
     }
     // Shrink-wrapped in a row, as the web's inline-flex capsule is.
     row().child(
-        glass_panel(mark::REGION_SWITCH, 26.0, Variant::Regular)
-            .key("charts-regions")
-            .role("navigation")
-            .label("Khu vực")
-            .h(52.0)
-            .child(row().h_full().padding(5.0).center_y().child(buttons)),
+        glass_panel_with(
+            mark::REGION_SWITCH,
+            26.0,
+            Variant::Regular,
+            Optics::with(12.0, 18.0),
+        )
+        .key("charts-regions")
+        .role("navigation")
+        .label("Khu vực")
+        .h(52.0)
+        .child(row().h_full().padding(5.0).center_y().child(buttons)),
     )
 }
 
@@ -204,29 +209,35 @@ fn lead_track(s: &State, track: &crate::api::Track, window_w: f32) -> El {
     let t = &s.theme;
     let avail = (window_w - 80.0).max(320.0);
     let art = (avail * 0.32).clamp(196.0, 288.0);
-    let play = row()
-        .key("charts-play-lead")
-        .role("button")
-        .label("Phát từ đầu bảng")
-        .focusable(true)
-        .press_on_return()
-        .cursor(Cursor::Pointer)
-        .h(48.0)
-        .px(24.0)
-        .gap(8.0)
-        .center_y()
-        .radius(24.0)
-        .center()
-        .fill(t.text)
-        .hover_brightness(0.92)
-        .press_scale(0.95)
-        .on_press(|s: &mut State| s.play_from("charts", 0))
-        .child(icon(Icon::Play, 16.0, t.on_accent))
-        .child(
-            text("Phát từ đầu bảng")
-                .font(font::strong())
-                .color(t.on_accent),
-        );
+    // The view's one primary action: accent-tinted glass, as on the web.
+    let play = glass_panel_with(
+        mark::CHARTS_PLAY,
+        24.0,
+        Variant::Tinted,
+        Optics::with(12.0, 16.0),
+    )
+    .key("charts-play-lead")
+    .role("button")
+    .label("Phát từ đầu bảng")
+    .focusable(true)
+    .press_on_return()
+    .cursor(Cursor::Pointer)
+    .h(48.0)
+    .press_scale(0.95)
+    .on_press(|s: &mut State| s.play_from("charts", 0))
+    .child(
+        row()
+            .h_full()
+            .px(24.0)
+            .gap(8.0)
+            .center_y()
+            .child(icon(Icon::Play, 16.0, t.on_accent))
+            .child(
+                text("Phát từ đầu bảng")
+                    .font(font::strong())
+                    .color(t.on_accent),
+            ),
+    );
     let shuffle = row()
         .key("charts-shuffle-lead")
         .role("button")

@@ -28,10 +28,33 @@ use rune::render::{EffectPhase, EffectSite};
 use rune::wgpu;
 use rune::{El, effect};
 
-/// The owner's tuning (`DEFAULT_OPTICS` in `engine.ts`, Glass Lab, 2026-11-28).
-const BEZEL: f32 = 27.0;
-const REFRACTION: f32 = 50.0;
-const DISPERSION: f32 = 0.1;
+/// The lens: how wide the bevel is, how far its rim moves the backdrop, and how much red and
+/// blue part at the rim. Points, as the web's `GlassOptics`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Optics {
+    pub bezel: f32,
+    pub refraction: f32,
+    pub dispersion: f32,
+}
+
+impl Optics {
+    /// The owner's tuning (`DEFAULT_OPTICS` in `engine.ts`, Glass Lab, 2026-11-28).
+    pub const DEFAULT: Optics = Optics {
+        bezel: 27.0,
+        refraction: 50.0,
+        dispersion: 0.1,
+    };
+
+    /// A web surface's `optics={{ bezel, refraction }}`, the rest at the default.
+    pub const fn with(bezel: f32, refraction: f32) -> Optics {
+        Optics {
+            bezel,
+            refraction,
+            dispersion: Optics::DEFAULT.dispersion,
+        }
+    }
+}
+
 const IOR: f32 = 1.5;
 const SPECULAR: f32 = 0.65;
 /// Degrees: 0 = light from the top.
@@ -39,48 +62,90 @@ const LIGHT_ANGLE: f32 = 0.0;
 /// `--lg-clarity`: 1 is nearly clear.
 const CLARITY: f32 = 0.95;
 
-/// The web's glass variants (`data-lg-variant`).
+/// The web's glass variants (`data-lg-variant` in `glass.css`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Variant {
     /// The nav bar, the dock, cards.
     Regular,
-    /// Dialogs and popovers: denser, so long text reads.
+    /// Menus and sheets of controls: denser, so long text reads.
     Panel,
-    /// Small controls over artwork.
+    /// Small controls over artwork: nearly untinted.
     Clear,
+    /// The one primary action in a view: carries the accent.
+    Tinted,
+    /// A well inside another glass surface (segmented control tracks, fields).
+    Sunken,
+}
+
+/// What `glass.css` gives a variant: the tint over the filtered backdrop and the filter chain.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Material {
+    /// Straight sRGB-encoded rgb, and alpha.
+    tint: [f32; 4],
+    /// `blur()` radius in points.
+    frost: f32,
+    saturate: f32,
+    brightness: f32,
 }
 
 impl Variant {
+    const ALL: [Variant; 5] = [
+        Variant::Regular,
+        Variant::Panel,
+        Variant::Clear,
+        Variant::Tinted,
+        Variant::Sunken,
+    ];
+
     fn index(self) -> f32 {
-        match self {
-            Variant::Regular => 0.0,
-            Variant::Panel => 1.0,
-            Variant::Clear => 2.0,
-        }
+        Variant::ALL.iter().position(|v| *v == self).unwrap_or(0) as f32
     }
 
     fn from_index(i: f32) -> Variant {
-        match i.round() as i32 {
-            1 => Variant::Panel,
-            2 => Variant::Clear,
-            _ => Variant::Regular,
-        }
+        Variant::ALL
+            .get(i.round().max(0.0) as usize)
+            .copied()
+            .unwrap_or(Variant::Regular)
     }
 
-    /// Tint (straight sRGB-encoded rgb and alpha) and frost blur in points, from the CSS.
-    fn material(self) -> ([f32; 4], f32) {
-        // `--lg-ink`: oklch(0.22 0.02 265).
-        let ink = encode(rune::oklch(0.22, 0.02, 265.0));
+    fn material(self) -> Material {
+        // `.lg`: `--lg-ink` oklch(0.22 0.02 265) between `--lg-dense` and `--lg-thin` by clarity.
+        let ink = |thin: f32| {
+            let [r, g, b] = encode(rune::oklch(0.22, 0.02, 265.0));
+            [r, g, b, 0.8 - (0.8 - thin) * CLARITY]
+        };
+        let base = Material {
+            tint: ink(0.04),
+            frost: 14.0 - 13.5 * CLARITY,
+            saturate: 1.65,
+            brightness: 1.1 - 0.3 * CLARITY,
+        };
         match self {
-            Variant::Regular => {
-                let density = 0.8 - (0.8 - 0.04) * CLARITY;
-                ([ink[0], ink[1], ink[2], density], 14.0 - 13.5 * CLARITY)
+            Variant::Regular => base,
+            Variant::Panel => Material {
+                tint: ink(0.5),
+                frost: 22.0 - 20.0 * CLARITY,
+                ..base
+            },
+            Variant::Clear => Material {
+                tint: [1.0, 1.0, 1.0, 0.07],
+                frost: 3.0 - 2.5 * CLARITY,
+                saturate: 1.5,
+                ..base
+            },
+            Variant::Tinted => {
+                let [r, g, b] = encode(crate::theme::theme().accent);
+                Material {
+                    tint: [r, g, b, 0.84 - 0.4 * CLARITY],
+                    frost: 9.0 - 8.0 * CLARITY,
+                    saturate: 1.9,
+                    brightness: 1.05,
+                }
             }
-            Variant::Panel => {
-                let density = 0.8 - (0.8 - 0.5) * CLARITY;
-                ([ink[0], ink[1], ink[2], density], 22.0 - 20.0 * CLARITY)
-            }
-            Variant::Clear => ([1.0, 1.0, 1.0, 0.07], 3.0 - 2.5 * CLARITY),
+            Variant::Sunken => Material {
+                tint: [0.0, 0.0, 0.0, 0.28],
+                ..base
+            },
         }
     }
 }
@@ -97,12 +162,18 @@ fn encode(c: rune::Color) -> [f32; 3] {
     [e(c.r), e(c.g), e(c.b)]
 }
 
-/// A glass pane filling its parent, to put first among the parent's children. `mark` must be
-/// unique among the glass on screen at once; `radius` matches the parent's.
-pub fn pane(mark: u32, radius: f32, variant: Variant) -> El {
+/// A glass pane filling its parent, to put first among the parent's children (see
+/// `views::glass_panel`). `mark` must be unique among the glass on screen at once; `radius`
+/// matches the parent's; `optics` is `Optics::DEFAULT` unless the web passes its own.
+pub fn pane_with(mark: u32, radius: f32, variant: Variant, optics: Optics) -> El {
     effect(mark)
         .effect_backdrop(true)
-        .effect_data([variant.index(), BEZEL, REFRACTION, DISPERSION])
+        .effect_data([
+            variant.index(),
+            optics.bezel,
+            optics.refraction,
+            optics.dispersion,
+        ])
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .radius(radius)
         .a11y_hidden()
@@ -117,6 +188,7 @@ pub mod mark {
     pub const TOP_RESULT: u32 = 5;
     pub const MENU: u32 = 7;
     pub const REGION_SWITCH: u32 = 8;
+    pub const CHARTS_PLAY: u32 = 9;
     /// Base for the home stats strip: card i takes STAT_CARD + i.
     pub const STAT_CARD: u32 = 20;
     /// Base for mood/genre tiles: tile i takes GENRE_TILE + i.
@@ -457,7 +529,7 @@ impl<S: 'static> Compositor<S> for Glass {
                 let i = s.instance;
                 let k = s.scale.max(1e-3);
                 let d = s.data;
-                let (tint, frost) = Variant::from_index(d[0]).material();
+                let m = Variant::from_index(d[0]).material();
                 let radius = i.radii.iter().fold(0.0f32, |a, v| a.max(v.abs())) / k;
                 let origin = s.origin;
                 let rect = [
@@ -474,8 +546,8 @@ impl<S: 'static> Compositor<S> for Glass {
                     rect,
                     target,
                     [radius, d[1], d[2], k],
-                    [d[3], frost, 1.65, 1.1 - 0.3 * CLARITY],
-                    tint,
+                    [d[3], m.frost, m.saturate, m.brightness],
+                    m.tint,
                     [light[0], light[1], SPECULAR, peak],
                     clip,
                     [linear, 0.0, 0.0, 0.0],
@@ -544,18 +616,27 @@ mod tests {
 
     #[test]
     fn variants_survive_the_slot_payload() {
-        for v in [Variant::Regular, Variant::Panel, Variant::Clear] {
+        for v in Variant::ALL {
             assert_eq!(Variant::from_index(v.index()), v);
         }
+        assert_eq!(Variant::from_index(-3.0), Variant::Regular);
+        assert_eq!(Variant::from_index(99.0), Variant::Regular);
     }
 
     #[test]
-    fn clarity_095_is_almost_clear() {
-        let (tint, frost) = Variant::Regular.material();
-        assert!((tint[3] - 0.078).abs() < 1e-3, "8 % ink");
-        assert!((frost - 1.175).abs() < 1e-3);
-        let (panel, panel_frost) = Variant::Panel.material();
-        assert!((panel[3] - 0.515).abs() < 1e-3);
-        assert!((panel_frost - 3.0).abs() < 1e-3);
+    fn materials_follow_glass_css_at_clarity_095() {
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        let regular = Variant::Regular.material();
+        assert!(close(regular.tint[3], 0.078), "8 % ink");
+        assert!(close(regular.frost, 1.175));
+        assert!(close(regular.brightness, 0.815));
+        let panel = Variant::Panel.material();
+        assert!(close(panel.tint[3], 0.515));
+        assert!(close(panel.frost, 3.0));
+        assert!(close(Variant::Clear.material().saturate, 1.5));
+        let tinted = Variant::Tinted.material();
+        assert!(close(tinted.tint[3], 0.46));
+        assert!(close(tinted.saturate, 1.9) && close(tinted.brightness, 1.05));
+        assert!(close(Variant::Sunken.material().tint[3], 0.28));
     }
 }

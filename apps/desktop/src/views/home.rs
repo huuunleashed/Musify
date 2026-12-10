@@ -6,11 +6,11 @@
 
 use rune::{Color, Cursor, El, LocalTime, col, el, row, text};
 
-use super::glass_panel;
+use super::{glass_panel, glass_panel_with};
 use crate::api::GenreChip;
 use crate::app::{Load, Route, State};
 use crate::browse::{self, MixCard, Taste};
-use crate::glass::{Variant, mark};
+use crate::glass::{Optics, Variant, mark};
 use crate::theme::{font, motion};
 use crate::ui::{Icon, collection_card, icon, mosaic, shelf, text_button, track_card};
 
@@ -421,31 +421,41 @@ fn genre_tile(s: &State, chip: &GenreChip, width: f32, mark_id: u32) -> El {
         .on_press(move |s: &mut State| s.open_genre(&id))
         .child(glow)
         .child(
-            glass_panel(mark_id, 22.0, Variant::Regular)
-                .w_full()
-                .h_full()
-                .child(
-                    col()
-                        .w_full()
-                        .h_full()
-                        .px(16.0)
-                        .pb(12.0)
-                        .justify_end()
-                        .child(
-                            row()
-                                .w_full()
-                                .gap(8.0)
-                                .center_y()
-                                .child(
-                                    text(chip.name.clone())
-                                        .font(font::strong())
-                                        .color(t.text)
-                                        .truncate()
-                                        .grow(1.0),
-                                )
-                                .child(icon(Icon::ArrowRight, 16.0, t.text2)),
-                        ),
-                ),
+            // `GenreChips`: optics={{ bezel: 16, refraction: 28, dispersion: 0 }}.
+            glass_panel_with(
+                mark_id,
+                22.0,
+                Variant::Regular,
+                Optics {
+                    bezel: 16.0,
+                    refraction: 28.0,
+                    dispersion: 0.0,
+                },
+            )
+            .w_full()
+            .h_full()
+            .child(
+                col()
+                    .w_full()
+                    .h_full()
+                    .px(16.0)
+                    .pb(12.0)
+                    .justify_end()
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(8.0)
+                            .center_y()
+                            .child(
+                                text(chip.name.clone())
+                                    .font(font::strong())
+                                    .color(t.text)
+                                    .truncate()
+                                    .grow(1.0),
+                            )
+                            .child(icon(Icon::ArrowRight, 16.0, t.text2)),
+                    ),
+            ),
         )
 }
 

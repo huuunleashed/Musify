@@ -29,8 +29,9 @@ starts from its web source, not from a blank page. Read `README.md` here first.
 - API calls go in `src/api.rs` with serde types, blocking, called only from workers.
 - Artwork: `s.art.want(&api, url, Size::…)` when the data arrives (in poll), then
   `ui::cover(s, url, size, radius, Size::…)` in the view.
-- Glass: `views::glass_panel(mark, radius, Variant::…)` (the variant the web uses there), with a mark of its own in
-  `glass::mark`. Glass is for chrome and a few surfaces, never for every list item.
+- Glass: `views::glass_panel(mark, radius, Variant::…)` with the variant the web uses there
+  (`glass_panel_with(…, Optics::with(bezel, refraction))` where the web passes `optics=`), and
+  a mark of its own in `glass::mark`. Glass is for chrome and a few surfaces, never for every list item.
 - Keys: every interactive element gets a stable `.key(…)` (scripts and tests use them), a
   role and a Vietnamese label.
 - Pure logic (parsing, merging, formatting) lives in plain functions with `#[cfg(test)]`

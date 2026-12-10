@@ -170,7 +170,8 @@ Each of these was made on purpose. Change one only with a reason, and record it 
   look like the web"). `src/glass.rs` runs the web's optics (`optics.ts`: squircle profile,
   Snell at n = 1.5, rim normals, colour split; `glass.css`: blur, saturate, brightness, tint;
   the specular rim) in one shader at an effect slot that copies what is behind it, at the
-  owner's Glass Lab tuning. It refracts on every Windows machine, where the web app refracts
+  owner's Glass Lab tuning, with all five variants and each surface's own optics as the web
+  passes them. It refracts on every Windows machine, where the web app refracts
   only in Blink. A change to the web engine is mirrored there.
 - **Audio goes through Rune's HTTP range reader** with ureq as the transport: Media Foundation
   given the URL never played the server's fragmented MP4, and Rune cannot send headers to it.

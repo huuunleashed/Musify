@@ -81,8 +81,11 @@ specular rim (`buildSpecularPixels`), all at the owner's tuning (`DEFAULT_OPTICS
 `src/glass.rs`, run at an effect slot that asks Rune for a copy of what is drawn behind it.
 When the web engine changes, change `glass.rs` to match.
 
-`glass::pane(mark, radius, Variant)` is that slot; `views::glass_panel` puts one behind a
-surface's content. `Variant::{Regular, Panel, Clear}` are the web's `data-lg-variant`s. Each
+`views::glass_panel(mark, radius, Variant)` puts a glass slot behind a surface's content,
+with the web glass's shadow kept outside the box; `glass_panel_with(…, Optics)` takes a
+surface's own optics where the web passes `optics={{ bezel, refraction }}`.
+`Variant::{Regular, Panel, Clear, Tinted, Sunken}` are the web's `data-lg-variant`s, with the
+tint, blur, saturation and brightness `glass.css` gives each. Each
 slot copies the frame, so keep glass to the chrome and a few surfaces at once (not every list
 item), and give every surface on screen its own `mark`. `cargo test` parses and validates the
 shader with naga, so a WGSL mistake fails there, not on screen.

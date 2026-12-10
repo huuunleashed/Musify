@@ -13,7 +13,7 @@ mod sign_in;
 use rune::{Cx, El, KeyEvent, SurfaceFit, Tx, col, el};
 
 use crate::app::{Route, State};
-use crate::glass::{self, Variant};
+use crate::glass::{self, Optics, Variant};
 
 /// The titlebar band the nav capsule sits in. Rune draws the caption buttons at its height.
 pub const TITLEBAR: f32 = 72.0;
@@ -124,9 +124,50 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 /// A glass surface: the lens first, then the content over it, with the web glass's shadow
-/// (`0 14px 44px -14px` black at 60 %).
+/// (`.lg`: `0 1px 1px` black at 25 %, `0 14px 44px -14px` black at 60 %; a sunken well has only
+/// its inner shade). The shadow stays outside the box as CSS keeps it, or the lens would copy
+/// it from under the glass and darken the surface.
 pub fn glass_panel(mark: u32, radius: f32, variant: Variant) -> El {
-    el().radius(radius)
-        .shadow(14.0, 30.0, rune::oklcha(0.0, 0.0, 0.0, 0.42))
-        .child(glass::pane(mark, radius, variant))
+    glass_panel_with(mark, radius, variant, Optics::DEFAULT)
+}
+
+/// [`glass_panel`] with a surface's own optics, where the web passes `optics={{ … }}`.
+pub fn glass_panel_with(mark: u32, radius: f32, variant: Variant, optics: Optics) -> El {
+    let black = |a: f32| rune::oklcha(0.0, 0.0, 0.0, a);
+    let panel = el().radius(radius).shadow_outside();
+    let panel = if variant == Variant::Sunken {
+        panel
+    } else {
+        panel
+            .box_shadow(rune::Shadow {
+                y: 1.0,
+                blur: 1.0,
+                color: black(0.25),
+                ..Default::default()
+            })
+            .box_shadow(rune::Shadow {
+                y: 14.0,
+                blur: 44.0,
+                spread: -14.0,
+                color: black(0.6),
+                ..Default::default()
+            })
+    };
+    let mut panel = panel.child(glass::pane_with(mark, radius, variant, optics));
+    if variant == Variant::Sunken {
+        // `inset 0 1px 3px` black at 40 %, drawn over the lens.
+        panel = panel.child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .radius(radius)
+                .box_shadow(rune::Shadow {
+                    y: 1.0,
+                    blur: 3.0,
+                    color: black(0.4),
+                    inset: true,
+                    ..Default::default()
+                })
+                .a11y_hidden(),
+        );
+    }
+    panel
 }
