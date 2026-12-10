@@ -43,6 +43,8 @@ pub enum Icon {
     HeartFilled,
     /// Lucide's `ellipsis`: a track's menu.
     More,
+    /// lucide `arrow-down-right`.
+    ArrowDownRight,
 }
 
 pub fn icon(which: Icon, size: f32, color: Color) -> El {
@@ -84,6 +86,7 @@ pub fn icon(which: Icon, size: f32, color: Color) -> El {
         Icon::Heart => s.stroke_svg(HEART, 1.8, LineCap::Round, color),
         Icon::HeartFilled => s.fill_svg(HEART, color).stroke_svg(HEART, 1.8, LineCap::Round, color),
         Icon::More => s.fill_svg("M5 10.1a1.9 1.9 0 1 0 0 3.8a1.9 1.9 0 1 0 0-3.8ZM12 10.1a1.9 1.9 0 1 0 0 3.8a1.9 1.9 0 1 0 0-3.8ZM19 10.1a1.9 1.9 0 1 0 0 3.8a1.9 1.9 0 1 0 0-3.8Z", color),
+        Icon::ArrowDownRight => s.stroke_svg("M7 7l10 10M17 7v10H7", 2.0, LineCap::Round, color),
     };
     canvas(shape).size(size, size).a11y_hidden()
 }

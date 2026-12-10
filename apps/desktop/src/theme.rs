@@ -78,8 +78,9 @@ pub mod font {
     pub fn small() -> TextStyle {
         TextStyle::new(12.0, 400.0)
     }
+    /// `text-xs font-semibold tracking-wide`: a small label, set in capitals by its caller.
     pub fn tiny() -> TextStyle {
-        TextStyle::new(11.0, 600.0)
+        TextStyle::new(12.0, 600.0).tracking(0.3)
     }
 }
 

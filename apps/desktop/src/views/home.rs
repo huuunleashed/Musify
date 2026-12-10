@@ -1,16 +1,18 @@
 //! Trang chủ (`apps/web/src/features/home/HomePage.tsx` and `HomeExtras.tsx`):
-//! greeting, the week strip, then the shelves in the web's order. Sections that
-//! need the listener's library read `browse::taste`, which is empty until the
-//! library port lands, so they stay hidden exactly as the web hides them with
-//! no history.
+//! greeting, the week strip, then the shelves in the web's order. The sections made from the
+//! listener's library read `browse::Home`; with no history they stay hidden, as on the web.
 
-use rune::{Color, Cursor, El, LocalTime, col, el, row, text};
+use std::f32::consts::TAU;
+
+use rune::{Beat, Color, Cursor, El, LocalTime, Sequence, col, el, row, text};
 
 use super::{glass_panel, glass_panel_with};
 use crate::api::GenreChip;
 use crate::app::{Load, Route, State};
-use crate::browse::{self, MixCard, Taste};
+use crate::browse::{self, MixCard, WeekStats};
 use crate::glass::{Optics, Variant, mark};
+use crate::library::Tab;
+use crate::library::taste::describe_taste;
 use crate::theme::{font, motion};
 use crate::ui::{Icon, collection_card, icon, mosaic, shelf, text_button, track_card};
 
@@ -23,8 +25,8 @@ pub fn home(s: &State, window_w: f32) -> El {
     let t = &s.theme;
     let opened = s.browse.opened_at_ms;
     let local = LocalTime::at(opened);
-    let taste = browse::taste(s);
-    let seed = taste.recent.first().cloned();
+    let home = &s.browse.home;
+    let seed = home.recent.first().cloned();
     let hello = browse::greeting(local.hour);
     let title = if let Some(user) = &s.account.user {
         let last = user
@@ -58,48 +60,40 @@ pub fn home(s: &State, window_w: f32) -> El {
     );
 
     let mut page = col().key("home-page").w_full().gap(40.0).child(head);
-    if let Some(week) = week_summary(s, &taste, window_w) {
-        page = page.child(week);
+    if let Some(week) = &home.week {
+        page = page.child(week_summary(s, week, window_w));
     }
-    if !taste.recent.is_empty() {
-        let recent: Vec<_> = taste.recent.iter().take(12).cloned().collect();
+    if !home.recent.is_empty() {
         page = page.child(track_shelf(
             s,
             window_w,
             "home-recent",
             "Vừa nghe",
             None,
-            None,
+            Some(history_action(s)),
             "recent",
-            &recent,
+            &home.recent,
         ));
     }
-    if let Some(period) = browse::conclude_season(local) {
-        let tracks = browse::conclude_tracks(&taste.plays, period, 12);
-        if tracks.len() >= 3 {
-            page = page.child(track_shelf(
-                s,
-                window_w,
-                "home-conclude",
-                &format!("{} của bạn", period.label()),
-                Some("Những bài bạn nghe nhiều nhất"),
-                None,
-                "conclude",
-                &tracks,
-            ));
-        }
+    // "Xem Musify Conclude" is left out: Conclude is not built in this client yet.
+    if let Some(period) = home.season
+        && home.conclude.len() >= 3
+    {
+        page = page.child(track_shelf(
+            s,
+            window_w,
+            "home-conclude",
+            &format!("{} của bạn", period.label()),
+            Some("Những bài bạn nghe nhiều nhất"),
+            None,
+            "conclude",
+            &home.conclude,
+        ));
     }
-    let seed_tracks: Vec<_> = taste
-        .recent
-        .iter()
-        .filter(|track| taste.seeds.contains(&track.id))
-        .cloned()
-        .collect();
-    let mixes = browse::mix_cards(&taste.favorites, &taste.stats, &seed_tracks, opened);
-    if !mixes.is_empty() {
-        page = page.child(mix_shelf(s, window_w, &mixes));
+    if !home.mixes.is_empty() {
+        page = page.child(mix_shelf(s, window_w, &home.mixes));
     }
-    if taste.present() {
+    if let Some(taste) = &s.browse.taste {
         match &s.browse.personal {
             Load::Ready(r) if !r.results.is_empty() => {
                 page = page.child(track_shelf(
@@ -107,10 +101,7 @@ pub fn home(s: &State, window_w: f32) -> El {
                     window_w,
                     "home-personal",
                     "Gợi ý cho bạn",
-                    Some(&format!(
-                        "Dựa trên {}",
-                        browse::describe_taste(&taste.artists, &taste.genres)
-                    )),
+                    Some(&format!("Dựa trên {}", describe_taste(taste))),
                     Some(refresh_action(s)),
                     "personal",
                     &r.results,
@@ -182,22 +173,64 @@ pub fn home(s: &State, window_w: f32) -> El {
     page
 }
 
-fn refresh_action(s: &State) -> El {
+/// "Lịch sử" beside "Vừa nghe": the library's history (`/library?tab=history`).
+fn history_action(s: &State) -> El {
     let t = &s.theme;
     row()
-        .key("home-personal-refresh")
-        .role("button")
-        .label("Làm mới")
+        .key("home-to-history")
+        .role("link")
+        .label("Lịch sử")
         .focusable(true)
         .press_on_return()
         .cursor(Cursor::Pointer)
+        .hover_group()
+        .on_press(|s: &mut State, tx: &mut rune::Tx| {
+            s.go(Route::Library, tx);
+            s.library.show_tab(Tab::History);
+        })
+        .child(
+            text("Lịch sử")
+                .font(font::medium())
+                .color(t.text2)
+                .group_color(t.text),
+        )
+}
+
+/// "Làm mới": another mix of suggestions. Off, its arrows turning, while one is on its way.
+fn refresh_action(s: &State) -> El {
+    let t = &s.theme;
+    let busy = s.browse.personal_fetching;
+    const TURN: &[Beat] = &[
+        Beat::new(0.0).rotate(0.0),
+        Beat::new(1.0).rotate(TAU).easing(rune::Easing::LINEAR),
+    ];
+    let mut arrows = el()
+        .size(16.0, 16.0)
+        .child(icon(Icon::Retry, 16.0, t.text2));
+    if busy {
+        arrows = arrows.sequence(Sequence::new(TURN).repeating());
+    }
+    let mut button = row()
+        .key("home-personal-refresh")
+        .role("button")
+        .label("Làm mới")
+        .disabled(busy)
+        .focusable(!busy)
+        .press_on_return()
         .gap(6.0)
         .center_y()
-        .press_scale(0.95)
-        .press_motion(motion::snappy(), motion::snappy())
-        .on_press(|s: &mut State| s.browse.refresh_personal())
-        .child(icon(Icon::Retry, 16.0, t.text2))
-        .child(text("Làm mới").font(font::strong()).color(t.text2))
+        .child(arrows)
+        .child(text("Làm mới").font(font::medium()).color(t.text2));
+    if busy {
+        button = button.opacity(0.5);
+    } else {
+        button = button
+            .cursor(Cursor::Pointer)
+            .press_scale(0.95)
+            .press_motion(motion::snappy(), motion::snappy())
+            .on_press(|s: &mut State| s.browse.refresh_personal());
+    }
+    button
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -256,6 +289,8 @@ fn mix_shelf(s: &State, window_w: f32, mixes: &[MixCard]) -> El {
     )
 }
 
+/// A mix on the shelf (`MixTile`): its mosaic with the title over a dark fade, what it is made
+/// from beneath. Opens the mix's page.
 fn mix_tile(s: &State, mix: &MixCard, width: f32) -> El {
     let t = &s.theme;
     let id = mix.id.clone();
@@ -290,17 +325,27 @@ fn mix_tile(s: &State, mix: &MixCard, width: f32) -> El {
                         .wrap(),
                 ),
         );
-    // The web's card opens the mix's page, which is not ported yet (docs/STATUS.md), so the
-    // card shows the mix and does not pretend to open it.
     col()
         .key(format!("mix-{id}"))
+        .role("link")
         .label(mix.title.clone())
+        .focusable(true)
+        .press_on_return()
+        .cursor(Cursor::Pointer)
         .w(width)
         .gap(8.0)
+        .hover_group()
+        .hover_motion(motion::snappy(), motion::snappy())
+        // `group-active:scale-[0.98]`: Rune presses the whole card, not the picture alone.
+        .press_scale(0.98)
+        .press_motion(motion::snappy(), motion::snappy())
+        .on_press(move |s: &mut State| s.visit(Route::Mix(id.clone())))
         .child(
+            // `group-hover:scale-[1.03]` on the picture.
             el().size(width, width)
                 .radius(16.0)
                 .clip_rounded(16.0)
+                .group_scale(1.03)
                 .child(mosaic(s, &mix.tracks, width))
                 .child(scrim),
         )
@@ -553,12 +598,10 @@ where
         )
 }
 
-fn week_summary(s: &State, taste: &Taste, window_w: f32) -> Option<El> {
-    let week = browse::week_stats(&taste.plays, s.browse.opened_at_ms);
-    if week.plays == 0 {
-        return None;
-    }
+/// The last seven days in four numbers, from this device's play log (`WeekSummary`).
+fn week_summary(s: &State, week: &WeekStats, window_w: f32) -> El {
     let t = &s.theme;
+    // `mt-1 truncate text-sm text-ink-2`.
     let change_detail = match week.change {
         Some(change) => {
             let up = change >= 0.0;
@@ -567,30 +610,32 @@ fn week_summary(s: &State, taste: &Taste, window_w: f32) -> Option<El> {
                 .center_y()
                 .child(icon(
                     if up {
-                        Icon::ArrowRight
+                        Icon::ArrowUpRight
                     } else {
-                        Icon::ChevronDown
+                        Icon::ArrowDownRight
                     },
                     16.0,
-                    if up { t.accent } else { t.text3 },
+                    if up { t.accent } else { t.text2 },
                 ))
                 .child(
                     text(format!(
                         "{}% so với tuần trước",
                         (change.abs() * 100.0).round() as i64
                     ))
-                    .font(font::small())
+                    .font(font::body())
                     .color(t.text2)
                     .truncate(),
                 )
         }
-        None => text(format!("{} lượt nghe", week.plays))
-            .font(font::small())
-            .color(t.text2)
-            .truncate(),
+        None => row().child(
+            text(format!("{} lượt nghe", week.plays))
+                .font(font::body())
+                .color(t.text2)
+                .truncate(),
+        ),
     };
     let plain =
-        |value: String| row().child(text(value).font(font::small()).color(t.text2).truncate());
+        |value: String| row().child(text(value).font(font::body()).color(t.text2).truncate());
     let top_track = week.top_track.clone();
     let cards: Vec<El> = vec![
         stat_card(
@@ -652,9 +697,11 @@ fn week_summary(s: &State, taste: &Taste, window_w: f32) -> Option<El> {
         }
         out = out.child(row_cards);
     }
-    Some(out)
+    out
 }
 
+/// One number of the week (`Stat`): `rounded-3xl p-5` regular glass, an uppercase label with
+/// its icon in the accent, the value in `text-3xl font-bold`, a line under it.
 fn stat_card(s: &State, index: u32, which: Icon, label: &str, value: String, detail: El) -> El {
     let t = &s.theme;
     glass_panel(mark::STAT_CARD + index, 24.0, Variant::Regular)
@@ -663,8 +710,8 @@ fn stat_card(s: &State, index: u32, which: Icon, label: &str, value: String, det
         .child(
             col()
                 .w_full()
-                .padding(18.0)
-                .gap(8.0)
+                .min_w(0.0)
+                .padding(20.0)
                 .child(
                     row()
                         .gap(8.0)
@@ -677,7 +724,13 @@ fn stat_card(s: &State, index: u32, which: Icon, label: &str, value: String, det
                                 .truncate(),
                         ),
                 )
-                .child(text(value).font(font::display()).color(t.text).truncate())
-                .child(detail),
+                .child(
+                    text(value)
+                        .font(font::display())
+                        .color(t.text)
+                        .truncate()
+                        .mt(8.0),
+                )
+                .child(detail.mt(4.0)),
         )
 }

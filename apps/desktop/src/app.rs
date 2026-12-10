@@ -33,6 +33,8 @@ pub enum Route {
     Genre(String),
     /// Thư viện, and a playlist open in it.
     Library,
+    /// A mix Musify made from what the listener plays, by its id (`/mix/:id`).
+    Mix(String),
 }
 
 /// A page left behind, to come back to, with what the search page was showing.
@@ -156,6 +158,7 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.restorer.set_waker(waker.clone());
     s.sync.setup(waker.clone());
     s.now_playing.setup(waker.clone());
+    s.library.setup(waker.clone());
     s.login.set_waker(waker);
 }
 
@@ -460,7 +463,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         .playback
         .current()
         .and_then(|t| t.thumbnail.clone())
-        .or_else(|| s.catalog.page_art(&s.route));
+        .or_else(|| s.catalog.page_art(&s.route))
+        .or_else(|| crate::browse::page_art(s));
     if cover.is_some()
         && cover != s.aurora_for
         && let Some(img) = s.art.get(cover.as_deref(), Size::Cover)
