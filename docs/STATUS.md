@@ -34,7 +34,7 @@ The owner's brief for the rewrite, still the yardstick for every change:
 | Relax mode (widget grid) | Done | `design/relax.ts`, `features/relax` |
 | Liquid Glass | Refraction in Chromium, frost elsewhere | `glass` |
 | Deployment | Live: web app on GitHub Pages, server on Railway | `.github/workflows/pages.yml`, `Dockerfile`, `deploy/`, `docs/DEPLOY.md` |
-| Windows client (native, Rune) | Prototype: shell, glass, home chart, search, sign-in, playback, dock | `apps/desktop` |
+| Windows client (native, Rune) | Prototype: shell, glass, home chart, search, artist, playlist, album and genre pages, back navigation, sign-in, playback, dock | `apps/desktop` |
 | Android shell | Removed; to be rebuilt on `apps/web` | — |
 
 Tests: 351 in the web app, 234 in Rust, 5 in Express. The smoke test checks 39
@@ -187,11 +187,28 @@ Each of these was made on purpose. Change one only with a reason, and record it 
 ## Missing in the Windows client compared with the web app
 
 To port, with the web app as the reference: the home page proper (mixes, moods and genres,
-stats strip), charts, the full search page (filters, suggestions), artist, playlist and album
-pages, the Now Playing sheet (lyrics, queue, scrubber, volume, sleep timer, backdrops),
-library and sync, Listen Together, account pages, settings and appearance (schemes, accents,
-wallpapers, glass clarity), Conclude, relax mode, notices, downloads, the equalizer (Rune
-exposes no audio path to filter), import and export. Desktop work: media keys and the Windows
+stats strip), charts, the Now Playing sheet (lyrics, queue, scrubber, volume, sleep timer,
+backdrops), library and sync, Listen Together, account pages, settings and appearance
+(schemes, accents, wallpapers, glass clarity), Conclude, relax mode, notices, downloads, the
+equalizer (Rune exposes no audio path to filter), import and export.
+
+Search, artist, playlist, album and genre pages are ported; where they still differ:
+
+- **Track rows** have no favourite button and no track menu (the library and the menu are not
+  ported), so "Đến nghệ sĩ" by name is not reachable yet; `State::open_artist_named` and the
+  `/artist/name` lookup are there for the menu.
+- **"Lưu vào thư viện"** on playlist and album pages is left out until the library exists.
+- **"Trộn bài"** plays a shuffled copy of the list: the player has no shuffle mode to switch on
+  as the web's collection page does.
+- **Glass:** "Phát" uses the clear variant with the accent laid over it (Rune's glass has no
+  tinted variant); the mood and genre tiles are tinted panes with a lit rim over their light,
+  not glass, since each pane of glass copies the frame; the search field uses the engine's one
+  bezel and refraction (the web asks for a smaller bezel there).
+- **Type:** Inter stands in for Bricolage Grotesque in headings, so they set wider.
+- **Shelves** scroll sideways with Shift and the wheel or a trackpad, without snapping.
+- **Loading placeholders** do not pulse.
+
+Desktop work: media keys and the Windows
 media overlay (SMTC), an installer and updates, a tray icon.
 
 ## Missing compared with Aurora
@@ -640,3 +657,32 @@ Newest last. One entry per milestone or owner request.
     at rest with the home page loaded (D3D12 takes a good part of it), 0.15 % of one core at
     rest (the window draws no frames when nothing moves).
   - Not verified: sound by ear, a long session, memory while playing in the release build.
+- 2026-12-10 — **Windows client: search, artist, playlist, album and genre pages, and going
+  back** (sub-agent, own branch). Ported from `features/search`, `features/artist`,
+  `features/collection` and the `tracks` pieces they use. Search: the sticky glass field with
+  YouTube Music's suggestions (arrow keys into the list), the five filters, recent searches
+  kept on the computer (`%APPDATA%\Musify Desktop\recent-searches.json`, as the web keeps them
+  in the browser), moods and genres before searching, then artists, playlists, albums and
+  songs with "Xem thêm kết quả", the old results dimmed while a new query loads, and the web's
+  loading, empty and error states. As on the web there is no top-result card (the old desktop
+  page had one). Artist: two columns from 1280 pt with the left one held in view, play,
+  shuffle, "Giới thiệu" with "Đọc thêm", ten songs then all, related artists. Playlist and
+  album: cover (or a mosaic), eyebrow, length, play, shuffle, numbered rows for albums, other
+  versions or related playlists. Genre: its sections as shelves. While nothing plays the aurora
+  follows the page's artwork (`usePageArt`).
+  - Navigation: routes carry their ids (`Route::Artist`, `Collection(kind, id)`, `Genre`,
+    `ArtistNamed`); a history of 50 visits keeps the search query and filter so going back
+    restores them; the nav's "Tìm kiếm" opens a fresh search as the web's link does. Back is
+    a glass button at the titlebar's left end (the window has no browser chrome), the mouse's
+    back button, Alt+Left and the Back key. Each page opens at the top, as the web's
+    `ScrollToTop`. Pages stay cached (24 of each kind), so going back shows them at once.
+  - Verified with headless renders against the local server at 1280×820 and 1000×760: idle
+    search with moods and genres and a recent search, results for "son tung" with the
+    suggestion list, the sticky field with albums and songs scrolling under it, the Album
+    filter, Sơn Tùng M-TP's page (wide and narrow, "Đọc thêm", all 76 songs, related artists),
+    a related artist, Alt+Left, the titlebar's back button and the mouse's back button
+    restoring the search with its filter, the Sky Tour album, the "Buồn" mood page, keyboard
+    picking of a suggestion, the empty, loading and error states. Compared with the web app's
+    search and artist pages at 1280×820 in a browser: same sections, order, sizes and words.
+  - Not verified: playing from these pages with a session (the headless runs were signed out;
+    "Phát" reached the sign-in prompt with the album's tracks queued), a real window.

@@ -3,13 +3,16 @@
 //! to bend. The nav capsule floats at the top, inside the titlebar the app draws itself; the
 //! dock floats at the bottom; dialogs go over everything.
 
+mod artist;
+mod back;
+mod collection;
 mod dock;
 mod home;
 mod nav;
 mod search;
 mod sign_in;
 
-use rune::{Cx, El, KeyEvent, SurfaceFit, Tx, col, el};
+use rune::{Cx, El, KeyEvent, PointerButton, SurfaceFit, Tx, col, el};
 
 use crate::app::{Route, State};
 use crate::glass::{self, Variant};
@@ -31,7 +34,18 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(aurora(s))
         .child(page(s, w))
         .child(titlebar(s))
-        .child(dock::dock(s, w));
+        .child(dock::dock(s, w))
+        // Back as in a browser: the mouse's back button, and (before focus moves on arrows)
+        // Alt+Left and the Back key; `on_key` takes them when nothing has focus.
+        .on_button(|s: &mut State, b: PointerButton, _: &mut Tx| {
+            b == PointerButton::Back && s.back()
+        })
+        .on_key_preview(|s: &mut State, ev: &KeyEvent, _: &mut Tx| {
+            is_back_key(ev) && {
+                s.back();
+                true
+            }
+        });
     if let Some(form) = &s.sign_in {
         root = root.child(sign_in::sign_in(s, form));
     }
@@ -66,19 +80,30 @@ fn titlebar(s: &State) -> El {
         .h(TITLEBAR)
         .window_drag()
         .center()
+        .child(back::back(s))
         .child(nav::nav(s))
 }
 
 fn page(s: &State, width: f32) -> El {
-    let body = match s.route {
+    let body = match &s.route {
         Route::Home => home::home(s, width),
         Route::Search => search::search(s, width),
+        Route::Artist(id) => artist::artist(s, id, width),
+        Route::ArtistNamed(name) => artist::artist_named(s, name),
+        Route::Collection(kind, id) => collection::collection(s, *kind, id, width),
+        Route::Genre(id) => collection::genre(s, id, width),
+    };
+    // A page of its own per address, so each opens at the top as the web's `ScrollToTop` does.
+    let key = match &s.route {
+        Route::Home => "page-home".to_owned(),
+        Route::Search => "page-search".to_owned(),
+        Route::Artist(id) => format!("page-artist-{id}"),
+        Route::ArtistNamed(name) => format!("page-artist-named-{name}"),
+        Route::Collection(kind, id) => format!("page-{}-{id}", kind.path()),
+        Route::Genre(id) => format!("page-genre-{id}"),
     };
     col()
-        .key(match s.route {
-            Route::Home => "page-home",
-            Route::Search => "page-search",
-        })
+        .key(key)
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .min_h(0.0)
         .scroll(rune::ScrollSpec {
@@ -95,11 +120,20 @@ fn page(s: &State, width: f32) -> El {
         )
 }
 
+/// The Back key some keyboards and mice send, and Alt+Left, as in a browser.
+fn is_back_key(ev: &KeyEvent) -> bool {
+    use rune::Key;
+    matches!(ev.key, Key::BrowserBack) || (matches!(ev.key, Key::Left) && ev.mods.alt)
+}
+
 /// Keys that work anywhere a text field is not taking them (`player/useShortcuts.ts`).
 pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     use rune::{Key, MediaKey};
     let typing = tx.text_focused();
     match &ev.key {
+        _ if is_back_key(ev) => {
+            s.back();
+        }
         Key::Media(MediaKey::PlayPause) => s.toggle(),
         Key::Media(MediaKey::Next) => s.next(),
         Key::Media(MediaKey::Previous) => s.previous(),

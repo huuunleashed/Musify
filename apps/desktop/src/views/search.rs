@@ -1,178 +1,613 @@
-//! Tìm kiếm: the floating glass search bar, and results as they arrive.
+//! Tìm kiếm (`features/search/SearchPage.tsx`): a glass field that stays at the top while
+//! results scroll under it, with what YouTube Music would complete it to; filters; recent
+//! searches and moods and genres before anything is searched; then artists, playlists, albums
+//! and songs. The mood and genre tiles (`tracks/GenreChips.tsx`) live here too.
 
-use rune::{El, col, el, row, text, text_input};
+use rune::{
+    Color, Cursor, El, Key, KeyEvent, TextStyle, Tx, col, el, oklcha, row, text, text_input,
+};
 
-use super::glass_panel;
-use crate::api::TopResult;
+use super::artist::{artist_chip, chip_width};
+use super::collection::{collection_card, side_scroller};
+use super::{PAGE_PAD, glass_panel};
+use crate::api::{ArtistCard, Collection, GenreChip, Track};
 use crate::app::{Load, State};
-use crate::art::Size;
+use crate::catalog::{Filter, Shown, columns};
 use crate::glass::{Variant, mark};
-use crate::theme::font;
-use crate::ui::{Icon, cover, icon, icon_button, track_row};
+use crate::theme::{font, motion};
+use crate::ui::{
+    Icon, empty_state, error_notice, icon, row_skeletons, section_title, track_row_lead,
+    wash_button,
+};
 
-/// The search field, a glass capsule at the head of the page, centred.
-fn search_bar(s: &State) -> El {
+/// Where the field holds while the page scrolls (`md:top-20`).
+const STICKY_TOP: f32 = 80.0;
+const FIELD_H: f32 = 56.0;
+
+pub fn search(s: &State, window_w: f32) -> El {
+    let se = &s.catalog.search;
+    let mut page = col()
+        .key("search")
+        .role("region")
+        .label("Tìm kiếm")
+        .w_full()
+        .child(field(s))
+        .child(filters(s));
+    if se.searchable() {
+        page = page.child(results(s, window_w));
+    } else {
+        if !se.recent.is_empty() {
+            page = page.child(recent(s));
+        }
+        page = page.child(discover(s, window_w));
+    }
+    page
+}
+
+// ---------------------------------------------------------------- the field
+
+fn field(s: &State) -> El {
     let t = &s.theme;
-    let field = text_input(&s.query, font::body())
+    let se = &s.catalog.search;
+    let terms = se.suggest.offered(&se.draft.text);
+    let showing = !terms.is_empty();
+    let input = text_input(&se.draft, TextStyle::new(18.0, 400.0))
         .key("search-field")
-        .label("Tìm bài hát, nghệ sĩ")
-        .placeholder("Tìm bài hát, nghệ sĩ…", t.text3)
+        .label("Tìm kiếm")
+        .placeholder("Bài hát, nghệ sĩ, album, danh sách phát…", t.text3)
         .color(t.text)
+        .expanded(showing)
         .grow(1.0)
         .shrink()
-        .on_edit(|s: &mut State| &mut s.query)
-        .on_input_change(|s: &mut State, _| s.query_changed())
-        .on_submit(|s: &mut State, _| s.query_changed());
+        .on_edit(|s: &mut State| &mut s.catalog.search.draft)
+        .on_input_change(|s: &mut State, tx: &mut Tx| s.search_typed(tx))
+        .on_submit(|s: &mut State, tx: &mut Tx| s.search_submit(tx))
+        .on_focus_change(|s: &mut State, focused: bool, _: &mut Tx| {
+            if focused {
+                s.catalog.search.suggest.open = true;
+            }
+        })
+        .on_input_key(
+            move |s: &mut State, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+                Key::Down if showing => {
+                    tx.focus("suggest-0", true);
+                    true
+                }
+                Key::Escape if s.catalog.search.suggest.open => {
+                    s.catalog.search.suggest.open = false;
+                    true
+                }
+                _ => false,
+            },
+        );
     let mut inner = row()
         .w_full()
         .h_full()
-        .px(16.0)
-        .gap(10.0)
+        .pl(20.0)
+        .pr(8.0)
+        .gap(12.0)
         .center_y()
-        .child(icon(Icon::Search, 18.0, t.text2))
-        .child(field);
-    if !s.query.text.is_empty() {
+        .child(icon(Icon::Search, 20.0, t.text2))
+        .child(input);
+    if !se.draft.text.is_empty() {
         inner = inner.child(
-            icon_button("search-clear", "Xoá", Icon::Close, 30.0, t).on_press(|s: &mut State| {
-                s.query.replace_text("");
-                s.query_changed();
-            }),
+            el().key("search-clear")
+                .role("button")
+                .label("Xóa nội dung tìm kiếm")
+                .help("Xóa nội dung tìm kiếm")
+                .focusable(true)
+                .press_on_return()
+                .cursor(Cursor::Pointer)
+                .size(40.0, 40.0)
+                .radius(20.0)
+                .center()
+                .hover_fill(t.press)
+                .press_scale(0.92)
+                .press_motion(motion::snappy(), motion::snappy())
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    s.catalog.search.draft.replace_text("");
+                    s.search_typed(tx);
+                    tx.focus("search-field", false);
+                })
+                .child(icon(Icon::Close, 20.0, t.text2)),
         );
     }
-    el().key("search-bar-wrap").w_full().h(52.0).center().child(
-        glass_panel(mark::SEARCH, 26.0, Variant::Regular)
-            .key("search-bar")
-            .w_full()
-            .max_w(620.0)
-            .h(52.0)
-            .child(inner),
-    )
+    let bar = glass_panel(mark::SEARCH, FIELD_H / 2.0, Variant::Regular)
+        .key("search-bar")
+        .role("search")
+        .w_full()
+        .h(FIELD_H)
+        .child(inner);
+    let mut wrap = el()
+        .key("search-sticky")
+        .w_full()
+        .h(FIELD_H)
+        .sticky_top(STICKY_TOP)
+        // Focus leaving both the field and its list puts the list away (the web's `onBlur`).
+        .on_focus_within_change(|s: &mut State, inside: bool, _: &mut Tx| {
+            if !inside {
+                s.catalog.search.suggest.open = false;
+            }
+        })
+        .child(bar);
+    if showing {
+        wrap = wrap.child(suggestions(s, terms));
+    }
+    wrap
 }
 
-pub fn search(s: &State, _window_w: f32) -> El {
+/// What YouTube Music would complete the field to, under it (`absolute inset-x-0 top-16`).
+fn suggestions(s: &State, terms: Vec<String>) -> El {
     let t = &s.theme;
-    let q = s.query.text.trim();
-    let head = text(if q.is_empty() {
-        "Tìm kiếm".to_owned()
-    } else {
-        format!("Kết quả cho “{q}”")
-    })
-    .font(font::display())
-    .color(t.text)
-    .role("heading")
-    .level(1);
-    let body = match &s.search {
-        Load::Idle => text("Gõ tên bài hát hoặc nghệ sĩ vào ô phía trên.")
-            .font(font::body())
-            .color(t.text2)
-            .key("search-hint"),
-        Load::Loading => text("Đang tìm…")
-            .font(font::body())
-            .color(t.text3)
-            .key("search-loading")
-            .role("status"),
-        Load::Failed(msg) => text(msg.clone())
-            .font(font::body())
-            .color(t.text2)
-            .wrap()
-            .key("search-error")
-            .role("alert"),
-        Load::Ready(page) if page.results.is_empty() => {
-            text("Không tìm thấy bài nào. Thử từ khoá khác nhé.")
-                .font(font::body())
-                .color(t.text2)
-                .key("search-empty")
-        }
-        Load::Ready(page) => {
-            let mut list = col().key("search-list").w_full().gap(2.0);
-            for i in 0..page.results.len() {
-                list = list.child(track_row(s, "search", &page.results, i));
-            }
-            let mut out = col().w_full().gap(26.0);
-            if let Some(top) = top_result(s, page.top_result.as_ref()) {
-                out = out.child(top);
-            }
-            out.child(
-                col()
-                    .w_full()
-                    .gap(10.0)
-                    .child(
-                        text("Bài hát")
-                            .font(font::title())
-                            .color(t.text)
-                            .role("heading")
-                            .level(2),
-                    )
-                    .child(list),
-            )
-        }
-    };
+    let count = terms.len();
+    let mut list = col().w_full().padding(8.0);
+    for (i, term) in terms.into_iter().enumerate() {
+        let picked = term.clone();
+        list = list.child(
+            row()
+                .key(format!("suggest-{i}"))
+                .role("option")
+                .label(term.clone())
+                .focusable(true)
+                .press_on_return()
+                .cursor(Cursor::Pointer)
+                .w_full()
+                .min_h(44.0)
+                .px(12.0)
+                .gap(12.0)
+                .center_y()
+                .radius(16.0)
+                .hover_fill(t.press)
+                .on_press(move |s: &mut State, tx: &mut Tx| s.search_for(&picked, tx))
+                .on_key(
+                    move |s: &mut State, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+                        Key::Down => {
+                            tx.focus(format!("suggest-{}", (i + 1).min(count - 1)), true);
+                            true
+                        }
+                        Key::Up if i == 0 => {
+                            tx.focus("search-field", true);
+                            true
+                        }
+                        Key::Up => {
+                            tx.focus(format!("suggest-{}", i - 1), true);
+                            true
+                        }
+                        Key::Escape => {
+                            s.catalog.search.suggest.open = false;
+                            tx.focus("search-field", true);
+                            true
+                        }
+                        _ => false,
+                    },
+                )
+                .child(icon(Icon::Search, 16.0, t.text3))
+                .child(
+                    text(term)
+                        .font(TextStyle::new(16.0, 500.0))
+                        .color(t.text)
+                        .truncate(),
+                ),
+        );
+    }
+    glass_panel(mark::SUGGEST, 24.0, Variant::Panel)
+        .key("suggest")
+        .role("listbox")
+        .label("Gợi ý")
+        .pin(Some(0.0), Some(FIELD_H + 8.0), Some(0.0), None)
+        .child(list)
+}
+
+fn filters(s: &State) -> El {
+    let t = &s.theme;
+    let current = s.catalog.search.filter;
+    let mut bar = row()
+        .key("search-filters")
+        .role("group")
+        .label("Loại kết quả")
+        .mt(16.0)
+        .gap(6.0);
+    for f in Filter::EVERY {
+        let on = f == current;
+        bar = bar.child(
+            el().key(format!("filter-{}", f.key()))
+                .role("button")
+                .label(f.label())
+                .checked(on)
+                .focusable(true)
+                .press_on_return()
+                .cursor(Cursor::Pointer)
+                .h(36.0)
+                .px(16.0)
+                .radius(18.0)
+                .center()
+                .fill(if on { t.text } else { t.hover })
+                .hover_fill(if on { t.text } else { t.press })
+                .press_scale(0.96)
+                .press_motion(motion::snappy(), motion::snappy())
+                .on_press(move |s: &mut State| s.search_filter(f))
+                .child(text(f.label()).font(font::medium()).color(if on {
+                    t.on_accent
+                } else {
+                    t.text
+                })),
+        );
+    }
+    bar
+}
+
+// ---------------------------------------------------------------- before searching
+
+/// "Tìm gần đây": what was searched on this computer.
+fn recent(s: &State) -> El {
+    let t = &s.theme;
+    let mut chips = el().w_full().mt(16.0).flex_wrap().gap(8.0);
+    for (i, term) in s.catalog.search.recent.iter().enumerate() {
+        let picked = term.clone();
+        chips = chips.child(
+            el().key(format!("recent-{i}"))
+                .role("button")
+                .label(term.clone())
+                .focusable(true)
+                .press_on_return()
+                .cursor(Cursor::Pointer)
+                .h(36.0)
+                .px(16.0)
+                .radius(18.0)
+                .center()
+                .fill(t.hover)
+                .hover_fill(t.press)
+                .press_scale(0.96)
+                .press_motion(motion::snappy(), motion::snappy())
+                .on_press(move |s: &mut State, tx: &mut Tx| s.search_for(&picked, tx))
+                .child(text(term.clone()).font(font::medium()).color(t.text)),
+        );
+    }
     col()
+        .key("recent")
         .w_full()
-        .gap(24.0)
-        .child(search_bar(s))
-        .child(head)
-        .child(body)
-}
-
-fn top_result(s: &State, top: Option<&TopResult>) -> Option<El> {
-    let t = &s.theme;
-    let (art, title, subtitle, playable) = match top? {
-        TopResult::Artist { artist } => (
-            artist.thumbnail.clone(),
-            artist.name.clone(),
-            artist
-                .subtitle
-                .clone()
-                .or_else(|| artist.subscribers.clone())
-                .unwrap_or_else(|| "Nghệ sĩ".into()),
-            false,
-        ),
-        TopResult::Track { track } => (
-            track.thumbnail.clone(),
-            track.title.clone(),
-            track.artist.clone(),
-            true,
-        ),
-    };
-    let mut card = glass_panel(mark::TOP_RESULT, 22.0, Variant::Panel)
-        .key("top-result")
-        .w_full()
-        .max_w(560.0)
-        .h(152.0)
+        .mt(40.0)
         .child(
             row()
                 .w_full()
-                .h_full()
-                .padding(18.0)
-                .gap(18.0)
+                .justify_between()
                 .center_y()
-                .child(cover(
-                    s,
-                    art.as_deref(),
-                    116.0,
-                    if playable { 14.0 } else { 58.0 },
-                    Size::Cover,
-                ))
+                .child(section_title("Tìm gần đây", t))
                 .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .gap(6.0)
-                        .child(text("Kết quả hàng đầu").font(font::tiny()).color(t.text3))
-                        .child(text(title).font(font::title()).color(t.text).truncate())
-                        .child(text(subtitle).font(font::body()).color(t.text2).truncate()),
+                    el().key("recent-clear")
+                        .role("button")
+                        .label("Xóa")
+                        .focusable(true)
+                        .press_on_return()
+                        .cursor(Cursor::Pointer)
+                        .hover_group()
+                        .on_press(|s: &mut State| s.clear_recent_searches())
+                        .child(
+                            text("Xóa")
+                                .font(font::medium())
+                                .color(t.text2)
+                                .group_color(t.text),
+                        ),
                 ),
-        );
-    if playable {
-        card = card
-            .role("button")
-            .label("Phát kết quả hàng đầu")
-            .focusable(true)
-            .press_on_return()
-            .cursor(rune::Cursor::Pointer)
-            .press_scale(0.99)
-            .on_press(|s: &mut State| s.play_from("top", 0));
+        )
+        .child(chips)
+}
+
+/// "Khám phá": moods and genres to open.
+fn discover(s: &State, window_w: f32) -> El {
+    let t = &s.theme;
+    let mut section = col()
+        .key("discover")
+        .w_full()
+        .mt(40.0)
+        .child(section_title("Khám phá", t));
+    let cols = columns(window_w, 2, &[(640.0, 3), (1024.0, 4), (1280.0, 6)]);
+    let avail = (window_w - 2.0 * PAGE_PAD).max(320.0);
+    let tile_w = ((avail - 12.0 * (cols as f32 - 1.0)) / cols as f32).floor();
+    match &s.catalog.genres {
+        Load::Idle | Load::Loading => {
+            let mut grid = el().w_full().mt(32.0).flex_wrap().gap(12.0).a11y_hidden();
+            for _ in 0..6 {
+                grid = grid.child(el().size(tile_w, 72.0).radius(22.0).fill(t.hover));
+            }
+            section = section.child(grid);
+        }
+        // As the web, nothing to explore when the list could not be had.
+        Load::Failed(_) => {}
+        Load::Ready(g) => {
+            section = section
+                .child(tiles(s, "moods", "Tâm trạng", &g.moods, tile_w))
+                .child(tiles(s, "genres", "Thể loại", &g.genres, tile_w));
+        }
     }
-    Some(card)
+    section
+}
+
+fn tiles(s: &State, key: &str, title: &str, list: &[GenreChip], tile_w: f32) -> El {
+    let t = &s.theme;
+    if list.is_empty() {
+        return el().key(format!("{key}-none"));
+    }
+    let mut grid = el().w_full().mt(12.0).flex_wrap().gap(12.0);
+    for (i, g) in list.iter().enumerate() {
+        grid = grid.child(genre_tile(s, g, tile_w, format!("{key}-{i}")));
+    }
+    col()
+        .key(key.to_owned())
+        .w_full()
+        .mt(32.0)
+        .child(
+            text(title.to_owned())
+                .font(font::strong())
+                .color(t.text2)
+                .role("heading")
+                .level(3),
+        )
+        .child(grid)
+}
+
+/// A mood or genre with its colour lit behind it. The web makes each tile a pane of glass that
+/// bends the light at its rim; glass costs a copy of the frame per pane, so here the tile is a
+/// tinted pane with a lit rim over the same light, and the light brightens on hover.
+fn genre_tile(s: &State, g: &GenreChip, w: f32, key: String) -> El {
+    let t = &s.theme;
+    const H: f32 = 72.0;
+    let hue = rune::color::hex(&g.color).unwrap_or(t.accent);
+    let id = g.id.clone();
+    // `.genre-light`: `inset: -18% -4% 34% 44%`, a radial glow out to its closest sides.
+    let (lw, lh) = (w * 0.60, H * 0.84);
+    let light = el()
+        .absolute(w * 0.44, -H * 0.18)
+        .size(lw, lh)
+        .radial_gradient(
+            [0.5, 0.5],
+            [lw / 2.0, lh / 2.0],
+            [(0.0, hue), (0.5, hue.alpha(0.55)), (1.0, hue.alpha(0.0))],
+        )
+        .group_opacity(0.8, 1.0)
+        .a11y_hidden();
+    el().key(key)
+        .role("link")
+        .label(g.name.clone())
+        .focusable(true)
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .size(w, H)
+        .hover_group()
+        .press_scale(0.97)
+        .press_motion(motion::snappy(), motion::snappy())
+        .on_press(move |s: &mut State| s.open_genre(id.clone()))
+        .child(light)
+        .child(
+            row()
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .radius(22.0)
+                .fill(oklcha(0.22, 0.02, 265.0, 0.22))
+                .border(1.0, Color::WHITE.alpha(0.12))
+                .px(16.0)
+                .pb(12.0)
+                .gap(8.0)
+                .items_end()
+                .justify_between()
+                .child(
+                    text(g.name.clone())
+                        .font(TextStyle::new(16.0, 600.0))
+                        .color(t.text)
+                        .truncate(),
+                )
+                .child(el().mb(2.0).group_opacity(0.0, 1.0).child(icon(
+                    Icon::ArrowUpRight,
+                    16.0,
+                    t.text2,
+                ))),
+        )
+}
+
+// ---------------------------------------------------------------- results
+
+/// One source's part of the page, for the filter in force.
+struct Part<'a, T> {
+    items: &'a [T],
+    pending: bool,
+    failed: Option<&'a str>,
+    stale: bool,
+}
+
+fn part<'a, T, D>(shown: Option<Shown<'a, D>>, pick: impl Fn(&'a D) -> &'a [T]) -> Part<'a, T> {
+    match shown {
+        Some(Shown::Ready { data, stale }) => Part {
+            items: pick(data),
+            pending: false,
+            failed: None,
+            stale,
+        },
+        Some(Shown::Pending) => Part {
+            items: &[],
+            pending: true,
+            failed: None,
+            stale: false,
+        },
+        Some(Shown::Failed(message)) => Part {
+            items: &[],
+            pending: false,
+            failed: Some(message),
+            stale: false,
+        },
+        None => Part {
+            items: &[],
+            pending: false,
+            failed: None,
+            stale: false,
+        },
+    }
+}
+
+fn results(s: &State, window_w: f32) -> El {
+    let t = &s.theme;
+    let se = &s.catalog.search;
+    let q = se.committed.as_str();
+    let f = se.filter;
+    let tracks = f.wants_tracks().then(|| se.tracks.view(q));
+    let artists_view = f.wants_tracks().then(|| se.tracks.view(q));
+    let songs: Part<Track> = part(
+        tracks,
+        |d| {
+            if f.shows_songs() { &d.results[..] } else { &[] }
+        },
+    );
+    let artists: Part<ArtistCard> = part(artists_view, |d| {
+        if f.shows_artists() {
+            &d.artists[..]
+        } else {
+            &[]
+        }
+    });
+    let playlists: Part<Collection> = part(
+        f.wants_playlists().then(|| se.playlists.view(q)),
+        |d| &d[..],
+    );
+    let albums: Part<Collection> = part(f.wants_albums().then(|| se.albums.view(q)), |d| &d[..]);
+
+    let found = !(songs.items.is_empty()
+        && artists.items.is_empty()
+        && playlists.items.is_empty()
+        && albums.items.is_empty());
+    let pending = songs.pending || playlists.pending || albums.pending;
+    let failed = songs.failed.or(playlists.failed).or(albums.failed);
+    let stale = songs.stale || playlists.stale || albums.stale;
+
+    if !found {
+        return if pending {
+            row_skeletons(8, t).key("search-loading")
+        } else if let Some(message) = failed {
+            error_notice(
+                "search-error",
+                "Không tìm kiếm được.",
+                message,
+                t,
+                |s: &mut State| s.search_retry(),
+            )
+        } else {
+            empty_state(
+                "search-empty",
+                &format!("Không thấy kết quả cho “{q}”"),
+                "Thử từ khóa ngắn hơn, hoặc đổi loại kết quả.",
+                t,
+            )
+        };
+    }
+
+    let mut out = col()
+        .key("search-results")
+        .w_full()
+        .busy(stale)
+        .opacity(if stale { 0.5 } else { 1.0 });
+    if !artists.items.is_empty() {
+        let size = chip_width(window_w);
+        let chips: Vec<El> = artists
+            .items
+            .iter()
+            .enumerate()
+            .map(|(i, a)| artist_chip(s, a, size, format!("search-artist-{i}-{}", a.id)))
+            .collect();
+        let list = if f == Filter::Artists {
+            let mut wrap = el().w_full().mt(12.0).flex_wrap().gap(16.0);
+            for chip in chips {
+                wrap = wrap.child(chip);
+            }
+            wrap
+        } else {
+            side_scroller("search-artists-scroll", 16.0, chips).mt(8.0)
+        };
+        out = out.child(
+            col()
+                .key("search-artists")
+                .w_full()
+                .mt(40.0)
+                .child(section_title("Nghệ sĩ", t))
+                .child(list),
+        );
+    }
+    for (key, title, part) in [
+        ("search-playlists", "Danh sách phát", &playlists),
+        ("search-albums", "Album", &albums),
+    ] {
+        if !part.items.is_empty() {
+            out = out.child(card_grid(s, key, title, part.items, f.preview(), window_w));
+        }
+    }
+    if !songs.items.is_empty() {
+        out = out.child(song_list(s, songs.items));
+    }
+    out
+}
+
+/// Cards in as many columns as the window takes (`grid-cols-2 sm:3 lg:5 2xl:7`).
+fn card_grid(
+    s: &State,
+    key: &str,
+    title: &str,
+    items: &[Collection],
+    preview: usize,
+    window_w: f32,
+) -> El {
+    let t = &s.theme;
+    let cols = columns(window_w, 2, &[(640.0, 3), (1024.0, 5), (1536.0, 7)]);
+    let avail = (window_w - 2.0 * PAGE_PAD).max(320.0);
+    let size = ((avail - 16.0 * (cols as f32 - 1.0)) / cols as f32).floor();
+    let mut grid = el().w_full().mt(12.0).flex_wrap().gaps(24.0, 16.0);
+    for (i, c) in items.iter().take(preview).enumerate() {
+        grid = grid.child(collection_card(s, c, size, format!("{key}-{i}-{}", c.id)));
+    }
+    col()
+        .key(key.to_owned())
+        .w_full()
+        .mt(40.0)
+        .child(section_title(title, t))
+        .child(grid)
+}
+
+/// "Bài hát", in as many columns as fit (`track-grid`), and more on request.
+fn song_list(s: &State, songs: &[Track]) -> El {
+    let t = &s.theme;
+    let se = &s.catalog.search;
+    let mut grid = el()
+        .key("search-songs-list")
+        .w_full()
+        .mt(12.0)
+        .auto_fill_columns(400.0)
+        .gaps(0.0, 32.0);
+    for i in 0..songs.len() {
+        grid = grid.child(track_row_lead(s, "search", songs, i, None));
+    }
+    let mut section = col()
+        .key("search-songs")
+        .w_full()
+        .mt(40.0)
+        .child(section_title("Bài hát", t))
+        .child(grid);
+    let has_more = matches!(
+        se.tracks.view(&se.committed),
+        Shown::Ready { data, stale: false } if data.has_more
+    );
+    if has_more {
+        let busy = se.more_busy;
+        let mut more = wash_button(
+            "search-more",
+            if busy {
+                "Đang tải…"
+            } else {
+                "Xem thêm kết quả"
+            },
+            t,
+        )
+        .disabled(busy);
+        if busy {
+            more = more.opacity(0.6);
+        } else {
+            more = more.on_press(|s: &mut State| s.search_more());
+        }
+        section = section.child(row().mt(24.0).child(more));
+    }
+    section
 }

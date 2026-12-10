@@ -64,7 +64,7 @@ fn item(s: &State, route: Route, label: &'static str, which: Icon, key: &'static
         .gap(8.0)
         .center_y()
         .radius(20.0)
-        .on_press(move |s: &mut State, tx: &mut Tx| s.go(route, tx));
+        .on_press(move |s: &mut State, tx: &mut Tx| s.go(route.clone(), tx));
     if on {
         // One highlight that flies between items, as the web app's `layoutId="nav-active"`.
         // First, so it sits behind the icon and the label.

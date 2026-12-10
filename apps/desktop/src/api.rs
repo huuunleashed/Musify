@@ -88,13 +88,8 @@ pub struct ArtistCard {
     pub thumbnail: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "lowercase")]
-pub enum TopResult {
-    Artist { artist: ArtistCard },
-    Track { track: Track },
-}
-
+/// One page of `/search`. The web shows no top result (the first artist leads the artists), so
+/// `topResult` is not read.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchPage {
@@ -102,12 +97,13 @@ pub struct SearchPage {
     pub query: String,
     #[serde(default)]
     pub results: Vec<Track>,
-    #[serde(default)]
-    pub top_result: Option<TopResult>,
+    /// Only on the first page.
     #[serde(default)]
     pub artists: Vec<ArtistCard>,
     #[serde(default)]
     pub has_more: bool,
+    #[serde(default)]
+    pub offset: usize,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -319,8 +315,13 @@ impl Api {
         Ok(())
     }
 
-    pub fn search(&self, q: &str) -> Result<SearchPage, ApiError> {
-        self.get("/search", &[("q", q), ("limit", "30")])
+    /// One page of tracks (the web's `SEARCH_PAGE_SIZE`, 20) from `offset`.
+    pub fn search(&self, q: &str, offset: usize) -> Result<SearchPage, ApiError> {
+        let offset = offset.to_string();
+        self.get(
+            "/search",
+            &[("q", q), ("limit", "20"), ("offset", offset.as_str())],
+        )
     }
 
     pub fn chart(&self, region: &str) -> Result<Chart, ApiError> {
@@ -351,6 +352,179 @@ impl Api {
             .limit(MAX_IMAGE_BYTES)
             .read_to_vec()
             .map_err(ApiError::network)
+    }
+}
+
+// ---------------------------------------------------------------- the catalogue (search, artists,
+// playlists, albums, moods and genres)
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum CollectionKind {
+    #[default]
+    Playlist,
+    Album,
+}
+
+impl CollectionKind {
+    /// Its address on the server, and the web's route (`/playlist/:id`, `/album/:id`).
+    pub fn path(self) -> &'static str {
+        match self {
+            CollectionKind::Playlist => "playlist",
+            CollectionKind::Album => "album",
+        }
+    }
+}
+
+/// A playlist or an album as a card (`<card>` in the contract).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Collection {
+    pub id: String,
+    #[serde(default)]
+    pub kind: CollectionKind,
+    #[serde(default)]
+    pub name: String,
+    /// Who made it; empty when unknown.
+    #[serde(default)]
+    pub subtitle: Option<String>,
+    #[serde(default)]
+    pub thumbnail: Option<String>,
+    #[serde(default)]
+    pub track_count: Option<u32>,
+    #[serde(default)]
+    pub year: Option<i32>,
+}
+
+/// `/playlist/:id`, `/album/:id`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionPage {
+    #[serde(flatten)]
+    pub card: Collection,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub tracks: Vec<Track>,
+    #[serde(default)]
+    pub related: Vec<Collection>,
+}
+
+/// `/artist/:id`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtistProfile {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// Display text; may be empty.
+    #[serde(default)]
+    pub subscribers: String,
+    #[serde(default)]
+    pub thumbnail: Option<String>,
+    #[serde(default)]
+    pub songs: Vec<Track>,
+    #[serde(default)]
+    pub related_artists: Vec<ArtistCard>,
+}
+
+/// A mood or genre tile.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct GenreChip {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// `#rrggbb`.
+    #[serde(default)]
+    pub color: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Genres {
+    #[serde(default)]
+    pub moods: Vec<GenreChip>,
+    #[serde(default)]
+    pub genres: Vec<GenreChip>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct GenreSection {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub items: Vec<Collection>,
+}
+
+/// `/browse/genre/:id`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct GenrePage {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub sections: Vec<GenreSection>,
+}
+
+#[derive(Deserialize)]
+struct Suggestions {
+    #[serde(default)]
+    suggestions: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct CollectionHits {
+    #[serde(default)]
+    results: Vec<Collection>,
+}
+
+#[derive(Deserialize)]
+struct Resolved {
+    artist: Option<ArtistCard>,
+}
+
+impl Api {
+    /// What YouTube Music would complete `q` to.
+    pub fn suggestions(&self, q: &str) -> Result<Vec<String>, ApiError> {
+        let body: Suggestions = self.get("/search/suggestions", &[("q", q)])?;
+        Ok(body.suggestions)
+    }
+
+    /// Playlists or albums for `q`.
+    pub fn search_collections(
+        &self,
+        q: &str,
+        kind: CollectionKind,
+    ) -> Result<Vec<Collection>, ApiError> {
+        let kind = match kind {
+            CollectionKind::Playlist => "playlists",
+            CollectionKind::Album => "albums",
+        };
+        let body: CollectionHits = self.get("/search/collections", &[("q", q), ("kind", kind)])?;
+        Ok(body.results)
+    }
+
+    pub fn artist(&self, id: &str) -> Result<ArtistProfile, ApiError> {
+        self.get(&format!("/artist/{}", encode(id)), &[])
+    }
+
+    /// The lead artist of a credit line ("MIN, Trúc Nhân"); `None` when nothing matches.
+    pub fn resolve_artist(&self, name: &str) -> Result<Option<ArtistCard>, ApiError> {
+        let body: Resolved = self.get("/artist/resolve", &[("name", name)])?;
+        Ok(body.artist)
+    }
+
+    pub fn collection(&self, kind: CollectionKind, id: &str) -> Result<CollectionPage, ApiError> {
+        self.get(&format!("/{}/{}", kind.path(), encode(id)), &[])
+    }
+
+    pub fn genres(&self) -> Result<Genres, ApiError> {
+        self.get("/browse/genres", &[])
+    }
+
+    pub fn genre(&self, id: &str) -> Result<GenrePage, ApiError> {
+        self.get(&format!("/browse/genre/{}", encode(id)), &[])
     }
 }
 
@@ -438,20 +612,52 @@ mod tests {
     }
 
     #[test]
-    fn search_answers_parse_with_either_top_result() {
+    fn search_answers_parse_with_or_without_a_top_result() {
         let page: SearchPage = serde_json::from_str(
             r#"{"query":"a","results":[{"id":"qHpE45b4INk","title":"Nơi Này Có Anh","artist":"Sơn Tùng M-TP","thumbnail":null,"duration":261,"durationLabel":"4:21"}],
                "topResult":{"type":"artist","artist":{"id":"UC1","name":"Sơn Tùng M-TP","subscribers":"11 Tr","thumbnail":null}},
-               "artists":[],"totalResults":1,"hasMore":false,"offset":0,"limit":20}"#,
+               "artists":[{"id":"UC1","name":"Sơn Tùng M-TP","thumbnail":null}],"totalResults":1,"hasMore":true,"offset":20,"limit":20}"#,
         )
         .unwrap();
         assert_eq!(page.results[0].duration, 261.0);
-        assert!(matches!(page.top_result, Some(TopResult::Artist { .. })));
-        let page: SearchPage = serde_json::from_str(
-            r#"{"results":[],"topResult":{"type":"track","track":{"id":"x","title":"t"}}}"#,
+        assert_eq!(page.artists[0].id, "UC1");
+        assert!(page.has_more);
+        assert_eq!(page.offset, 20);
+        let page: SearchPage = serde_json::from_str(r#"{"results":[],"topResult":null}"#).unwrap();
+        assert!(page.results.is_empty() && !page.has_more);
+    }
+
+    #[test]
+    fn catalogue_answers_parse_as_the_server_sends_them() {
+        let page: CollectionPage = serde_json::from_str(
+            r#"{"description":null,"id":"MPREb_5fay3lGdVBU","kind":"album","name":"Không Phải Dạng Vừa Đâu",
+                "subtitle":"Sơn Tùng M-TP","thumbnail":null,"trackCount":1,"year":2015,
+                "tracks":[{"artist":"Sơn Tùng M-TP","duration":248,"id":"opejV49frug","thumbnail":null,"title":"Không Phải Dạng Vừa Đâu"}],
+                "related":[{"id":"VLx","kind":"playlist","name":"Mix","subtitle":"","thumbnail":null,"trackCount":null,"year":null}]}"#,
         )
         .unwrap();
-        assert!(matches!(page.top_result, Some(TopResult::Track { .. })));
+        assert_eq!(page.card.kind, CollectionKind::Album);
+        assert_eq!(page.card.year, Some(2015));
+        assert_eq!(page.tracks[0].duration, 248.0);
+        assert_eq!(page.related[0].kind, CollectionKind::Playlist);
+        let artist: ArtistProfile = serde_json::from_str(
+            r#"{"id":"UC1","name":"Sơn Tùng M-TP","description":"…","subscribers":"","thumbnail":null,
+                "songs":[],"relatedArtists":[{"id":"UC2","name":"Jack - J97","subscribers":"6,77 Tr","thumbnail":null}]}"#,
+        )
+        .unwrap();
+        assert_eq!(artist.related_artists[0].name, "Jack - J97");
+        let genre: GenrePage = serde_json::from_str(
+            r#"{"id":"g","name":"Buồn","sections":[{"title":"Tim vỡ","items":[{"id":"p","kind":"playlist","name":"x"}]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(genre.sections[0].items[0].name, "x");
+    }
+
+    #[test]
+    fn catalogue_addresses_encode_their_ids() {
+        assert_eq!(CollectionKind::Album.path(), "album");
+        assert_eq!(encode("RDCLAK5uy_mz-E"), "RDCLAK5uy_mz-E");
+        assert_eq!(encode("a/b"), "a%2Fb");
     }
 
     #[test]

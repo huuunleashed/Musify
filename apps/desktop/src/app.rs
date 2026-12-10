@@ -5,21 +5,39 @@ use std::time::Duration;
 
 use rune::{Latest, TextEdit, Tx, Waker};
 
-use crate::api::{Api, ApiError, AuthOptions, Chart, SearchPage, SignedIn, TopResult, Track, User};
+use crate::api::{Api, ApiError, AuthOptions, Chart, CollectionKind, SignedIn, Track, User};
 use crate::art::{Art, Size};
 use crate::aurora::Aurora;
+use crate::catalog::{self, Catalog, SearchAt};
 use crate::player::Playback;
 use crate::theme::{Theme, aurora_from_rgba, resting_aurora, theme};
 use crate::{config, session};
 
-/// The pages, as the web app's nav bar lists them. Only pages that are built are here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The pages that are built: the web app's nav destinations, and pages opened from them.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
     /// Trang chủ.
     Home,
     /// Tìm kiếm.
     Search,
+    /// An artist, by channel id.
+    Artist(String),
+    /// An artist known only by the name a track credits: looked up, then replaced by `Artist`.
+    ArtistNamed(String),
+    /// A playlist or an album.
+    Collection(CollectionKind, String),
+    /// A mood or a genre.
+    Genre(String),
 }
+
+/// A page left behind, to come back to, with what the search page was showing.
+struct Visit {
+    route: Route,
+    search: Option<SearchAt>,
+}
+
+/// Pages kept to go back through.
+const HISTORY: usize = 50;
 
 /// Something fetched: not asked yet, on its way, here, or failed with a message to show.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -69,8 +87,10 @@ pub struct State {
     pub art: Art,
     pub playback: Playback,
     pub route: Route,
-    pub query: TextEdit,
-    pub search: Load<SearchPage>,
+    /// Search, artists, playlists, albums, genres (`catalog.rs`).
+    pub catalog: Catalog,
+    /// Pages to go back to, newest last.
+    history: Vec<Visit>,
     pub chart: Load<Chart>,
     pub account: Account,
     pub sign_in: Option<SignInForm>,
@@ -80,7 +100,6 @@ pub struct State {
     aurora_for: Option<String>,
     /// What to play once the listener has signed in.
     pending: Option<(Vec<Track>, usize)>,
-    searcher: Latest<(String, Result<SearchPage, ApiError>)>,
     charter: Latest<Result<Chart, ApiError>>,
     restorer: Latest<Restored>,
     login: Latest<Result<SignedIn, ApiError>>,
@@ -95,8 +114,8 @@ impl Default for State {
             art: Art::default(),
             playback: Playback::default(),
             route: Route::Home,
-            query: TextEdit::default(),
-            search: Load::Idle,
+            catalog: Catalog::default(),
+            history: Vec::new(),
             chart: Load::Idle,
             account: Account {
                 restoring: true,
@@ -107,7 +126,6 @@ impl Default for State {
             aurora: Aurora::new(theme.bg, resting_aurora()),
             aurora_for: None,
             pending: None,
-            searcher: Latest::default().debounce(Duration::from_millis(220)),
             charter: Latest::default(),
             restorer: Latest::default(),
             login: Latest::default(),
@@ -118,7 +136,7 @@ impl Default for State {
 pub fn setup(s: &mut State, waker: Waker) {
     s.art.setup(waker.clone());
     s.playback.setup(waker.clone());
-    s.searcher.set_waker(waker.clone());
+    s.catalog.setup(waker.clone());
     s.charter.set_waker(waker.clone());
     s.restorer.set_waker(waker.clone());
     s.login.set_waker(waker);
@@ -140,6 +158,7 @@ pub fn start(s: &mut State) {
         (options, restored)
     });
     s.load_chart();
+    s.catalog.start();
 }
 
 impl State {
@@ -149,41 +168,66 @@ impl State {
         self.charter.request(api, |api| api.chart("vn"));
     }
 
+    /// A nav destination or a shortcut. The search one opens a fresh search, as the web's link
+    /// to `/search` does; going back finds the earlier one again.
     pub fn go(&mut self, route: Route, tx: &mut Tx) {
-        self.route = route;
-        if route == Route::Search {
-            tx.focus("search-field", false);
+        if route != Route::Search {
+            return self.visit(route);
         }
-    }
-
-    /// The query changed: ask again (debounced), or go back to nothing.
-    pub fn query_changed(&mut self) {
-        let q = self.query.text.trim().to_owned();
-        if q.is_empty() {
-            self.searcher.cancel();
-            self.search = Load::Idle;
+        tx.focus_when_shown("search-field", false);
+        if self.route == Route::Search && self.catalog.search.is_blank() {
             return;
         }
-        if self.route != Route::Search {
-            self.route = Route::Search;
+        self.leave();
+        self.route = Route::Search;
+        self.catalog.search.reset();
+        catalog::arrive(self);
+    }
+
+    /// Moves to `route`, keeping this page to come back to.
+    pub fn visit(&mut self, route: Route) {
+        if route == self.route {
+            return;
         }
-        self.search = Load::Loading;
-        let api = self.api.clone();
-        self.searcher.request((api, q), |(api, q)| {
-            let page = api.search(&q);
-            (q, page)
+        self.leave();
+        self.route = route;
+        catalog::arrive(self);
+    }
+
+    fn leave(&mut self) {
+        let search = (self.route == Route::Search).then(|| self.catalog.search.at());
+        self.history.push(Visit {
+            route: self.route.clone(),
+            search,
         });
+        if self.history.len() > HISTORY {
+            self.history.remove(0);
+        }
+        self.account_menu = false;
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        !self.history.is_empty()
+    }
+
+    /// Back to the page before, as it was left. False when there is none.
+    pub fn back(&mut self) -> bool {
+        let Some(visit) = self.history.pop() else {
+            return false;
+        };
+        if let Some(at) = visit.search {
+            self.catalog.search.restore(at);
+        }
+        self.route = visit.route;
+        self.account_menu = false;
+        catalog::arrive(self);
+        true
     }
 
     fn list(&self, key: &str) -> Option<Vec<Track>> {
         match key {
-            "search" => self.search.ready().map(|p| p.results.clone()),
-            "top" => self.search.ready().and_then(|p| match &p.top_result {
-                Some(TopResult::Track { track }) => Some(vec![track.clone()]),
-                _ => None,
-            }),
             "chart" => self.chart.ready().map(|c| c.results.clone()),
-            _ => None,
+            _ => self.catalog.list(key, &self.route),
         }
     }
 
@@ -324,27 +368,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
 
-    if let Some((q, result)) = s.searcher.take()
-        && q == s.query.text.trim()
-    {
-        s.search = match result {
-            Ok(page) => {
-                let api = s.api.clone();
-                for t in page.results.iter().take(30) {
-                    s.art.want(&api, t.thumbnail.as_deref(), Size::Thumb);
-                }
-                if let Some(TopResult::Artist { artist }) = &page.top_result {
-                    s.art.want(&api, artist.thumbnail.as_deref(), Size::Cover);
-                }
-                if let Some(TopResult::Track { track }) = &page.top_result {
-                    s.art.want(&api, track.thumbnail.as_deref(), Size::Cover);
-                }
-                Load::Ready(page)
-            }
-            Err(e) => Load::Failed(e.message),
-        };
-        changed = true;
-    }
+    changed |= catalog::poll(s, tx);
 
     if let Some(result) = s.charter.take() {
         s.chart = match result {
@@ -377,8 +401,13 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         tx.wake_after(Duration::from_millis(250));
     }
 
-    // The aurora follows the cover once it has been decoded, cross-fading as the web app does.
-    let cover = s.playback.current().and_then(|t| t.thumbnail.clone());
+    // The aurora follows the cover once it has been decoded, cross-fading as the web app does;
+    // while nothing plays it follows the page's artwork (`AmbientPalette`), else it rests.
+    let cover = s
+        .playback
+        .current()
+        .and_then(|t| t.thumbnail.clone())
+        .or_else(|| s.catalog.page_art(&s.route));
     if cover.is_some()
         && cover != s.aurora_for
         && let Some(img) = s.art.get(cover.as_deref(), Size::Cover)
@@ -387,6 +416,9 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     {
         s.aurora.set(lights, now);
         s.aurora_for = cover;
+    } else if cover.is_none() && s.aurora_for.is_some() {
+        s.aurora.set(resting_aurora(), now);
+        s.aurora_for = None;
     }
     if s.aurora.step(now, AURORA_SHAPE) {
         tx.wake_after(Duration::ZERO);

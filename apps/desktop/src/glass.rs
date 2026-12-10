@@ -114,8 +114,13 @@ pub mod mark {
     pub const SEARCH: u32 = 2;
     pub const NAV: u32 = 3;
     pub const DIALOG: u32 = 4;
-    pub const TOP_RESULT: u32 = 5;
     pub const MENU: u32 = 7;
+    /// The search field's suggestions.
+    pub const SUGGEST: u32 = 40;
+    /// "Phát" on an artist, playlist or album page (one page shows at a time).
+    pub const PLAY_ALL: u32 = 41;
+    /// The back control in the titlebar.
+    pub const BACK: u32 = 42;
 }
 
 // ---------------------------------------------------------------- the profile
