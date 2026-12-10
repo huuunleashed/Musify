@@ -188,8 +188,9 @@ Each of these was made on purpose. Change one only with a reason, and record it 
   `rune::single_instance` (Rune tooling flags bypass it so scripted renders still work);
   the exe carries the web icon as a multi-size resource plus version info (`build.rs` +
   windres), and Rune loads it as the window icon; installs are per-user Inno Setup
-  (`apps/desktop/installer`, built by `scripts/package.ps1`). Release private memory at
-  rest is ~146–156 MiB (smaller wgpu blocks, `main.rs`); see the desktop README.
+  (`apps/desktop/installer`, built by `scripts/package.ps1`). Settled private memory at
+  rest on the merged code is ~258–262 MiB after a startup burst (~458 concurrent artwork
+  fetches, draining over ~45–85 s); see the desktop README.
 - **Sub-agents** (owner): this work is split between Opus sub-agents and Muse Ember through
   OpenCode, each in its own worktree and branch, merged and reviewed here.
 - **One library with the web** (2026-12-10): the client keeps the web's library documents
@@ -816,10 +817,11 @@ Newest last. One entry per milestone or owner request.
 
 - 2026-12-10 — **Windows client: paused by the owner** with two ports unfinished. To resume:
   - Windows integration (SMTC and media keys, one instance, the exe's icon and version, the
-    Inno Setup installer, memory work), by Muse Ember: saved unreviewed on the local branch
-    `desktop/windows-integration-wip` (commit e4e7445, based on 84d8c28, in the OpenCode
-    worktree `~/.local/share/opencode/worktree/84757a/kind-lagoon`). Its installer build and
-    the silent install, launch and uninstall test had not run. Review, finish and merge it.
+    Inno Setup installer, memory work), by Muse Ember: finished 2026-12-11 on the merged
+    branch `desktop/windows-integration-wip` (in the OpenCode worktree
+    `~/.local/share/opencode/worktree/84757a/kind-lagoon`) — dist package built, installer
+    install/launch/uninstall tested, SMTC and media keys re-verified in a real window on
+    the merged code; exe/installer sizes and memory in `apps/desktop/README.md`.
   - Home page fed by the library (port `library/taste.ts`, `playLog.ts` and the mix page, fill
     `browse::taste`): stopped before writing anything; start again from the same brief
     (in this log's terms: the home's library-fed sections, the week stats, Conclude shelf and
@@ -830,16 +832,30 @@ Newest last. One entry per milestone or owner request.
 
 - 2026-12-10 — **Windows integration and packaging** (`apps/desktop`): SMTC media overlay
   and media keys, one instance, exe icon/version resources, a per-user Inno Setup installer,
-  and the size/memory measurements. Details and numbers in `apps/desktop/README.md`
-  ("Windows integration and packaging").
-  - Verified: in a real window against the local server, the system media session showed the
-    playing track (title, artist, Playing, position and length following playback; the
-    packaged exe's session id is `musify.exe`), and system pause/play/next/previous drove
-    the player both ways (next showed Changing while the track loaded); a hardware
-    play/pause key with the window focused toggled exactly once. A second launch exited in
-    ~0.2 s while the first instance kept running. Headless home render unchanged. `cargo
-    fmt`, clippy (`-D warnings`) and 24 tests pass.
+  and the size/memory measurements (exe 31,429,632 B; installer 12,825,320 B). Details and
+  numbers in `apps/desktop/README.md` ("Windows integration and packaging"). Finished and
+  re-verified on the merged code 2026-12-11.
+  - Verified (2026-12-11): `scripts/package.ps1` builds the dist exe and installer; the
+    installer silently installs per user to a temp folder (installed exe byte-identical,
+    version 0.1.0.0 read back), creates Start menu + desktop shortcuts and the Apps &
+    features entry, launches, and silently uninstalls clean (folder, shortcuts and entry
+    all gone, exit 0). In a real window against the local server (debug build,
+    `--window-script`), the system session (`musify.exe`) showed the playing track's title,
+    artist, Playing status, second-bucketed position and length (incl. Changing while
+    loading), and synthesized system play/pause/next media keys drove the player both ways.
+    A second plain launch exited in 216 ms (exit 0) while the first instance kept running.
+    `cargo fmt`, clippy (`-D warnings`) and 117 tests pass.
+  - Memory (settled, home loaded, signed in): 257.8 MiB private (release) / 261.5 MiB
+    (dist), ~0 % CPU, 19–20 threads, cold start to window 139–310 ms. A startup burst
+    (~458 concurrent artwork fetches, one Rune task thread each) peaks at ~350 MiB /
+    458 threads and drains over ~45–85 s, so short settles read high. The settled rise over
+    the pre-merge 146–156 MiB is the merged home's artwork (wanted for every shelf item,
+    kept to 500 at 2× decode in `art.rs`), not this feature — SMTC/icon/single-instance add
+    no measurable memory and the wgpu block policy is unchanged; bounding fetch concurrency
+    or the keep bound sits in merged feature files and is left as a follow-up. While
+    playing (debug build, sampled 13–17 s in, burst still draining): 340.7 MiB private,
+    6.6 % of one core.
   - Not verified: seek-back from the overlay slider (the session API offers no try-seek;
-    the handler shares the proven button path), release-build memory while playing (the
-    script tooling that starts playback exists only in debug builds; the debug build
-    measured 187 MiB private while playing).
+    the handler shares the proven button path), steady-state release-build memory while
+    playing (script tooling exists only in debug builds; window runs kept under 20 s),
+    tray icon and auto-update (not built; already listed under desktop work).

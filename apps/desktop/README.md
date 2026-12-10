@@ -151,37 +151,49 @@ Output: `installer/output/Musify-Setup-<version>.exe` (git-ignored).
 
 ### Size and memory
 
-Measured on this machine (RTX 3050 Laptop GPU), local server, home page loaded,
-`scripts/measure.ps1` (settle 8 s, 5 s samples). Private memory has a high-water component
-(wgpu keeps allocator blocks after the chart artwork's decode spike), so treat single runs
-with care; the rows below are two runs each unless noted.
+Measured on this machine (RTX 3050 Laptop GPU), local server, signed in, home page loaded,
+`scripts/measure.ps1` (settles 60 s by default) and 5 s samples. Settling takes about a
+minute now (see "startup burst" below); rows are settled figures unless they say otherwise.
 
-| | exe size | private memory at rest |
+| | exe size | private memory at rest (settled) |
 | --- | --- | --- |
-| release, before this change (one run, settle 6 s) | 36,589,056 B (34.9 MiB) | 190.3 MiB |
-| release, this change, Rune's default GPU blocks (4–8 MiB) | 36,739,072 B (35.0 MiB) | 156.0 / 156.0 MiB |
-| release, blocks 256 KiB–1 MiB (shipped, see `main.rs`) | 36,739,072 B (35.0 MiB) | 149.3 / 146.2 MiB |
-| dist (fat LTO, what the installer ships) | DIST_EXE_TBD | — |
-| installer | — | INSTALLER_TBD |
+| release (thin LTO), pre-merge code, settle 6–8 s (2026-12-10) | 36,589,056 B (34.9 MiB) | 146.2–156.0 MiB |
+| release (thin LTO, GPU blocks 256 KiB–1 MiB as shipped in `main.rs`), merged code, 60 s | 38,352,384 B (36.6 MiB) | 257.8 MiB |
+| dist (fat LTO, what the installer ships), merged code, 85 s+ | 31,429,632 B (30.0 MiB) | 261.5 MiB |
+| installer (`Musify-Setup-0.1.0.exe`) | 12,825,320 B (12.2 MiB), sha256 `D0977EBA9E4F2CF4AF9C66566D1067F3D560EF86A326554CE45915C9C28F000B` | — |
 
-Working set at rest: 146–149 MiB. CPU at rest: 0–5 % of one core over 5 s windows
-(typically ~2 %; the window draws no frames, the remainder is background housekeeping).
-Threads: 52–65. Cold start to a window: 194–1003 ms across runs (first launch after a
-rebuild is the slow end; a re-measured baseline was 868 ms).
+Working set settled: ~252 MiB (dist) / ~264 MiB (release). CPU at rest settled: ~0 % of one
+core in 5 s windows (0–0.6 %; the window draws no frames). Threads settled: 19–20. Cold
+start to a window: 139–310 ms across runs.
 
-While playing, measured on the debug build (the release build has no script tooling to
-start playback with): 187.2 MiB private, 206.7 MiB working set, 5.9 % of one core,
-70 threads — Media Foundation decoding in process accounts for the player threads.
+Startup burst: in the first seconds the signed-in home page starts ~458 concurrent artwork
+fetches — one Rune task each (`src/art.rs`), and Rune's task pool starts a thread whenever a
+job arrives and none is idle (excess threads retire after a linger). Observed peak at 5 s:
+458 threads, ~350 MiB private, ~4,700 handles, with brief CPU spikes to ~20 % of one core;
+it drains over ~45–85 s to the settled figures above. A short settle therefore measures the
+burst tail, not rest — this is also why the pre-merge rows (far fewer home fetches,
+52–65 threads at sample time) are not directly comparable.
 
-Where the at-rest memory goes: mostly out of the app's hands — the D3D12/wgpu driver heaps
-(device, swapchain, Rune's glyph and image atlases, the retained allocator blocks; the
-Manual block size above is the one slice the app controls, worth ~8 MiB here). The client's
-own caches are small by design: artwork is decoded at its drawn size (the loaded home page
-holds ~12 tiles at 400 px and a few dozen 144 px thumbnails, low tens of MiB on the GPU),
-the aurora picture is 160 px wide, and there are no decoded-image CPU copies kept beside
-Rune's. Thread stacks are mostly untouched reservations from Rune's, wgpu's and the media
-pools (52–70 threads); their touched pages are a few MiB. No app-side change found beyond
-the GPU block size moves the at-rest figure without changing what is drawn.
+While playing, measured on the debug build (release builds have no script tooling to start
+playback with): 340.7 MiB private, 361.5 MiB working set, 241 threads, 6.6 % of one core,
+sampled 13–17 s into a `--window-script` run against the local server (the startup burst was
+still decaying; a 7–11 s sample read 403.3 MiB / 470 threads / 7 %). Steady-state playing
+memory was not measured — window runs are kept under 20 s — but it is the settled at-rest
+figure plus the in-process Media Foundation player threads. (Pre-merge, the same debug
+measurement read 187.2 MiB.)
+
+Before/after: this feature's own additions (SMTC attach, icon resources, single instance)
+add no measurable memory, and the wgpu block sizing in `main.rs` is unchanged since the
+146–156 MiB measurement (that row already includes it). The settled rise to ~258–262 MiB
+and the startup burst arrived with the merged home/library code: the signed-in home now
+wants artwork for every shelf item (the ~458 concurrent fetches above, below-the-fold items
+included), decoded at 2× and kept to a bound of 500 (`src/art.rs`: a tile decodes at
+400 px), so decoded CPU copies plus their GPU uploads are the bulk of the rise. The app-side
+levers — bounding concurrent artwork fetches, wanting only near-viewport art, lowering the
+keep bound — live in `art.rs` and the home views, merged feature code outside this feature's
+files, and are left as a follow-up. The rest is out of the app's hands as before: the
+D3D12/wgpu driver heaps (device, swapchain, Rune's glyph and image atlases, retained
+allocator blocks). Once the burst drains the settled figure is flat at ~0 % CPU.
 
 ## Bumping Rune
 

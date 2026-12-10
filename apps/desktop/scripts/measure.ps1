@@ -3,7 +3,9 @@
   Measures a Musify release exe: cold start, private memory and CPU at rest (and while playing).
 .DESCRIPTION
   Launches the exe (a real window), waits for its window, lets the home page settle, then
-  samples PrivateMemorySize64 and CPU time. With -Play it then asks the system media session
+  samples PrivateMemorySize64 and CPU time. The default settle is a full minute: the signed-in
+  home page's startup artwork burst (~458 concurrent fetches) takes ~45-85 s to drain, and a
+  short settle measures the burst tail, not rest. With -Play it then asks the system media session
   (SMTC) to play — which also exercises the media-overlay wiring — waits, and samples again.
   Always kills only the process it started.
 .EXAMPLE
@@ -13,7 +15,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
-    [int]$SettleSeconds = 10,
+    [int]$SettleSeconds = 60,
     [int]$SampleSeconds = 5,
     [switch]$Play
 )

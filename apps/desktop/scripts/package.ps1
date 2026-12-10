@@ -38,7 +38,8 @@ Write-Host ("exe: {0} ({1:N1} MiB)" -f $exe, ((Get-Item $exe).Length / 1MB))
 if ($SkipInstaller) { return }
 
 $iss = Join-Path $desktop "installer/musify.iss"
-$iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue)?.Source
+$isccCmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+$iscc = if ($isccCmd) { $isccCmd.Source } else { $null }
 if (-not $iscc) {
     foreach ($candidate in @(
         "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
