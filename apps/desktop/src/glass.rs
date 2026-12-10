@@ -116,6 +116,10 @@ pub mod mark {
     pub const DIALOG: u32 = 4;
     pub const TOP_RESULT: u32 = 5;
     pub const MENU: u32 = 7;
+    /// The Now Playing sheet: its close button, play button and the sleep timer's popover.
+    pub const NP_CLOSE: u32 = 20;
+    pub const NP_PLAY: u32 = 21;
+    pub const NP_POPOVER: u32 = 22;
 }
 
 // ---------------------------------------------------------------- the profile

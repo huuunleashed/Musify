@@ -77,6 +77,7 @@ pub struct State {
     /// The account popover under the nav capsule.
     pub account_menu: bool,
     pub aurora: Aurora,
+    pub now_playing: crate::now_playing::NowPlaying,
     aurora_for: Option<String>,
     /// What to play once the listener has signed in.
     pending: Option<(Vec<Track>, usize)>,
@@ -105,6 +106,7 @@ impl Default for State {
             sign_in: None,
             account_menu: false,
             aurora: Aurora::new(theme.bg, resting_aurora()),
+            now_playing: Default::default(),
             aurora_for: None,
             pending: None,
             searcher: Latest::default().debounce(Duration::from_millis(220)),
@@ -121,6 +123,7 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.searcher.set_waker(waker.clone());
     s.charter.set_waker(waker.clone());
     s.restorer.set_waker(waker.clone());
+    s.now_playing.setup(waker.clone());
     s.login.set_waker(waker);
 }
 
@@ -388,6 +391,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.aurora.set(lights, now);
         s.aurora_for = cover;
     }
+    changed |= crate::now_playing::poll(s, now, tx);
     if s.aurora.step(now, AURORA_SHAPE) {
         tx.wake_after(Duration::ZERO);
         changed = true;

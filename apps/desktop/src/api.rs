@@ -176,6 +176,17 @@ struct RestoreBody {
     user: Option<User>,
 }
 
+/// `GET /lyrics`: LRC text with `[mm:ss.xx]` stamps when a timed version exists.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Lyrics {
+    #[serde(default)]
+    pub synced: Option<String>,
+    #[serde(default)]
+    pub plain: Option<String>,
+    #[serde(default)]
+    pub instrumental: bool,
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthOptions {
@@ -325,6 +336,24 @@ impl Api {
 
     pub fn chart(&self, region: &str) -> Result<Chart, ApiError> {
         self.get("/charts", &[("region", region), ("limit", "40")])
+    }
+
+    /// A track's lyrics; `Ok(None)` when the server has none.
+    pub fn lyrics(&self, t: &Track) -> Result<Option<Lyrics>, ApiError> {
+        let duration = if t.duration > 0.0 {
+            format!("{}", t.duration)
+        } else {
+            String::new()
+        };
+        let query: Vec<(&str, &str)> = [
+            ("title", t.title.as_str()),
+            ("artist", t.artist.as_str()),
+            ("duration", duration.as_str()),
+        ]
+        .into_iter()
+        .filter(|(_, v)| !v.is_empty())
+        .collect();
+        self.get("/lyrics", &query)
     }
 
     /// Asks the server to start fetching a track before anyone plays it.
@@ -485,5 +514,16 @@ mod tests {
         };
         assert_eq!(u.display_name(), "owner");
         assert_eq!(User::default().display_name(), "Bạn");
+    }
+
+    #[test]
+    fn lyrics_answers_parse_and_null_means_none() {
+        let none: Option<Lyrics> = serde_json::from_str("null").unwrap();
+        assert_eq!(none, None);
+        let some: Option<Lyrics> = serde_json::from_str(
+            r#"{"synced":"[00:14.98] Một","plain":"Một","instrumental":false}"#,
+        )
+        .unwrap();
+        assert_eq!(some.unwrap().synced.as_deref(), Some("[00:14.98] Một"));
     }
 }

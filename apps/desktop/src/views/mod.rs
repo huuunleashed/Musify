@@ -6,6 +6,7 @@
 mod dock;
 mod home;
 mod nav;
+mod now_playing;
 mod search;
 mod sign_in;
 
@@ -31,7 +32,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(aurora(s))
         .child(page(s, w))
         .child(titlebar(s))
-        .child(dock::dock(s, w));
+        .child(dock::dock(s, w))
+        .child(now_playing::now_playing(s, cx.window_size()));
     if let Some(form) = &s.sign_in {
         root = root.child(sign_in::sign_in(s, form));
     }
@@ -98,6 +100,9 @@ fn page(s: &State, width: f32) -> El {
 /// Keys that work anywhere a text field is not taking them (`player/useShortcuts.ts`).
 pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     use rune::{Key, MediaKey};
+    if now_playing::on_key(s, ev, tx) {
+        return true;
+    }
     let typing = tx.text_focused();
     match &ev.key {
         Key::Media(MediaKey::PlayPause) => s.toggle(),
