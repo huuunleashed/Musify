@@ -6,8 +6,10 @@
 
 pub mod disk;
 pub mod model;
+pub mod play_log;
 pub mod sorting;
 pub mod stats;
+pub mod taste;
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -149,6 +151,8 @@ pub struct TrackMenu {
 pub struct Library {
     pub data: LibraryData,
     pub stats: Vec<PlayStat>,
+    /// Every counted play with its time (`playLog.ts`), for the home page's week and Conclude.
+    pub play_log: play_log::PlayLog,
     pub page: Page,
     pub menu: Option<TrackMenu>,
     views: HashMap<String, ViewChoice>,
@@ -170,9 +174,14 @@ pub fn now_ms() -> f64 {
 }
 
 impl Library {
+    pub fn setup(&mut self, waker: rune::Waker) {
+        self.play_log.setup(waker);
+    }
+
     /// Reads what this device kept. Runs once, after the first frame.
     pub fn load(&mut self) {
         self.disk = Disk::open();
+        self.play_log.load(self.disk.dir());
         if let Some(raw) = self.disk.read(LIBRARY_FILE) {
             self.data = model::sanitize_library(&raw);
         }
@@ -417,7 +426,7 @@ pub fn start(s: &mut State) {
 /// once enough of it has been heard, as the web player does (`player/store.ts`). A counted play
 /// also goes to the server while signed in (`POST /stats/play`), for Conclude and the admin.
 pub fn poll(s: &mut State) -> bool {
-    let mut changed = false;
+    let mut changed = s.library.play_log.poll();
     let play = s.playback.generation();
     if let Some(track) = s.playback.current().map(Saved::from_track) {
         if s.library.heard != Some(play) && s.playback.is_playing() {
@@ -429,10 +438,12 @@ pub fn poll(s: &mut State) -> bool {
             && stats::counts_as_play(s.playback.time(), s.playback.duration())
         {
             s.library.counted = Some(play);
-            s.library.stats = stats::count_play(&s.library.stats, &track, now_ms());
+            let at = now_ms();
+            s.library.stats = stats::count_play(&s.library.stats, &track, at);
             if let Ok(text) = serde_json::to_string(&s.library.stats) {
                 s.library.disk.write(PLAYS_FILE, text);
             }
+            s.library.play_log.log(&track, at as i64);
             if s.account.user.is_some() {
                 let (api, t) = (s.api.clone(), track.to_track());
                 // Losing one to a network error is not worth a retry queue, as on the web.

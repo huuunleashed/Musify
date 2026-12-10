@@ -30,6 +30,11 @@ impl Disk {
         }
     }
 
+    /// The folder, for a file kept in its own way (the play log is appended to, not replaced).
+    pub fn dir(&self) -> Option<&Path> {
+        self.dir.as_deref()
+    }
+
     /// A file's JSON, or `None` when it is missing or unreadable.
     pub fn read(&self, name: &str) -> Option<Value> {
         let path = self.dir.as_ref()?.join(name);

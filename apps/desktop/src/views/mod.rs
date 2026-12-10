@@ -10,6 +10,7 @@ mod collection;
 mod dock;
 mod home;
 mod library;
+mod mix;
 mod nav;
 mod now_playing;
 mod search;
@@ -106,6 +107,7 @@ fn page(s: &State, width: f32) -> El {
         Route::Collection(kind, id) => collection::collection(s, *kind, id, width),
         Route::Genre(id) => collection::genre(s, id, width),
         Route::Library => library::library(s, width),
+        Route::Mix(id) => mix::mix(s, id, width),
     };
     // A page of its own per address, so each opens at the top as the web's `ScrollToTop` does.
     let key = match &s.route {
@@ -117,6 +119,7 @@ fn page(s: &State, width: f32) -> El {
         Route::Collection(kind, id) => format!("page-{}-{id}", kind.path()),
         Route::Genre(id) => format!("page-genre-{id}"),
         Route::Library => "page-library".to_owned(),
+        Route::Mix(id) => format!("page-mix-{id}"),
     };
     col()
         .key(key)
