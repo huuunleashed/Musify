@@ -61,7 +61,9 @@ no sound and Rune's player time does not run there; play audio in a real window
 | `src/glass.rs` | Liquid Glass: the web engine's optics as a shader, run at every glass slot. |
 | `src/session.rs` | The device cookie in Credential Manager. |
 | `src/theme.rs` | Colours, type, springs, from the web app's tokens. |
-| `src/ui.rs` | Shared pieces: icons, buttons, covers, track rows. |
+| `src/ui.rs` | Shared pieces: icons, buttons, covers, track rows, the heart and "more" buttons. |
+| `src/library/` | The library (favourites, history, playlists, play counts, list views) in the web's shapes, kept in `%APPDATA%\Musify`. |
+| `src/sync.rs` | Keeps the library in step with the account (`/me/sync/library`), with the web's three-way merge. |
 | `src/views/` | The shell (`mod.rs`), nav capsule, dock, pages, dialogs. One file per surface. |
 
 Rune in one paragraph: a view is a plain function `fn(&State, &mut Cx) -> El` that builds an

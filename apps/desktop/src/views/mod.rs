@@ -9,6 +9,7 @@ mod charts;
 mod collection;
 mod dock;
 mod home;
+mod library;
 mod nav;
 mod search;
 mod sign_in;
@@ -46,7 +47,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 s.back();
                 true
             }
+        })
+        .on_window_focus(|s: &mut State, focused, _: &mut Tx| {
+            if focused {
+                crate::sync::returned(s);
+            }
         });
+    if let Some(menu) = library::track_menu(s) {
+        root = root.child(menu);
+    }
     if let Some(form) = &s.sign_in {
         root = root.child(sign_in::sign_in(s, form));
     }
@@ -94,6 +103,7 @@ fn page(s: &State, width: f32) -> El {
         Route::ArtistNamed(name) => artist::artist_named(s, name),
         Route::Collection(kind, id) => collection::collection(s, *kind, id, width),
         Route::Genre(id) => collection::genre(s, id, width),
+        Route::Library => library::library(s, width),
     };
     // A page of its own per address, so each opens at the top as the web's `ScrollToTop` does.
     let key = match &s.route {
@@ -104,6 +114,7 @@ fn page(s: &State, width: f32) -> El {
         Route::ArtistNamed(name) => format!("page-artist-named-{name}"),
         Route::Collection(kind, id) => format!("page-{}-{id}", kind.path()),
         Route::Genre(id) => format!("page-genre-{id}"),
+        Route::Library => "page-library".to_owned(),
     };
     col()
         .key(key)

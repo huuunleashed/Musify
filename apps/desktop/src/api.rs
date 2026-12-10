@@ -156,6 +156,9 @@ pub struct Recommendations {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct User {
+    /// The account's id: what its synced library is kept under.
+    #[serde(default)]
+    pub id: String,
     #[serde(default)]
     pub email: Option<String>,
     #[serde(default)]
@@ -611,6 +614,89 @@ impl Api {
 
     pub fn genre(&self, id: &str) -> Result<GenrePage, ApiError> {
         self.get(&format!("/browse/genre/{}", encode(id)), &[])
+    }
+}
+
+// ---------------------------------------------------------------- the library's sync
+
+/// A synced document as the server holds it (`GET /me/sync/:kind`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct SyncedDoc {
+    /// 0 before the first write.
+    #[serde(default)]
+    pub revision: i64,
+    /// `null` before the first write, absent when `unchanged`.
+    #[serde(default)]
+    pub data: serde_json::Value,
+    /// Still the revision the device named in `since`.
+    #[serde(default)]
+    pub unchanged: bool,
+}
+
+#[derive(Deserialize)]
+struct Written {
+    revision: Option<i64>,
+}
+
+impl Api {
+    fn put<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T, ApiError> {
+        let mut req = self
+            .agent
+            .put(self.url(path))
+            .header("X-Requested-With", "XMLHttpRequest");
+        if let Some(b) = self.bearer() {
+            req = req.header("Authorization", b);
+        }
+        read(req.send_json(body).map_err(ApiError::network)?)
+    }
+
+    /// The account's copy of a synced document; `since` names the revision this device has.
+    pub fn synced(&self, kind: &str, since: Option<i64>) -> Result<SyncedDoc, ApiError> {
+        let since = since.map(|r| r.to_string());
+        let query: Vec<(&str, &str)> = since.iter().map(|r| ("since", r.as_str())).collect();
+        self.get(&format!("/me/sync/{}", encode(kind)), &query)
+    }
+
+    /// Replaces the account's copy if it is still at `base_revision` (`409` otherwise), and
+    /// gives the new revision when the server says it.
+    pub fn write_synced(
+        &self,
+        kind: &str,
+        base_revision: i64,
+        data: &impl Serialize,
+    ) -> Result<Option<i64>, ApiError> {
+        // A struct, not `json!`: the document keeps its fields in the web's order.
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Write<'a, T> {
+            base_revision: i64,
+            data: &'a T,
+        }
+        let written: Written = self.put(
+            &format!("/me/sync/{}", encode(kind)),
+            &Write {
+                base_revision,
+                data,
+            },
+        )?;
+        Ok(written.revision)
+    }
+
+    /// One counted play, for the server's statistics (Conclude, the admin). Names go too, so
+    /// its summaries read as songs, not ids.
+    pub fn record_play(&self, track: &Track) -> Result<(), ApiError> {
+        let _: (serde_json::Value, _) = self.post(
+            "/stats/play",
+            &serde_json::json!({
+                "trackId": track.id,
+                "duration": track.duration,
+                "title": track.title,
+                "artist": track.artist,
+                "thumbnail": track.thumbnail,
+            }),
+            None,
+        )?;
+        Ok(())
     }
 }
 

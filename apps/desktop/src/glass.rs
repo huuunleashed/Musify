@@ -198,6 +198,8 @@ pub mod mark {
     pub const PLAY_ALL: u32 = 41;
     /// The back control in the titlebar.
     pub const BACK: u32 = 42;
+    /// A track's menu (the library's part of the web's `TrackMenu`).
+    pub const TRACK_MENU: u32 = 31;
 }
 
 // ---------------------------------------------------------------- the profile

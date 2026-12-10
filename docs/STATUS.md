@@ -34,7 +34,7 @@ The owner's brief for the rewrite, still the yardstick for every change:
 | Relax mode (widget grid) | Done | `design/relax.ts`, `features/relax` |
 | Liquid Glass | Refraction in Chromium, frost elsewhere | `glass` |
 | Deployment | Live: web app on GitHub Pages, server on Railway | `.github/workflows/pages.yml`, `Dockerfile`, `deploy/`, `docs/DEPLOY.md` |
-| Windows client (native, Rune) | Prototype: shell, glass, home chart, search, artist, playlist, album and genre pages, back navigation, sign-in, playback, dock | `apps/desktop` |
+| Windows client (native, Rune) | Prototype: shell, glass, home, charts, search, artist, playlist, album and genre pages, back navigation, library and its sync, sign-in, playback, dock | `apps/desktop` |
 | Android shell | Removed; to be rebuilt on `apps/web` | — |
 
 Tests: 351 in the web app, 234 in Rust, 5 in Express. The smoke test checks 39
@@ -184,6 +184,17 @@ Each of these was made on purpose. Change one only with a reason, and record it 
   overrides).
 - **Sub-agents** (owner): this work is split between Opus sub-agents and Muse Ember through
   OpenCode, each in its own worktree and branch, merged and reviewed here.
+- **One library with the web** (2026-12-10): the client keeps the web's library documents
+  (favourites, history, playlists; the play counts; each list's view) as JSON in
+  `%APPDATA%\Musify` (Rune's app folders; `RUNE_DIRS_ROOT` moves them for test runs), field for
+  field in the web's shapes, and syncs `/api/me/sync/library` with a port of the web's engine
+  and three-way merge (`src/sync.rs`, `src/sync/merge.rs`). A round runs on a worker with a
+  copy of the library; edits made while it runs are merged over its result with that copy as
+  the base. Counted plays (30 s, or half a short track) go to `/stats/play` as on the web.
+- **Headless runs keep no session:** Rune gives a headless run an in-memory credential store,
+  so a scripted `--realtime` run starts signed out and must sign in through the dialog. The
+  server allows 15 sign-ins per 15 minutes per address, shared by everyone testing on this
+  machine: script one signed-in run, then render pages signed out (the device library stays).
 
 ## Missing in the Windows client compared with the web app
 
@@ -191,7 +202,7 @@ To port, with the web app as the reference: the home page's library-fed sections
 played, generated mixes, personalised suggestions, stats strip; they read `browse::taste`,
 which is empty until the library lands) and the mix page they open (mix cards show but do not
 open), the Now Playing sheet (lyrics, queue, scrubber, volume, sleep timer, backdrops),
-library and sync, Listen Together, account pages, settings and appearance (schemes, accents,
+Listen Together, account pages, settings and appearance (schemes, accents,
 wallpapers, glass clarity), Conclude, relax mode, notices, downloads, the equalizer (Rune
 exposes no audio path to filter), import and export.
 
@@ -212,8 +223,27 @@ differ:
 - **Shelves** scroll sideways with Shift and the wheel or a trackpad, without snapping.
 - **Loading placeholders** do not pulse.
 
+The library is ported, without what depends on parts not built yet: the "Đã tải" tab, "Tải
+tất cả" and the "Đã tải về" filter (downloads), "Gửi vào phòng" (rooms), "Nhập playlist"
+(import), the track menu's queue, download, room and artist entries, toasts after an action,
+the settings document of the sync (no appearance settings yet), the account page's sync
+status, the timed play log for Conclude (`playLog.ts`), the page art following the first
+favourite and the rows' entrance stagger. The display font is Inter, not Bricolage Grotesque.
+A playlist open in the library closes with the titlebar's back, as the browser's back does on
+the web.
+
 Desktop work: media keys and the Windows
 media overlay (SMTC), an installer and updates, a tray icon.
+
+The library is ported, without what depends on parts not built yet: the "Đã tải" tab, "Tải
+tất cả" and the "Đã tải về" filter (downloads), "Gửi vào phòng" (rooms), "Nhập playlist"
+(import), the track menu's queue, download, room and artist entries, toasts after an action,
+the settings document of the sync (no appearance settings yet), the account page's sync
+status, the timed play log for Conclude (`playLog.ts`), the page art following the first
+favourite, the rows' entrance stagger and the moving equaliser bars (a still speaker icon
+marks the playing row, as elsewhere in the client). "Phát tất cả" is the accent, not tinted
+glass: the Windows glass has no tinted variant yet. The display font is Inter, not Bricolage
+Grotesque. A playlist page has a back button the web leaves to the browser.
 
 ## Missing compared with Aurora
 
@@ -707,3 +737,24 @@ Newest last. One entry per milestone or owner request.
     search and artist pages at 1280×820 in a browser: same sections, order, sizes and words.
   - Not verified: playing from these pages with a session (the headless runs were signed out;
     "Phát" reached the sign-in prompt with the album's tracks queued), a real window.
+
+- 2026-12-10 — **Windows client: the library and its sync** (sub-agent, own branch). Ported
+  `library/` (model, sorting, stats, the store), `sync/` (engine, merge) and the library
+  page with the web's list views, playlists and history; hearts and a "more" menu (its
+  library entries) on every track row. The account's library document is the web's, so both
+  apps share one library.
+  - Verified with the QA listener against the local server, headless with an isolated data
+    folder: three favourites made signed out went into the empty account on sign-in
+    (revision 1); a playlist made from a row's menu and a second song added from the picker
+    (revisions 2–3); an edit written by another device mid-run (a favourite, a rename, a new
+    playlist) merged three ways with a local favourite (revision 5, both sides kept, the
+    web's order); signing in as the QA admin replaced the device's library with the admin's
+    empty one and wrote nothing to it; signing back in as the listener brought the
+    listener's back. In a real window a song entered the history when it started and reached
+    the account two seconds later. Snapshots of every view: rows, covers, table, the native
+    sort picker, header sort, filter, playlists, the playlist page, its menu, the delete
+    confirmation, the empty states, history. 35 new unit tests (model, sorting and the
+    collator, stats, merge as `merge.test.ts`, sync decisions, dates against `Intl`).
+  - Not verified: a counted play reaching `/stats/play` (it needs 30 s of sound, longer than
+    a test window may play), the sync on the window coming back, the flush before signing
+    out (the tests must not sign out).

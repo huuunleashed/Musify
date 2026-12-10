@@ -31,6 +31,8 @@ pub enum Route {
     Collection(CollectionKind, String),
     /// A mood or a genre.
     Genre(String),
+    /// Thư viện, and a playlist open in it.
+    Library,
 }
 
 /// A page left behind, to come back to, with what the search page was showing.
@@ -102,6 +104,8 @@ pub struct State {
     /// The account popover under the nav capsule.
     pub account_menu: bool,
     pub aurora: Aurora,
+    pub library: crate::library::Library,
+    pub sync: crate::sync::Sync,
     aurora_for: Option<String>,
     /// What to play once the listener has signed in.
     pending: Option<(Vec<Track>, usize)>,
@@ -130,6 +134,8 @@ impl Default for State {
             sign_in: None,
             account_menu: false,
             aurora: Aurora::new(theme.bg, resting_aurora()),
+            library: Default::default(),
+            sync: Default::default(),
             aurora_for: None,
             pending: None,
             charter: Latest::default(),
@@ -146,11 +152,13 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.catalog.setup(waker.clone());
     s.charter.set_waker(waker.clone());
     s.restorer.set_waker(waker.clone());
+    s.sync.setup(waker.clone());
     s.login.set_waker(waker);
 }
 
 /// After the first frame: sign back in and load what the first page shows.
 pub fn start(s: &mut State) {
+    crate::library::start(s);
     let api = s.api.clone();
     s.restorer.request(api, |api| {
         let options = api.auth_options();
@@ -179,6 +187,10 @@ impl State {
     /// A nav destination or a shortcut. The search one opens a fresh search, as the web's link
     /// to `/search` does; going back finds the earlier one again.
     pub fn go(&mut self, route: Route, tx: &mut Tx) {
+        if route == Route::Library {
+            // The nav's "Thư viện" opens on Yêu thích, as the web's link does.
+            self.library.show_tab(crate::library::Tab::Favorites);
+        }
         if route != Route::Search {
             return self.visit(route);
         }
@@ -215,11 +227,22 @@ impl State {
     }
 
     pub fn can_go_back(&self) -> bool {
-        !self.history.is_empty()
+        !self.history.is_empty() || self.library_playlist_open()
+    }
+
+    /// A playlist open in the library stands for the web's `/library/playlist/:id`, a page of
+    /// its own: back closes it before leaving the library.
+    fn library_playlist_open(&self) -> bool {
+        self.route == Route::Library && self.library.page.playlist.is_some()
     }
 
     /// Back to the page before, as it was left. False when there is none.
     pub fn back(&mut self) -> bool {
+        if self.library_playlist_open() {
+            let tab = self.library.page.tab;
+            self.library.show_tab(tab);
+            return true;
+        }
         let Some(visit) = self.history.pop() else {
             return false;
         };
@@ -242,7 +265,8 @@ impl State {
             _ => self
                 .catalog
                 .list(key, &self.route)
-                .or_else(|| crate::browse::list_for(self, key)),
+                .or_else(|| crate::browse::list_for(self, key))
+                .or_else(|| self.library.list(key)),
         }
     }
 
@@ -337,7 +361,9 @@ impl State {
     pub fn sign_out(&mut self) {
         let api = self.api.clone();
         let cookie = self.account.cookie.take();
+        let flush = crate::sync::before_sign_out(self);
         let _ = rune::task::spawn("musify-sign-out", move || {
+            flush();
             let _ = api.logout(cookie.as_deref());
             session::forget(api.origin());
         });
@@ -411,6 +437,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= crate::browse::poll(s);
 
     changed |= s.art.poll();
+    changed |= crate::library::poll(s);
+    changed |= crate::sync::poll(s, tx);
 
     let api = s.api.clone();
     let before = s.playback.current().map(|t| t.id.clone());
