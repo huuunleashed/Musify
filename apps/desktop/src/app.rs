@@ -148,7 +148,7 @@ impl Default for State {
 }
 
 pub fn setup(s: &mut State, waker: Waker) {
-    s.art.setup(waker.clone());
+    s.art.setup(waker.clone(), s.api.clone());
     s.playback.setup(waker.clone());
     s.browse.setup(waker.clone());
     s.catalog.setup(waker.clone());

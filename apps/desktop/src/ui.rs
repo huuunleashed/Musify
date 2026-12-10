@@ -151,9 +151,26 @@ pub fn cover(s: &State, url: Option<&str>, size_pt: f32, radius: f32, which: Siz
                 .h_full()
                 .pixels_fit(img.pixels(), SurfaceFit::Fill),
         ),
-        None => frame
-            .center()
-            .child(icon(Icon::Note, size_pt * 0.42, t.text3)),
+        None => {
+            // Fetched once it shows (`Art::see`): a page wants far more than fits on screen.
+            let frame = match url {
+                Some(url) => {
+                    let url = url.to_owned();
+                    frame.on_intersection(
+                        rune::IntersectionSpec::new().threshold(0.0),
+                        move |s: &mut State, e: rune::IntersectionEntry, _: &mut rune::Tx| {
+                            if e.is_intersecting {
+                                s.art.see(&url, which);
+                            }
+                        },
+                    )
+                }
+                None => frame,
+            };
+            frame
+                .center()
+                .child(icon(Icon::Note, size_pt * 0.42, t.text3))
+        }
     }
 }
 

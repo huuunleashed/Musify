@@ -859,3 +859,14 @@ Newest last. One entry per milestone or owner request.
     the handler shares the proven button path), steady-state release-build memory while
     playing (script tooling exists only in debug builds; window runs kept under 20 s),
     tray icon and auto-update (not built; already listed under desktop work).
+
+- 2026-12-11 — **Windows client resumed; artwork fetched as it shows.** The Windows
+  integration (media overlay and keys, one instance, icon and version, the per-user installer)
+  was finished by its sub-agent on current `main` and merged. Its measurements showed the
+  merged home page starting ~460 artwork downloads at launch, a thread each, peaking near
+  350 MiB and resting at 258 MiB. `src/art.rs` now notes list pictures and fetches each when
+  its cover comes on screen (Rune's `on_intersection`), with six downloads at a time, newest
+  first, decoded pictures kept within 96 MiB, and large covers fetched at once. Release build
+  against the local server: 149.5 MiB private at rest (peak 152.6 MiB, 36 threads), 0 % CPU.
+  Verified headless: the top of home fills, and covers scrolled into view arrive.
+
