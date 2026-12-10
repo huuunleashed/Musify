@@ -34,7 +34,8 @@ The owner's brief for the rewrite, still the yardstick for every change:
 | Relax mode (widget grid) | Done | `design/relax.ts`, `features/relax` |
 | Liquid Glass | Refraction in Chromium, frost elsewhere | `glass` |
 | Deployment | Live: web app on GitHub Pages, server on Railway | `.github/workflows/pages.yml`, `Dockerfile`, `deploy/`, `docs/DEPLOY.md` |
-| Android and desktop shells | Removed; to be rebuilt on `apps/web` | — |
+| Windows client (native, Rune) | Prototype: shell, glass, home chart, search, sign-in, playback, dock | `apps/desktop` |
+| Android shell | Removed; to be rebuilt on `apps/web` | — |
 
 Tests: 351 in the web app, 234 in Rust, 5 in Express. The smoke test checks 39
 things end to end.
@@ -153,6 +154,45 @@ Each of these was made on purpose. Change one only with a reason, and record it 
   from the picture against the scheme's tone.
 - **No activity heartbeat.** It tells the admin what each listener is doing right
   now; it needs a visible setting before it is turned on.
+
+**Windows client** (`apps/desktop`, owner, 2026-12-10)
+
+- **Native on Rune, not a web view.** The owner wants a music client that opens instantly and
+  stays light, with full Liquid Glass and no Chromium inside. Rune (Anomaly's GPU-drawn Rust UI
+  framework, pre-release, pinned to one `dev` revision) draws it; Media Foundation and WASAPI
+  play the audio. Its own Cargo workspace, so its `[patch.crates-io]` never touches the
+  server's.
+- **It follows the web app closely** (owner): the same shell (nav capsule at the top, dock at
+  the bottom, content scrolling under glass), the same tokens, the same aurora, the same
+  pages as they are ported; desktop-only changes where a window asks for them (its own
+  titlebar with the nav capsule in it, keyboard, media keys) and features the web cannot have.
+- **The glass is the web engine, ported** (owner: the first prototype's rune-fx lens "did not
+  look like the web"). `src/glass.rs` runs the web's optics (`optics.ts`: squircle profile,
+  Snell at n = 1.5, rim normals, colour split; `glass.css`: blur, saturate, brightness, tint;
+  the specular rim) in one shader at an effect slot that copies what is behind it, at the
+  owner's Glass Lab tuning. It refracts on every Windows machine, where the web app refracts
+  only in Blink. A change to the web engine is mirrored there.
+- **Audio goes through Rune's HTTP range reader** with ureq as the transport: Media Foundation
+  given the URL never played the server's fragmented MP4, and Rune cannot send headers to it.
+  The session rides as a Bearer header. The player keeps its own clock because Rune reports a
+  Windows audio clip's position only when the file states its length, which the server zeroes
+  in YouTube's M4A headers.
+- **Sessions:** the device cookie lives in Windows Credential Manager, per server address; the
+  token stays in memory.
+- **Debug builds talk to the local server, release builds to Railway** (`MUSIFY_SERVER`
+  overrides).
+- **Sub-agents** (owner): this work is split between Opus sub-agents and Muse Ember through
+  OpenCode, each in its own worktree and branch, merged and reviewed here.
+
+## Missing in the Windows client compared with the web app
+
+To port, with the web app as the reference: the home page proper (mixes, moods and genres,
+stats strip), charts, the full search page (filters, suggestions), artist, playlist and album
+pages, the Now Playing sheet (lyrics, queue, scrubber, volume, sleep timer, backdrops),
+library and sync, Listen Together, account pages, settings and appearance (schemes, accents,
+wallpapers, glass clarity), Conclude, relax mode, notices, downloads, the equalizer (Rune
+exposes no audio path to filter), import and export. Desktop work: media keys and the Windows
+media overlay (SMTC), an installer and updates, a tray icon.
 
 ## Missing compared with Aurora
 
@@ -577,3 +617,26 @@ Newest last. One entry per milestone or owner request.
     container: `visionos` bot-checked, `web_music` without cookies down to format
     18, the cookie way offering 251 and 140. Not verified: a failover that skips
     a video answer in production.
+- 2026-12-10 — **Windows client prototype** (`apps/desktop`). The owner asked whether a light
+  native Windows client with full Liquid Glass could be built on Rune (Anomaly's GPU-drawn Rust
+  UI framework), then for a prototype in its own folder, kept close to the web app, with
+  sub-agents for the rest. Built: the web app's shell (aurora, nav capsule in a titlebar the
+  app draws, the dock), refracting glass, the home chart, search,
+  sign-in with the session kept in Credential Manager, playback through Rune's range reader,
+  artwork decoded at its drawn size. The owner found the first glass (a rune-fx lens) unlike
+  the web's; it was replaced by a port of the web engine itself.
+  - Verified: in a real window against the local server, a chart track played (Media
+    Foundation and WASAPI; the position ran 0–15 s in the log), the session came back on the
+    next launch by itself; headless snapshots of the shell, the glass dialog refracting the
+    covers behind it, sign-in with a QA account. Debug build: 207 MB private memory on an RTX
+    laptop while playing (D3D12 on that GPU takes about 60 MB of it), about 4 % of one core.
+  - Found: Rune cannot send request headers to Media Foundation on Windows, Media Foundation
+    did not play the fragmented MP4 by URL, and Rune's audio position needs a stated length
+    (see Decisions). YouTube's image CDN sometimes leaves a request hanging; images get a 10 s
+    limit and one retry. The owner heard music while the first build's clock stood at 0:00:
+    Rune gives a Windows audio clip no position without a stated length; the client's own
+    clock fixed it (seen running in the log).
+  - Release build (thin LTO): a 36.6 MB exe; against the local server, 180 MB private memory
+    at rest with the home page loaded (D3D12 takes a good part of it), 0.15 % of one core at
+    rest (the window draws no frames when nothing moves).
+  - Not verified: sound by ear, a long session, memory while playing in the release build.

@@ -62,4 +62,5 @@ apps/web/dev-dist/
 
 # Rust build output, and the server's database in a development checkout
 apps/server/target/
+apps/desktop/target/
 apps/server/data/

@@ -30,6 +30,7 @@ in the same change.
 | --- | --- |
 | `apps/web` | The web app. React, TypeScript, Vite, Tailwind. Default target of root scripts. |
 | `apps/web/src/glass` | Liquid Glass engine (framework-agnostic core plus a React wrapper). |
+| `apps/desktop` | Musify for Windows: a native client on Rune (Rust, GPU-drawn, no browser engine). Its own Cargo workspace. |
 | `apps/server` | Rust server (axum): music, audio, accounts, admin, sync, on SQLite. The front door: forwards Listen Together to Express. |
 | `backend` | Express server for Listen Together rooms only, until they move to Rust. |
 | `deploy`, `Dockerfile` | The server's container, deployed on Railway (any container host works). |
@@ -46,6 +47,7 @@ Run from the repository root.
 | `npm run dev` | Web app dev server on port 3100 (sends `/api` and `/ws` to 4000). |
 | `npm run dev:server` | Rust server on port 4000 (`apps/server/.env`, from `.env.example`). Answers everything but rooms. |
 | `npm run dev:legacy` | Express on port 4001, rooms only (`backend/.env`, from `backend/.env.example`). |
+| `cargo run --manifest-path apps/desktop/Cargo.toml` | The Windows client against the local server (see `apps/desktop/README.md`). |
 | `npm run check` | Web typecheck, lint, format check and tests; Express tests; Rust format check, clippy and tests (what CI runs). Must pass before you stop. |
 | `npm run build` | Production build of the web app into `apps/web/dist`. |
 | `node apps/server/scripts/smoke.mjs` | End-to-end check through the Rust server (all three processes running). |
@@ -68,7 +70,8 @@ From the owner. Follow it unless the owner says otherwise.
   fix everything together. Do not stop after every file.
 - **Install what the work needs** (toolchains, CLIs, packages) without asking, and say
   what you installed.
-- **Work directly and review your own work.** Do not hand the task to sub-agents.
+- **Work directly and review your own work.** Do not hand the task to sub-agents, except
+  where the owner asks for them (they did for the Windows client, 2026-12-10).
 - **Keep `docs/STATUS.md` current** so the work survives a lost context.
 - **Full autonomy on the roadmap.** Decide, record the decision in `docs/STATUS.md`,
   continue. Work in big batches and bundle the checks at milestones.

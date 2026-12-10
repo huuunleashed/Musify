@@ -1,0 +1,54 @@
+[package]
+name = "musify-desktop"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Musify for Windows: a native, GPU-drawn music client on Rune."
+
+[[bin]]
+name = "musify"
+path = "src/main.rs"
+
+[dependencies]
+# Rune is pre-release: pinned to one `dev` revision. Every Rune line below and in
+# `[patch.crates-io]` must use the same URL and the same rev (see README, "Bumping Rune").
+rune = { git = "https://github.com/anomalyco/rune", rev = "ae4d8bc7e78ed14e2710ffea770f2bdc3c4b8f74" }
+rune-media = { git = "https://github.com/anomalyco/rune", rev = "ae4d8bc7e78ed14e2710ffea770f2bdc3c4b8f74" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+
+[dev-dependencies]
+# Checks the glass shader in `cargo test` (the same naga Rune's wgpu uses, patched below).
+naga = { version = "30.0.1", features = ["wgsl-in"] }
+
+# Its own workspace: Cargo only honours `[patch.crates-io]` at a workspace root, and this
+# crate must not join the server's.
+[workspace]
+
+[patch.crates-io]
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "ae4d8bc7e78ed14e2710ffea770f2bdc3c4b8f74" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "ae4d8bc7e78ed14e2710ffea770f2bdc3c4b8f74" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "ae4d8bc7e78ed14e2710ffea770f2bdc3c4b8f74" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "ae4d8bc7e78ed14e2710ffea770f2bdc3c4b8f74" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "ae4d8bc7e78ed14e2710ffea770f2bdc3c4b8f74" }
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Rune's text, layout and image code is slow unoptimised; dependencies build optimised once.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release]
+lto = "thin"
+panic = "abort"
+strip = true
+
+# What the installer ships: smallest and fastest, slow to build (fat LTO over all of Rune).
+[profile.dist]
+inherits = "release"
+codegen-units = 1
+lto = "fat"

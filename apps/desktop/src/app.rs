@@ -1,0 +1,397 @@
+//! The window's state, what changes it from outside (workers, the player, artwork), and the
+//! actions views call. Views only read it; handlers change it between frames.
+
+use std::time::Duration;
+
+use rune::{Latest, TextEdit, Tx, Waker};
+
+use crate::api::{Api, ApiError, AuthOptions, Chart, SearchPage, SignedIn, TopResult, Track, User};
+use crate::art::{Art, Size};
+use crate::aurora::Aurora;
+use crate::player::Playback;
+use crate::theme::{Theme, aurora_from_rgba, resting_aurora, theme};
+use crate::{config, session};
+
+/// The pages, as the web app's nav bar lists them. Only pages that are built are here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// Trang chủ.
+    Home,
+    /// Tìm kiếm.
+    Search,
+}
+
+/// Something fetched: not asked yet, on its way, here, or failed with a message to show.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Load<T> {
+    #[default]
+    Idle,
+    Loading,
+    Ready(T),
+    Failed(String),
+}
+
+impl<T> Load<T> {
+    pub fn ready(&self) -> Option<&T> {
+        match self {
+            Load::Ready(v) => Some(v),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Account {
+    pub user: Option<User>,
+    pub cookie: Option<String>,
+    pub options: AuthOptions,
+    /// Still trading the saved cookie for a session at launch.
+    pub restoring: bool,
+}
+
+#[derive(Default)]
+pub struct SignInForm {
+    pub id: TextEdit,
+    pub password: TextEdit,
+    pub error: Option<String>,
+    pub busy: bool,
+}
+
+/// The shape the aurora is drawn for; the view stretches it over the window as a cover does.
+const AURORA_SHAPE: (f32, f32) = (1440.0, 900.0);
+
+/// What launch found: the server's rules and, if the saved cookie still works, a session.
+type Restored = (Result<AuthOptions, ApiError>, Option<SignedIn>);
+
+pub struct State {
+    pub theme: Theme,
+    pub api: Api,
+    pub art: Art,
+    pub playback: Playback,
+    pub route: Route,
+    pub query: TextEdit,
+    pub search: Load<SearchPage>,
+    pub chart: Load<Chart>,
+    pub account: Account,
+    pub sign_in: Option<SignInForm>,
+    /// The account popover under the nav capsule.
+    pub account_menu: bool,
+    pub aurora: Aurora,
+    aurora_for: Option<String>,
+    /// What to play once the listener has signed in.
+    pending: Option<(Vec<Track>, usize)>,
+    searcher: Latest<(String, Result<SearchPage, ApiError>)>,
+    charter: Latest<Result<Chart, ApiError>>,
+    restorer: Latest<Restored>,
+    login: Latest<Result<SignedIn, ApiError>>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        let theme = theme();
+        Self {
+            theme,
+            api: Api::new(config::server_origin()),
+            art: Art::default(),
+            playback: Playback::default(),
+            route: Route::Home,
+            query: TextEdit::default(),
+            search: Load::Idle,
+            chart: Load::Idle,
+            account: Account {
+                restoring: true,
+                ..Account::default()
+            },
+            sign_in: None,
+            account_menu: false,
+            aurora: Aurora::new(theme.bg, resting_aurora()),
+            aurora_for: None,
+            pending: None,
+            searcher: Latest::default().debounce(Duration::from_millis(220)),
+            charter: Latest::default(),
+            restorer: Latest::default(),
+            login: Latest::default(),
+        }
+    }
+}
+
+pub fn setup(s: &mut State, waker: Waker) {
+    s.art.setup(waker.clone());
+    s.playback.setup(waker.clone());
+    s.searcher.set_waker(waker.clone());
+    s.charter.set_waker(waker.clone());
+    s.restorer.set_waker(waker.clone());
+    s.login.set_waker(waker);
+}
+
+/// After the first frame: sign back in and load what the first page shows.
+pub fn start(s: &mut State) {
+    let api = s.api.clone();
+    s.restorer.request(api, |api| {
+        let options = api.auth_options();
+        let restored = session::load(api.origin()).and_then(|cookie| match api.restore(&cookie) {
+            Ok(Some(signed)) => Some(signed),
+            Ok(None) => {
+                session::forget(api.origin());
+                None
+            }
+            Err(_) => None,
+        });
+        (options, restored)
+    });
+    s.load_chart();
+}
+
+impl State {
+    pub fn load_chart(&mut self) {
+        self.chart = Load::Loading;
+        let api = self.api.clone();
+        self.charter.request(api, |api| api.chart("vn"));
+    }
+
+    pub fn go(&mut self, route: Route, tx: &mut Tx) {
+        self.route = route;
+        if route == Route::Search {
+            tx.focus("search-field", false);
+        }
+    }
+
+    /// The query changed: ask again (debounced), or go back to nothing.
+    pub fn query_changed(&mut self) {
+        let q = self.query.text.trim().to_owned();
+        if q.is_empty() {
+            self.searcher.cancel();
+            self.search = Load::Idle;
+            return;
+        }
+        if self.route != Route::Search {
+            self.route = Route::Search;
+        }
+        self.search = Load::Loading;
+        let api = self.api.clone();
+        self.searcher.request((api, q), |(api, q)| {
+            let page = api.search(&q);
+            (q, page)
+        });
+    }
+
+    fn list(&self, key: &str) -> Option<Vec<Track>> {
+        match key {
+            "search" => self.search.ready().map(|p| p.results.clone()),
+            "top" => self.search.ready().and_then(|p| match &p.top_result {
+                Some(TopResult::Track { track }) => Some(vec![track.clone()]),
+                _ => None,
+            }),
+            "chart" => self.chart.ready().map(|c| c.results.clone()),
+            _ => None,
+        }
+    }
+
+    /// Plays `list` from `index`, or asks the listener to sign in first when the server needs it.
+    pub fn play_from(&mut self, key: &str, index: usize) {
+        let Some(tracks) = self.list(key) else { return };
+        if index >= tracks.len() {
+            return;
+        }
+        if self.needs_sign_in() {
+            self.pending = Some((tracks, index));
+            self.open_sign_in();
+            return;
+        }
+        self.want_cover(&tracks[index]);
+        self.playback.start(&self.api, tracks, index);
+    }
+
+    pub fn toggle(&mut self) {
+        let api = self.api.clone();
+        self.playback.toggle(&api);
+    }
+
+    pub fn next(&mut self) {
+        let api = self.api.clone();
+        self.playback.next(&api);
+        self.after_track_change();
+    }
+
+    pub fn previous(&mut self) {
+        let api = self.api.clone();
+        self.playback.previous(&api);
+        self.after_track_change();
+    }
+
+    fn after_track_change(&mut self) {
+        if let Some(t) = self.playback.current().cloned() {
+            self.want_cover(&t);
+        }
+    }
+
+    fn want_cover(&mut self, t: &Track) {
+        let api = self.api.clone();
+        self.art.want(&api, t.thumbnail.as_deref(), Size::Cover);
+        self.art.want(&api, t.thumbnail.as_deref(), Size::Thumb);
+    }
+
+    fn needs_sign_in(&self) -> bool {
+        self.account.options.listen_requires_account && self.account.user.is_none()
+    }
+
+    pub fn open_sign_in(&mut self) {
+        if self.sign_in.is_none() {
+            self.sign_in = Some(SignInForm::default());
+        }
+    }
+
+    pub fn close_sign_in(&mut self) {
+        self.sign_in = None;
+        self.pending = None;
+        self.login.cancel();
+    }
+
+    pub fn submit_sign_in(&mut self) {
+        let Some(form) = self.sign_in.as_mut() else {
+            return;
+        };
+        let id = form.id.text.trim().to_owned();
+        let password = form.password.text.clone();
+        if id.is_empty() || password.is_empty() {
+            form.error = Some("Nhập email (hoặc tên chủ máy chủ) và mật khẩu.".into());
+            return;
+        }
+        form.error = None;
+        form.busy = true;
+        let api = self.api.clone();
+        self.login
+            .request((api, id, password), |(api, id, password)| {
+                let signed = api.login(&id, &password)?;
+                if let Some(c) = &signed.cookie {
+                    session::save(api.origin(), c);
+                }
+                Ok(signed)
+            });
+    }
+
+    pub fn sign_out(&mut self) {
+        let api = self.api.clone();
+        let cookie = self.account.cookie.take();
+        let _ = rune::task::spawn("musify-sign-out", move || {
+            let _ = api.logout(cookie.as_deref());
+            session::forget(api.origin());
+        });
+        self.account.user = None;
+        self.api.set_token(None);
+    }
+
+    fn signed_in(&mut self, signed: SignedIn) {
+        self.api.set_token(Some(signed.token));
+        self.account.user = Some(signed.user);
+        self.account.cookie = signed.cookie;
+    }
+}
+
+/// Runs at the start of a frame: takes what workers finished, moves playback on.
+/// Returns whether anything shown changed; at rest it returns false and nothing is drawn.
+pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let mut changed = false;
+
+    if let Some((options, restored)) = s.restorer.take() {
+        s.account.restoring = false;
+        if let Ok(o) = options {
+            s.account.options = o;
+        }
+        if let Some(signed) = restored {
+            s.signed_in(signed);
+        }
+        changed = true;
+    }
+
+    if let Some(result) = s.login.take() {
+        match result {
+            Ok(signed) => {
+                s.signed_in(signed);
+                s.sign_in = None;
+                if let Some((tracks, index)) = s.pending.take() {
+                    s.want_cover(&tracks[index]);
+                    s.playback.start(&s.api, tracks, index);
+                }
+            }
+            Err(e) => {
+                if let Some(form) = s.sign_in.as_mut() {
+                    form.busy = false;
+                    form.error = Some(e.message);
+                }
+            }
+        }
+        changed = true;
+    }
+
+    if let Some((q, result)) = s.searcher.take()
+        && q == s.query.text.trim()
+    {
+        s.search = match result {
+            Ok(page) => {
+                let api = s.api.clone();
+                for t in page.results.iter().take(30) {
+                    s.art.want(&api, t.thumbnail.as_deref(), Size::Thumb);
+                }
+                if let Some(TopResult::Artist { artist }) = &page.top_result {
+                    s.art.want(&api, artist.thumbnail.as_deref(), Size::Cover);
+                }
+                if let Some(TopResult::Track { track }) = &page.top_result {
+                    s.art.want(&api, track.thumbnail.as_deref(), Size::Cover);
+                }
+                Load::Ready(page)
+            }
+            Err(e) => Load::Failed(e.message),
+        };
+        changed = true;
+    }
+
+    if let Some(result) = s.charter.take() {
+        s.chart = match result {
+            Ok(chart) => {
+                let api = s.api.clone();
+                for (i, t) in chart.results.iter().enumerate() {
+                    s.art.want(
+                        &api,
+                        t.thumbnail.as_deref(),
+                        if i < 12 { Size::Tile } else { Size::Thumb },
+                    );
+                }
+                Load::Ready(chart)
+            }
+            Err(e) => Load::Failed(e.message),
+        };
+        changed = true;
+    }
+
+    changed |= s.art.poll();
+
+    let api = s.api.clone();
+    let before = s.playback.current().map(|t| t.id.clone());
+    let (bar_changed, busy) = s.playback.poll(&api);
+    changed |= bar_changed;
+    if s.playback.current().map(|t| t.id.clone()) != before {
+        s.after_track_change();
+    }
+    if busy {
+        tx.wake_after(Duration::from_millis(250));
+    }
+
+    // The aurora follows the cover once it has been decoded, cross-fading as the web app does.
+    let cover = s.playback.current().and_then(|t| t.thumbnail.clone());
+    if cover.is_some()
+        && cover != s.aurora_for
+        && let Some(img) = s.art.get(cover.as_deref(), Size::Cover)
+        && let Some((w, h, rgba)) = img.pixels().to_rgba()
+        && let Some(lights) = aurora_from_rgba(w, h, &rgba)
+    {
+        s.aurora.set(lights, now);
+        s.aurora_for = cover;
+    }
+    if s.aurora.step(now, AURORA_SHAPE) {
+        tx.wake_after(Duration::ZERO);
+        changed = true;
+    }
+
+    changed
+}
