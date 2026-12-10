@@ -906,3 +906,13 @@ Newest last. One entry per milestone or owner request.
   first, decoded pictures kept within 96 MiB, and large covers fetched at once. Release build
   against the local server: 149.5 MiB private at rest (peak 152.6 MiB, 36 threads), 0 % CPU.
   Verified headless: the top of home fills, and covers scrolled into view arrive.
+
+- 2026-12-11 — **Windows client: installer built from `main` (16c4550)** for the owner to try.
+  `scripts/package.ps1` gave a 30.2 MiB dist exe and a 12.3 MiB `Musify-Setup-0.1.0.exe`
+  (SHA-256 C8285F0CC91E37562491BCB6E5C5E5A76742B2E00740B67F1C74DEB35FF63799). Verified: a silent install into a scratch folder carried the same
+  exe, it opened in 220 ms against the local server, and the silent uninstall left no folder,
+  Apps & features key or Start menu shortcut. At rest the installed copy holds 196.3 MiB
+  private, against 156.7 MiB for the build before the library-fed home page in the same run:
+  the new first screen shows more pictures (four tile covers per mix card). Shrinking that
+  (decoding mosaic quarters at the size they draw) is open; playing memory in a release build
+  is still unmeasured.

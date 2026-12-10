@@ -157,10 +157,17 @@ with `scripts/measure.ps1` and 5 s samples.
 
 | | exe size | private memory at rest |
 | --- | --- | --- |
+| dist, installed from `Musify-Setup-0.1.0.exe`, library-fed home page (16c4550, 2026-12-11), 30 s settle | 31,625,728 B (30.2 MiB) | 196.3 MiB (24 threads, cold start 220 ms) |
+| release, home page before the library shelves (5c8be36), same run and conditions | 38,359,552 B (36.6 MiB) | 156.7 MiB (25 threads, cold start 217 ms) |
+| installer (`Musify-Setup-0.1.0.exe`, 16c4550) | 12,880,538 B (12.3 MiB) | — |
 | release (thin LTO), artwork fetched as it shows (2026-12-11), 30 s settle | 38,359,552 B (36.6 MiB) | 149.5 MiB (peak 152.6 MiB at 4 s, 36 threads) |
 | release, every shelf's artwork fetched at launch (before, 2026-12-10), 60 s settle | 38,352,384 B (36.6 MiB) | 257.8 MiB (peak ~350 MiB, 458 threads) |
 | dist (fat LTO, what the installer ships), before | 31,429,632 B (30.0 MiB) | 261.5 MiB |
-| installer (`Musify-Setup-0.1.0.exe`) | 12,825,320 B (12.2 MiB) | — |
+| installer (`Musify-Setup-0.1.0.exe`), before | 12,825,320 B (12.2 MiB) | — |
+
+The library-fed home page costs about 40 MiB over the one before it, measured back to back:
+its first screen shows more pictures (each mix card is a mosaic of four tile covers, and
+"Vừa nghe" and the suggestion shelves add their own). It stays inside the 96 MiB artwork budget.
 
 At rest: 0 % of one core (the window draws no frames), 24 threads, cold start to a window
 140–810 ms.
@@ -177,7 +184,8 @@ swapchain, Rune's glyph and image atlases, retained allocator blocks).
 
 While playing (debug build, before the artwork change, sampled 13–17 s into a window run):
 340.7 MiB private and 6.6 % of one core; steady-state playing memory in a release build has
-not been measured yet.
+not been measured yet. `measure.ps1 -Play` presses play on the media session, and on a fresh
+launch nothing is queued, so that sample stayed at rest (0 % CPU, same memory).
 
 ## Bumping Rune
 
