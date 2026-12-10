@@ -806,3 +806,17 @@ Newest last. One entry per milestone or owner request.
   - Not verified: moving the window by the sheet's top band, the bars bouncing and the
     artwork breathing while sound plays (headless clips do not play), the sleep timer
     actually pausing after its time.
+
+- 2026-12-10 — **Windows client: paused by the owner** with two ports unfinished. To resume:
+  - Windows integration (SMTC and media keys, one instance, the exe's icon and version, the
+    Inno Setup installer, memory work), by Muse Ember: saved unreviewed on the local branch
+    `desktop/windows-integration-wip` (commit e4e7445, based on 84d8c28, in the OpenCode
+    worktree `~/.local/share/opencode/worktree/84757a/kind-lagoon`). Its installer build and
+    the silent install, launch and uninstall test had not run. Review, finish and merge it.
+  - Home page fed by the library (port `library/taste.ts`, `playLog.ts` and the mix page, fill
+    `browse::taste`): stopped before writing anything; start again from the same brief
+    (in this log's terms: the home's library-fed sections, the week stats, Conclude shelf and
+    mix cards stay hidden or inert until then).
+  - Merged and checked so far: home, charts, search, artist, album, playlist and genre pages,
+    back navigation, the library and its sync, the Now Playing sheet; 113 tests, clippy clean.
+
