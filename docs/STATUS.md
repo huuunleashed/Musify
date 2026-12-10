@@ -182,6 +182,15 @@ Each of these was made on purpose. Change one only with a reason, and record it 
   token stays in memory.
 - **Debug builds talk to the local server, release builds to Railway** (`MUSIFY_SERVER`
   overrides).
+- **Windows integration** (2026-12-10): SMTC (media overlay + media keys) binds to the main
+  window via `ISystemMediaTransportControlsInterop::GetForWindow`, mirrors the web app's
+  `mediaSession` handling, and publishes from `app::poll` only on change; one instance via
+  `rune::single_instance` (Rune tooling flags bypass it so scripted renders still work);
+  the exe carries the web icon as a multi-size resource plus version info (`build.rs` +
+  windres), and Rune loads it as the window icon; installs are per-user Inno Setup
+  (`apps/desktop/installer`, built by `scripts/package.ps1`). Settled private memory at
+  rest on the merged code is ~258–262 MiB after a startup burst (~458 concurrent artwork
+  fetches, draining over ~45–85 s); see the desktop README.
 - **Sub-agents** (owner): this work is split between Opus sub-agents and Muse Ember through
   OpenCode, each in its own worktree and branch, merged and reviewed here.
 - **One library with the web** (2026-12-10): the client keeps the web's library documents
@@ -255,8 +264,7 @@ In the Now Playing sheet (built 2026-12-10, `src/views/now_playing.rs`), still m
 - The phone layout (one scrolling column) and the drag handle that pulls the sheet down: the
   window always uses the web's wide layout and closes with the button or Escape.
 
-Desktop work: media keys and the Windows
-media overlay (SMTC), an installer and updates, a tray icon.
+Desktop work: a tray icon and auto-update checks (the installer already replaces in place).
 
 The library is ported, without what depends on parts not built yet: the "Đã tải" tab, "Tải
 tất cả" and the "Đã tải về" filter (downloads), "Gửi vào phòng" (rooms), "Nhập playlist"
@@ -814,16 +822,45 @@ Newest last. One entry per milestone or owner request.
 
 - 2026-12-10 — **Windows client: paused by the owner** with two ports unfinished. To resume:
   - Windows integration (SMTC and media keys, one instance, the exe's icon and version, the
-    Inno Setup installer, memory work), by Muse Ember: saved unreviewed on the local branch
-    `desktop/windows-integration-wip` (commit e4e7445, based on 84d8c28, in the OpenCode
-    worktree `~/.local/share/opencode/worktree/84757a/kind-lagoon`). Its installer build and
-    the silent install, launch and uninstall test had not run. Review, finish and merge it.
+    Inno Setup installer, memory work), by Muse Ember: finished 2026-12-11 on the merged
+    branch `desktop/windows-integration-wip` (in the OpenCode worktree
+    `~/.local/share/opencode/worktree/84757a/kind-lagoon`) — dist package built, installer
+    install/launch/uninstall tested, SMTC and media keys re-verified in a real window on
+    the merged code; exe/installer sizes and memory in `apps/desktop/README.md`.
   - Home page fed by the library (port `library/taste.ts`, `playLog.ts` and the mix page, fill
-    `browse::taste`): stopped before writing anything; start again from the same brief
-    (in this log's terms: the home's library-fed sections, the week stats, Conclude shelf and
-    mix cards stay hidden or inert until then).
+    `browse::taste`): done 2026-12-11, see that day's entry below.
   - Merged and checked so far: home, charts, search, artist, album, playlist and genre pages,
     back navigation, the library and its sync, the Now Playing sheet; 113 tests, clippy clean.
+
+- 2026-12-10 — **Windows integration and packaging** (`apps/desktop`): SMTC media overlay
+  and media keys, one instance, exe icon/version resources, a per-user Inno Setup installer,
+  and the size/memory measurements (exe 31,429,632 B; installer 12,825,320 B). Details and
+  numbers in `apps/desktop/README.md` ("Windows integration and packaging"). Finished and
+  re-verified on the merged code 2026-12-11.
+  - Verified (2026-12-11): `scripts/package.ps1` builds the dist exe and installer; the
+    installer silently installs per user to a temp folder (installed exe byte-identical,
+    version 0.1.0.0 read back), creates Start menu + desktop shortcuts and the Apps &
+    features entry, launches, and silently uninstalls clean (folder, shortcuts and entry
+    all gone, exit 0). In a real window against the local server (debug build,
+    `--window-script`), the system session (`musify.exe`) showed the playing track's title,
+    artist, Playing status, second-bucketed position and length (incl. Changing while
+    loading), and synthesized system play/pause/next media keys drove the player both ways.
+    A second plain launch exited in 216 ms (exit 0) while the first instance kept running.
+    `cargo fmt`, clippy (`-D warnings`) and 117 tests pass.
+  - Memory (settled, home loaded, signed in): 257.8 MiB private (release) / 261.5 MiB
+    (dist), ~0 % CPU, 19–20 threads, cold start to window 139–310 ms. A startup burst
+    (~458 concurrent artwork fetches, one Rune task thread each) peaks at ~350 MiB /
+    458 threads and drains over ~45–85 s, so short settles read high. The settled rise over
+    the pre-merge 146–156 MiB is the merged home's artwork (wanted for every shelf item,
+    kept to 500 at 2× decode in `art.rs`), not this feature — SMTC/icon/single-instance add
+    no measurable memory and the wgpu block policy is unchanged; bounding fetch concurrency
+    or the keep bound sits in merged feature files and is left as a follow-up. While
+    playing (debug build, sampled 13–17 s in, burst still draining): 340.7 MiB private,
+    6.6 % of one core.
+  - Not verified: seek-back from the overlay slider (the session API offers no try-seek;
+    the handler shares the proven button path), steady-state release-build memory while
+    playing (script tooling exists only in debug builds; window runs kept under 20 s),
+    tray icon and auto-update (not built; already listed under desktop work).
 
 - 2026-12-11 — **Windows client: the home page reads the library**, and mix cards open the
   mix page (`library/taste.rs`, `library/play_log.rs`, `browse.rs`, `views/home.rs`,
@@ -851,12 +888,11 @@ Newest last. One entry per milestone or owner request.
     every play, so a play costs one line however long the log grows; a track rides on the
     line where it is new or renamed. The home page's parts are cached and made again from a
     hash of what they read, not on every frame.
-  - Verified: 134 tests (taste, the play log with a file round trip, mixes, kept mixes,
-    credits); headless renders of the home page with a seeded library (`RUNE_DIRS_ROOT`)
+  - Verified: 138 tests with the Windows integration merged (taste, the play log with a file
+    round trip, mixes, kept mixes, credits), clippy clean; headless renders of the home page with a seeded library (`RUNE_DIRS_ROOT`)
     showing every section, the discover, artist and "Nghe lại" mix pages, "Làm mới" busy and
     then a new shelf, back from a mix page, and "Trộn bài" starting a random track after
     signing in as the QA listener (whose account library took the seeded one in its merge).
   - Not verified: a play counted in a real window landing in the log and the week strip (it
     needs 30 s of sound; the hook is one line beside the counts, and the file path is
     tested).
-

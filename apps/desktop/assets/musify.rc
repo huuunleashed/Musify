@@ -1,0 +1,41 @@
+// Musify's Windows resources: the app icon and version information, compiled into the exe
+// by build.rs with MinGW windres (see build.rs). The icon id matches main.rs
+// (set_app_icon_resource), so Rune's windows load it from this exe for the title bar,
+// taskbar and Alt+Tab.
+
+#include <windows.h>
+
+// No RT_MANIFEST here: the GNU toolchain links a default manifest of its own, and two
+// manifests make ld drop one with a merge warning. Rune/winit sets the process DPI
+// awareness (PerMonitorV2) at startup instead.
+
+1 ICON "musify.ico"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 0,1,0,0
+ PRODUCTVERSION 0,1,0,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Musify"
+            VALUE "FileDescription", "Musify"
+            VALUE "FileVersion", "0.1.0.0"
+            VALUE "InternalName", "musify"
+            VALUE "LegalCopyright", "Musify"
+            VALUE "OriginalFilename", "musify.exe"
+            VALUE "ProductName", "Musify"
+            VALUE "ProductVersion", "0.1.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

@@ -296,6 +296,13 @@ impl Playback {
         }
     }
 
+    /// Whether `next` would move on (repeat counts): the media overlay's Next button.
+    pub fn has_next(&self) -> bool {
+        self.index
+            .and_then(|i| queue::index_after(self.queue.len(), i, self.repeat))
+            .is_some()
+    }
+
     pub fn previous(&mut self, api: &Api) {
         if self.time() > RESTART_AFTER || self.index == Some(0) {
             self.seek(0.0);

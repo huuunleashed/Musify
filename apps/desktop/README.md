@@ -63,6 +63,7 @@ no sound and Rune's player time does not run there; play audio in a real window
 | `src/aurora.rs` | The aurora field, drawn on the CPU into a small picture. |
 | `src/glass.rs` | Liquid Glass: the web engine's optics as a shader, run at every glass slot. |
 | `src/session.rs` | The device cookie in Credential Manager. |
+| `src/os/smtc.rs` | System Media Transport Controls: the Windows media overlay and media keys, wired to the player (see "Windows integration and packaging" below). |
 | `src/theme.rs` | Colours, type, springs, from the web app's tokens. |
 | `src/ui.rs` | Shared pieces: icons, buttons, covers, track rows, the heart and "more" buttons. |
 | `src/library/` | The library (favourites, history, playlists, play counts, the timed play log, list views) in the web's shapes, kept in `%APPDATA%\Musify`, and the listener's taste made from it (`taste.rs`). |
@@ -105,6 +106,95 @@ handing Media Foundation the URL directly never played the fragmented MP4 the se
 and Rune reports a Windows audio clip's position only when the file states its length, which
 the server zeroes in YouTube's M4A headers. So the stream goes through Rune's range reader,
 and `player.rs` keeps its own clock.
+
+## Windows integration and packaging
+
+`src/os/` holds what only a desktop app has. Nothing there changes how a page looks.
+
+- **System media controls (SMTC)** (`src/os/smtc.rs`): the Windows media overlay and the
+  media keys, bound to the main window (`ISystemMediaTransportControlsInterop::GetForWindow`
+  from `App::on_window` in `main.rs`). It publishes the track's title, artist and artwork
+  (the thumbnail at 512 px), the timeline (position bucketed to whole seconds; Windows
+  extrapolates while playing) and the playback status, exactly as the web app's
+  `navigator.mediaSession` handlers do (`apps/web/src/player/store.ts`): play only plays,
+  pause only pauses, next/previous/seek go to the player. Button events come back through
+  `AppHandle::update`; publishing happens in `app::poll` and only on change, so at rest it
+  costs nothing. The controls exist only in a real window — headless renders never attach.
+- **One instance**: `rune::single_instance("Musify.Desktop")` at startup. A second launch
+  hands itself to the running process (which brings its window forward) and exits.
+  Rune's own tooling flags (`--snap`, `--script`, `--window-script`, `--tree`, `--realtime`)
+  bypass the claim: a scripted render is not a launch and must work while the app runs.
+- **Icon and version information**: `assets/musify.ico` (256/128/64/48/32/16 px, generated
+  from `apps/web/public/icon-512.png` by `scripts/generate-icon.py`) and `assets/musify.rc`
+  are compiled by `build.rs` with MinGW `windres` and linked into the exe; `main.rs` points
+  Rune at icon resource 1 (`set_app_icon_resource`), so title bar, taskbar, Alt+Tab and
+  Explorer all show it with nothing decoded at launch. `windres` comes from the same WinLibs
+  toolchain as `dlltool`/`as` (`WINDRES` overrides its path); without it the build warns and
+  ships without the resources. There is deliberately no `RT_MANIFEST` in the `.rc`: the GNU
+  toolchain links a default manifest and two would fight; Rune/winit sets PerMonitorV2 DPI
+  awareness at startup. The version in the `.rc` (0.1.0.0) is static — bump it with the
+  package version.
+
+### Installer
+
+```powershell
+winget install --id JRSoftware.InnoSetup -e   # once
+apps/desktop/scripts/package.ps1               # dist exe + installer
+apps/desktop/scripts/package.ps1 -Version 0.2.0 -Profile release -SkipBuild
+```
+
+`installer/musify.iss` (Inno Setup 6) installs per user — no admin: `{localappdata}\Programs\Musify`,
+a Start menu shortcut, an optional desktop shortcut (task, checked by default), an Apps &
+features entry with uninstall, and it launches Musify after install (not on a silent install).
+It closes a running Musify before replacing the exe, and the setup itself needs no network:
+it only carries the exe (a release build already points at the live server; see `src/config.rs`).
+Output: `installer/output/Musify-Setup-<version>.exe` (git-ignored).
+
+### Size and memory
+
+Measured on this machine (RTX 3050 Laptop GPU), local server, signed in, home page loaded,
+`scripts/measure.ps1` (settles 60 s by default) and 5 s samples. Settling takes about a
+minute now (see "startup burst" below); rows are settled figures unless they say otherwise.
+
+| | exe size | private memory at rest (settled) |
+| --- | --- | --- |
+| release (thin LTO), pre-merge code, settle 6–8 s (2026-12-10) | 36,589,056 B (34.9 MiB) | 146.2–156.0 MiB |
+| release (thin LTO, GPU blocks 256 KiB–1 MiB as shipped in `main.rs`), merged code, 60 s | 38,352,384 B (36.6 MiB) | 257.8 MiB |
+| dist (fat LTO, what the installer ships), merged code, 85 s+ | 31,429,632 B (30.0 MiB) | 261.5 MiB |
+| installer (`Musify-Setup-0.1.0.exe`) | 12,825,320 B (12.2 MiB), sha256 `D0977EBA9E4F2CF4AF9C66566D1067F3D560EF86A326554CE45915C9C28F000B` | — |
+
+Working set settled: ~252 MiB (dist) / ~264 MiB (release). CPU at rest settled: ~0 % of one
+core in 5 s windows (0–0.6 %; the window draws no frames). Threads settled: 19–20. Cold
+start to a window: 139–310 ms across runs.
+
+Startup burst: in the first seconds the signed-in home page starts ~458 concurrent artwork
+fetches — one Rune task each (`src/art.rs`), and Rune's task pool starts a thread whenever a
+job arrives and none is idle (excess threads retire after a linger). Observed peak at 5 s:
+458 threads, ~350 MiB private, ~4,700 handles, with brief CPU spikes to ~20 % of one core;
+it drains over ~45–85 s to the settled figures above. A short settle therefore measures the
+burst tail, not rest — this is also why the pre-merge rows (far fewer home fetches,
+52–65 threads at sample time) are not directly comparable.
+
+While playing, measured on the debug build (release builds have no script tooling to start
+playback with): 340.7 MiB private, 361.5 MiB working set, 241 threads, 6.6 % of one core,
+sampled 13–17 s into a `--window-script` run against the local server (the startup burst was
+still decaying; a 7–11 s sample read 403.3 MiB / 470 threads / 7 %). Steady-state playing
+memory was not measured — window runs are kept under 20 s — but it is the settled at-rest
+figure plus the in-process Media Foundation player threads. (Pre-merge, the same debug
+measurement read 187.2 MiB.)
+
+Before/after: this feature's own additions (SMTC attach, icon resources, single instance)
+add no measurable memory, and the wgpu block sizing in `main.rs` is unchanged since the
+146–156 MiB measurement (that row already includes it). The settled rise to ~258–262 MiB
+and the startup burst arrived with the merged home/library code: the signed-in home now
+wants artwork for every shelf item (the ~458 concurrent fetches above, below-the-fold items
+included), decoded at 2× and kept to a bound of 500 (`src/art.rs`: a tile decodes at
+400 px), so decoded CPU copies plus their GPU uploads are the bulk of the rise. The app-side
+levers — bounding concurrent artwork fetches, wanting only near-viewport art, lowering the
+keep bound — live in `art.rs` and the home views, merged feature code outside this feature's
+files, and are left as a follow-up. The rest is out of the app's hands as before: the
+D3D12/wgpu driver heaps (device, swapchain, Rune's glyph and image atlases, retained
+allocator blocks). Once the burst drains the settled figure is flat at ~0 % CPU.
 
 ## Bumping Rune
 
