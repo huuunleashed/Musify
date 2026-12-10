@@ -8,6 +8,7 @@ mod api;
 mod app;
 mod art;
 mod aurora;
+mod browse;
 mod config;
 mod glass;
 mod player;

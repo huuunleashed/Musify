@@ -73,6 +73,9 @@ pub struct Track {
     /// Seconds; 0 when unknown.
     #[serde(default)]
     pub duration: f64,
+    /// Place on a chart, when the answer ranks its tracks.
+    #[serde(default)]
+    pub rank: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -125,6 +128,71 @@ pub struct Chart {
     pub region: String,
     #[serde(default)]
     pub meta: ChartMeta,
+    #[serde(default)]
+    pub results: Vec<Track>,
+    /// When the chart was made (epoch milliseconds); 0 when the server did not say.
+    #[serde(default)]
+    pub updated_at: f64,
+}
+
+/// A playlist or album card (docs/api-contract.md: "Browse").
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Collection {
+    pub id: String,
+    /// "playlist" or "album".
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub thumbnail: Option<String>,
+    #[serde(default)]
+    pub track_count: Option<i64>,
+    #[serde(default)]
+    pub year: Option<i64>,
+}
+
+/// A mood or genre tile: its colour is part of the answer.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct GenreChip {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// Hex colour, as "#rrggbb".
+    #[serde(default)]
+    pub color: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Genres {
+    #[serde(default)]
+    pub moods: Vec<GenreChip>,
+    #[serde(default)]
+    pub genres: Vec<GenreChip>,
+}
+
+/// YouTube Music's own charts for one country (/charts/overview).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct ChartsOverview {
+    #[serde(default)]
+    pub country: String,
+    #[serde(default)]
+    pub countries: Vec<String>,
+    #[serde(default)]
+    pub top: Vec<Track>,
+    #[serde(default)]
+    pub trending: Vec<Track>,
+    #[serde(default)]
+    pub artists: Vec<ArtistCard>,
+    #[serde(default)]
+    pub playlists: Vec<Collection>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Recommendations {
     #[serde(default)]
     pub results: Vec<Track>,
 }
@@ -324,7 +392,68 @@ impl Api {
     }
 
     pub fn chart(&self, region: &str) -> Result<Chart, ApiError> {
-        self.get("/charts", &[("region", region), ("limit", "40")])
+        self.chart_n(region, 40)
+    }
+
+    pub fn chart_n(&self, region: &str, limit: u32) -> Result<Chart, ApiError> {
+        let limit = limit.to_string();
+        self.get("/charts", &[("region", region), ("limit", &limit)])
+    }
+
+    pub fn genres(&self) -> Result<Genres, ApiError> {
+        self.get("/browse/genres", &[])
+    }
+
+    pub fn new_releases(&self) -> Result<Vec<Collection>, ApiError> {
+        #[derive(Deserialize)]
+        struct NewReleases {
+            #[serde(default)]
+            albums: Vec<Collection>,
+        }
+        Ok(self.get::<NewReleases>("/browse/new", &[])?.albums)
+    }
+
+    pub fn charts_overview(&self, country: &str) -> Result<ChartsOverview, ApiError> {
+        self.get("/charts/overview", &[("country", country)])
+    }
+
+    /// What plays after a track (/recommendations).
+    pub fn recommendations(&self, track_id: &str, limit: u32) -> Result<Recommendations, ApiError> {
+        let limit = limit.to_string();
+        self.get(
+            "/recommendations",
+            &[("trackId", track_id), ("limit", &limit)],
+        )
+    }
+
+    /// Suggestions for a listener's taste (/recommendations/personalized, as a GET).
+    #[allow(clippy::too_many_arguments)]
+    pub fn personalized(
+        &self,
+        seeds: &[String],
+        artists: &[String],
+        genres: &[String],
+        exclude: &[String],
+        limit: u32,
+        shuffle_seed: u32,
+    ) -> Result<Recommendations, ApiError> {
+        let seeds = seeds.join(",");
+        let artists = artists.join("|");
+        let genres = genres.join("|");
+        let exclude = exclude.join(",");
+        let limit = limit.to_string();
+        let seed = shuffle_seed.to_string();
+        let mut query: Vec<(&str, &str)> = vec![
+            ("seeds", &seeds),
+            ("artists", &artists),
+            ("genres", &genres),
+            ("exclude", &exclude),
+            ("limit", &limit),
+        ];
+        if shuffle_seed != 0 {
+            query.push(("shuffleSeed", &seed));
+        }
+        self.get("/recommendations/personalized", &query)
     }
 
     /// Asks the server to start fetching a track before anyone plays it.
@@ -474,6 +603,26 @@ mod tests {
         assert_eq!(format_time(261.9), "4:21");
         assert_eq!(format_time(3725.0), "1:02:05");
         assert_eq!(format_time(f64::NAN), "0:00");
+    }
+
+    #[test]
+    fn browse_answers_parse() {
+        let g: Genres = serde_json::from_str(
+            r##"{"moods":[{"id":"m1","name":"Buồn","color":"#8c8c8c"}],"genres":[]}"##,
+        )
+        .unwrap();
+        assert_eq!(g.moods[0].color, "#8c8c8c");
+        let o: ChartsOverview = serde_json::from_str(
+            r#"{"country":"VN","countries":["VN"],"top":[{"id":"x","title":"t","rank":1}],"trending":[],"artists":[],"playlists":[{"id":"PL1","kind":"playlist","name":"P","subtitle":"YouTube Charts","thumbnail":null,"trackCount":null,"year":null}]}"#,
+        )
+        .unwrap();
+        assert_eq!(o.top[0].rank, Some(1));
+        assert_eq!(o.playlists[0].kind, "playlist");
+        let c: Chart = serde_json::from_str(
+            r#"{"region":"vn","meta":{"title":"Top 100 Việt Nam"},"updatedAt":1796911892989,"results":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(c.updated_at, 1796911892989.0);
     }
 
     #[test]

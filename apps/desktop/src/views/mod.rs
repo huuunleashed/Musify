@@ -3,6 +3,7 @@
 //! to bend. The nav capsule floats at the top, inside the titlebar the app draws itself; the
 //! dock floats at the bottom; dialogs go over everything.
 
+mod charts;
 mod dock;
 mod home;
 mod nav;
@@ -73,11 +74,13 @@ fn page(s: &State, width: f32) -> El {
     let body = match s.route {
         Route::Home => home::home(s, width),
         Route::Search => search::search(s, width),
+        Route::Charts => charts::charts(s, width),
     };
     col()
         .key(match s.route {
             Route::Home => "page-home",
             Route::Search => "page-search",
+            Route::Charts => "page-charts",
         })
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .min_h(0.0)

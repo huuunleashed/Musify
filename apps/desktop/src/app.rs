@@ -8,6 +8,7 @@ use rune::{Latest, TextEdit, Tx, Waker};
 use crate::api::{Api, ApiError, AuthOptions, Chart, SearchPage, SignedIn, TopResult, Track, User};
 use crate::art::{Art, Size};
 use crate::aurora::Aurora;
+use crate::browse::Browse;
 use crate::player::Playback;
 use crate::theme::{Theme, aurora_from_rgba, resting_aurora, theme};
 use crate::{config, session};
@@ -19,6 +20,8 @@ pub enum Route {
     Home,
     /// Tìm kiếm.
     Search,
+    /// Xếp hạng.
+    Charts,
 }
 
 /// Something fetched: not asked yet, on its way, here, or failed with a message to show.
@@ -72,6 +75,8 @@ pub struct State {
     pub query: TextEdit,
     pub search: Load<SearchPage>,
     pub chart: Load<Chart>,
+    /// Home and charts pages: their loads and page state (see browse.rs).
+    pub browse: Browse,
     pub account: Account,
     pub sign_in: Option<SignInForm>,
     /// The account popover under the nav capsule.
@@ -98,6 +103,7 @@ impl Default for State {
             query: TextEdit::default(),
             search: Load::Idle,
             chart: Load::Idle,
+            browse: Browse::default(),
             account: Account {
                 restoring: true,
                 ..Account::default()
@@ -118,6 +124,7 @@ impl Default for State {
 pub fn setup(s: &mut State, waker: Waker) {
     s.art.setup(waker.clone());
     s.playback.setup(waker.clone());
+    s.browse.setup(waker.clone());
     s.searcher.set_waker(waker.clone());
     s.charter.set_waker(waker.clone());
     s.restorer.set_waker(waker.clone());
@@ -140,6 +147,7 @@ pub fn start(s: &mut State) {
         (options, restored)
     });
     s.load_chart();
+    s.browse.load_all(&s.api);
 }
 
 impl State {
@@ -176,20 +184,30 @@ impl State {
     }
 
     fn list(&self, key: &str) -> Option<Vec<Track>> {
-        match key {
+        let found = match key {
             "search" => self.search.ready().map(|p| p.results.clone()),
             "top" => self.search.ready().and_then(|p| match &p.top_result {
                 Some(TopResult::Track { track }) => Some(vec![track.clone()]),
                 _ => None,
             }),
-            "chart" => self.chart.ready().map(|c| c.results.clone()),
+            // The home page's trending shelf plays its first twenty, as on the web.
+            "chart" => self
+                .chart
+                .ready()
+                .map(|c| c.results.iter().take(20).cloned().collect()),
             _ => None,
-        }
+        };
+        found.or_else(|| crate::browse::list_for(self, key))
     }
 
     /// Plays `list` from `index`, or asks the listener to sign in first when the server needs it.
     pub fn play_from(&mut self, key: &str, index: usize) {
         let Some(tracks) = self.list(key) else { return };
+        self.play_tracks(tracks, index);
+    }
+
+    /// Plays a list a view already holds (a shuffled chart, say) from `index`.
+    pub fn play_tracks(&mut self, tracks: Vec<Track>, index: usize) {
         if index >= tracks.len() {
             return;
         }
@@ -201,6 +219,14 @@ impl State {
         self.want_cover(&tracks[index]);
         self.playback.start(&self.api, tracks, index);
     }
+
+    /// Opens a playlist, album or artist page. The collection and artist pages
+    /// are being ported separately; this is their hook and does nothing yet.
+    pub fn open_collection(&mut self, _kind: &str, _id: &str) {}
+
+    /// Opens a mood or genre page. The genre page is being ported separately;
+    /// this is its hook and does nothing yet.
+    pub fn open_genre(&mut self, _id: &str) {}
 
     pub fn toggle(&mut self) {
         let api = self.api.clone();
@@ -363,6 +389,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         };
         changed = true;
     }
+
+    changed |= crate::browse::poll(s);
 
     changed |= s.art.poll();
 

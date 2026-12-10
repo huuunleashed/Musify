@@ -116,6 +116,11 @@ pub mod mark {
     pub const DIALOG: u32 = 4;
     pub const TOP_RESULT: u32 = 5;
     pub const MENU: u32 = 7;
+    pub const REGION_SWITCH: u32 = 8;
+    /// Base for the home stats strip: card i takes STAT_CARD + i.
+    pub const STAT_CARD: u32 = 20;
+    /// Base for mood/genre tiles: tile i takes GENRE_TILE + i.
+    pub const GENRE_TILE: u32 = 100;
 }
 
 // ---------------------------------------------------------------- the profile

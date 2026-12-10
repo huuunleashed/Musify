@@ -186,8 +186,10 @@ Each of these was made on purpose. Change one only with a reason, and record it 
 
 ## Missing in the Windows client compared with the web app
 
-To port, with the web app as the reference: the home page proper (mixes, moods and genres,
-stats strip), charts, the full search page (filters, suggestions), artist, playlist and album
+To port, with the web app as the reference: the home page's library-fed sections (recently
+played, generated mixes, personalised suggestions, stats strip; they read `browse::taste`,
+which is empty until the library lands) and the mix page they open, the full search page
+(filters, suggestions), artist, playlist and album
 pages, the Now Playing sheet (lyrics, queue, scrubber, volume, sleep timer, backdrops),
 library and sync, Listen Together, account pages, settings and appearance (schemes, accents,
 wallpapers, glass clarity), Conclude, relax mode, notices, downloads, the equalizer (Rune
@@ -640,3 +642,19 @@ Newest last. One entry per milestone or owner request.
     at rest with the home page loaded (D3D12 takes a good part of it), 0.15 % of one core at
     rest (the window draws no frames when nothing moves).
   - Not verified: sound by ear, a long session, memory while playing in the release build.
+
+- 2026-12-10 — **Windows client: home page and charts page** (`apps/desktop`). The home page
+  replaced the chart-only prototype with the web app's page in its order: greeting, week
+  stats strip, recently played, Conclude shelf, generated mixes, personalised suggestions,
+  "because you listened", mood tiles, trending in Vietnam, new releases, and the global /
+  US-UK / Korea shelves. The charts page (nav: Xếp hạng) has the region switch, the leader
+  with play/shuffle, Top 30/50/100, the diacritic-insensitive in-chart filter, ranked rows,
+  and YouTube Music by country (trending, top artists, top songs, genre charts) plus mood and
+  genre tiles. Library-fed sections read `browse::taste`, empty until the library port lands,
+  so they stay hidden as they are on the web with no history; mixes/week/filter/country logic
+  is ported with tests. Verified headless against the local server at 1280x820 and 920x620:
+  home shelves and mood tiles, region switching (Việt Nam -> Hàn Quốc), filtering ("son tung"
+  found Sơn Tùng at rank 3), and the country picker (Việt Nam -> Hoa Kỳ). Not verified: a
+  signed-in greeting and playback from the new shelves (headless runs make no sound), and
+  the taste-fed sections, which need the library. The server's new-releases and overview
+  top/trending answers were empty/failing, so those shelves hid, as on the web.

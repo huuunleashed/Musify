@@ -10,9 +10,10 @@ use crate::theme::{font, motion};
 use crate::ui::{Icon, icon, text_button};
 
 /// Only destinations that exist; new areas join as they are built.
-const ITEMS: [(Route, &str, Icon, &str); 2] = [
+const ITEMS: [(Route, &str, Icon, &str); 3] = [
     (Route::Home, "Trang chủ", Icon::Home, "nav-home"),
     (Route::Search, "Tìm kiếm", Icon::Search, "nav-search"),
+    (Route::Charts, "Xếp hạng", Icon::Chart, "nav-charts"),
 ];
 
 pub fn nav(s: &State) -> El {
