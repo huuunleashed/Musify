@@ -418,6 +418,42 @@ mod tests {
         assert_eq!(parse(&log.render()), log);
     }
 
+    /// Polls until `done` or two seconds pass, as the window's frames would.
+    fn soon(mut done: impl FnMut() -> bool) -> bool {
+        for _ in 0..200 {
+            if done() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        false
+    }
+
+    #[test]
+    fn plays_reach_the_file_and_are_read_back_at_the_next_launch() {
+        let dir = std::env::temp_dir().join(format!("musify-play-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut first = PlayLog::default();
+        first.load(Some(&dir));
+        assert!(soon(|| first.poll()), "the empty log was never read");
+        first.log(&track("a"), 10);
+        first.log(&track("b"), 20);
+        first.log(&track("a"), 30);
+        let path = dir.join(FILE);
+        assert!(soon(
+            || std::fs::read_to_string(&path).is_ok_and(|t| t.lines().count() == 3)
+        ));
+
+        let mut next = PlayLog::default();
+        next.load(Some(&dir));
+        assert!(soon(|| next.poll()), "the log was never read back");
+        assert_eq!(
+            ids(&next.between(0, 100)),
+            [("a", 10), ("b", 20), ("a", 30)]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn plays_logged_before_the_file_is_read_are_kept_once() {
         let mut play_log = PlayLog::default();

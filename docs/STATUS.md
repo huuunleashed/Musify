@@ -34,7 +34,7 @@ The owner's brief for the rewrite, still the yardstick for every change:
 | Relax mode (widget grid) | Done | `design/relax.ts`, `features/relax` |
 | Liquid Glass | Refraction in Chromium, frost elsewhere | `glass` |
 | Deployment | Live: web app on GitHub Pages, server on Railway | `.github/workflows/pages.yml`, `Dockerfile`, `deploy/`, `docs/DEPLOY.md` |
-| Windows client (native, Rune) | Prototype: shell, glass, home, charts, search, artist, playlist, album and genre pages, back navigation, library and its sync, the Now Playing sheet, sign-in, playback, dock | `apps/desktop` |
+| Windows client (native, Rune) | Prototype: shell, glass, home (with its library-fed sections) and mix pages, charts, search, artist, playlist, album and genre pages, back navigation, library and its sync, the Now Playing sheet, sign-in, playback, dock | `apps/desktop` |
 | Android shell | Removed; to be rebuilt on `apps/web` | — |
 
 Tests: 351 in the web app, 234 in Rust, 5 in Express. The smoke test checks 39
@@ -198,16 +198,21 @@ Each of these was made on purpose. Change one only with a reason, and record it 
 
 ## Missing in the Windows client compared with the web app
 
-To port, with the web app as the reference: the home page's library-fed sections (recently
-played, generated mixes, personalised suggestions, stats strip; they read `browse::taste`,
-which is empty until the library lands) and the mix page they open (mix cards show but do not
-open), Listen Together, account pages, settings and appearance (schemes, accents,
-wallpapers, glass clarity), Conclude, relax mode, notices, downloads, the equalizer (Rune
-exposes no audio path to filter), import and export.
+To port, with the web app as the reference: Listen Together, account pages, settings and
+appearance (schemes, accents, wallpapers, glass clarity), Conclude, relax mode, notices,
+downloads, the equalizer (Rune exposes no audio path to filter), import and export.
 
-Home, charts, search, artist, playlist, album and genre pages are ported; where they still
-differ:
+Home (with its library-fed sections), mix, charts, search, artist, playlist, album and genre
+pages are ported; where they still differ:
 
+- **Home:** the Conclude shelf has no "Xem Musify Conclude" link (Conclude is not built). The
+  week strip and the Conclude shelf read this computer's play log, which starts empty: plays
+  counted before 2026-12-11 are only in the counts, as a new browser's log starts empty on
+  the web. "Làm mới" keeps its count when the listener leaves the page and comes back (the
+  web starts again at its first mix, from its query cache), and a failed "Làm mới" leaves the
+  shelf as it was.
+- **The mix page** has no "Lưu vào thư viện" (see below); "Phát" and "Trộn bài" switch the
+  player's shuffle off and on as the web's do.
 - **The track menu** holds the library's entries only (favourite, add to a playlist, leave
   this playlist); its queue, download, room and "Đến nghệ sĩ" entries are not ported, so
   `State::open_artist_named` and the `/artist/name` lookup wait for the last one.
@@ -226,8 +231,8 @@ The library is ported, without what depends on parts not built yet: the "Đã t�
 tất cả" and the "Đã tải về" filter (downloads), "Gửi vào phòng" (rooms), "Nhập playlist"
 (import), the track menu's queue, download, room and artist entries, toasts after an action,
 the settings document of the sync (no appearance settings yet), the account page's sync
-status, the timed play log for Conclude (`playLog.ts`), the page art following the first
-favourite and the rows' entrance stagger. The display font is Inter, not Bricolage Grotesque.
+status, the page art following the first favourite and the rows' entrance stagger. The
+display font is Inter, not Bricolage Grotesque.
 A playlist open in the library closes with the titlebar's back, as the browser's back does on
 the web.
 
@@ -257,8 +262,8 @@ The library is ported, without what depends on parts not built yet: the "Đã t�
 tất cả" and the "Đã tải về" filter (downloads), "Gửi vào phòng" (rooms), "Nhập playlist"
 (import), the track menu's queue, download, room and artist entries, toasts after an action,
 the settings document of the sync (no appearance settings yet), the account page's sync
-status, the timed play log for Conclude (`playLog.ts`), the page art following the first
-favourite, the rows' entrance stagger and the moving equaliser bars (a still speaker icon
+status, the page art following the first favourite, the rows' entrance stagger and the
+moving equaliser bars (a still speaker icon
 marks the playing row, as elsewhere in the client). "Phát tất cả" is the accent, not tinted
 glass: the Windows glass has no tinted variant yet. The display font is Inter, not Bricolage
 Grotesque. A playlist page has a back button the web leaves to the browser.
@@ -819,4 +824,39 @@ Newest last. One entry per milestone or owner request.
     mix cards stay hidden or inert until then).
   - Merged and checked so far: home, charts, search, artist, album, playlist and genre pages,
     back navigation, the library and its sync, the Now Playing sheet; 113 tests, clippy clean.
+
+- 2026-12-11 — **Windows client: the home page reads the library**, and mix cards open the
+  mix page (`library/taste.rs`, `library/play_log.rs`, `browse.rs`, `views/home.rs`,
+  `views/mix.rs`).
+  - Built: `taste.ts` ported whole (the genre rules and word lists, whole-word matching with
+    the web's Unicode boundaries and simple case folding done by hand, credit splitting,
+    seeds, artists, genres, exclude, signature, `describeTaste`), with the web's tests and
+    more. It was checked against the web's own `taste.ts`, run by Node, on two random
+    corpora of 4 000 titles and 400 libraries of up to 200 tracks: every genre list, split,
+    taste and description matched. The timed play log (`playLog.ts`): every counted play,
+    with the web's `{ id, at }` rows and one copy of each track, as JSON lines appended to
+    `play-log.jsonl` in the library folder; read on a worker at launch, pruned to the web's
+    100 000 plays on the first write and every 500th. `browse::Home` is made again whenever
+    the library, the counts or the log change: "Vừa nghe" (with "Lịch sử"), the Conclude
+    shelf in season, the mixes, "Gợi ý cho bạn" (from the taste snapshot the shelf opened
+    with; "Làm mới" turns while it fetches and the last shelf stays meanwhile), "Vì bạn đã
+    nghe", the week strip, and the page's art for the aurora (`usePageArt`). The mix page
+    (`/mix/:id` as `Route::Mix`): the card snapshot, today's discover and artist mixes
+    fetched once and kept in `mixes.json` (`mixMemory.ts`), local mixes as they are, "Phát"
+    and "Trộn bài" with the player's shuffle mode, the empty and error states.
+    `creditedArtists` (stats.ts) is now ported exactly (it split on whole tokens). The
+    suggestion shelves asked for row-sized covers while drawing card-sized ones; they ask
+    for card covers now.
+  - Decided: the play log is one append-only file rather than two documents rewritten on
+    every play, so a play costs one line however long the log grows; a track rides on the
+    line where it is new or renamed. The home page's parts are cached and made again from a
+    hash of what they read, not on every frame.
+  - Verified: 134 tests (taste, the play log with a file round trip, mixes, kept mixes,
+    credits); headless renders of the home page with a seeded library (`RUNE_DIRS_ROOT`)
+    showing every section, the discover, artist and "Nghe lại" mix pages, "Làm mới" busy and
+    then a new shelf, back from a mix page, and "Trộn bài" starting a random track after
+    signing in as the QA listener (whose account library took the seeded one in its merge).
+  - Not verified: a play counted in a real window landing in the log and the week strip (it
+    needs 30 s of sound; the hook is one line beside the counts, and the file path is
+    tested).
 
