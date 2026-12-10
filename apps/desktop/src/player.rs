@@ -1,5 +1,7 @@
 //! What plays: the queue, the current clip (Rune's `Player`: Media Foundation decodes, WASAPI
 //! plays), moving through the queue, and asking the server for the next track ahead of time.
+//! Volume, shuffle, repeat and the queue's edits follow the web player (`apps/web/src/player/
+//! store.ts`, `queue.ts`, `volume.ts`).
 
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -16,12 +18,52 @@ const AHEAD_AFTER: f64 = 10.0;
 /// "Previous" restarts the track past this point, as every player does.
 const RESTART_AFTER: f64 = 3.0;
 
+/// What happens at the end of a track (`RepeatMode`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Repeat {
+    #[default]
+    Off,
+    All,
+    One,
+}
+
+impl Repeat {
+    /// The order the repeat button cycles through.
+    pub fn cycled(self) -> Self {
+        match self {
+            Repeat::Off => Repeat::All,
+            Repeat::All => Repeat::One,
+            Repeat::One => Repeat::Off,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Repeat::Off => "Lặp lại: tắt",
+            Repeat::All => "Lặp lại: cả hàng chờ",
+            Repeat::One => "Lặp lại: một bài",
+        }
+    }
+}
+
 pub struct Playback {
     pub queue: Vec<Track>,
     pub index: Option<usize>,
     clip: Option<Player>,
-    /// Slider position, 0..1. What is heard is its square, so the low end has room.
+    /// Slider position, 0..1. What is heard is `volume::amplitude_for` of it.
     volume: f32,
+    muted: bool,
+    pub shuffle: bool,
+    pub repeat: Repeat,
+    /// The order the queue had before shuffle was switched on.
+    unshuffled: Option<Vec<Track>>,
+    /// Pause when the current track ends instead of moving on (the sleep timer's "Hết bài
+    /// này"). Cleared when it fires; `take_slept` tells the timer.
+    pub stop_at_end: bool,
+    slept: bool,
+    /// The clip's end has been acted on, so a clip that stays `Ended` is not acted on again.
+    ended: bool,
+
     pub error: Option<String>,
     waker: Option<Waker>,
     ahead_for: Option<String>,
@@ -34,6 +76,7 @@ pub struct Playback {
     opened: Arc<Mutex<Option<Opened>>>,
     generation: u64,
     clock: Clock,
+    rng: u64,
 }
 
 /// Where the track is, kept here as well: Rune reports a Windows audio clip's position only
@@ -69,7 +112,14 @@ impl Default for Playback {
             queue: Vec::new(),
             index: None,
             clip: None,
-            volume: 0.6,
+            volume: volume::DEFAULT_VOLUME,
+            muted: false,
+            shuffle: false,
+            repeat: Repeat::Off,
+            unshuffled: None,
+            stop_at_end: false,
+            slept: false,
+            ended: false,
             error: None,
             waker: None,
             ahead_for: None,
@@ -79,6 +129,7 @@ impl Default for Playback {
             opened: Arc::new(Mutex::new(None)),
             generation: 0,
             clock: Clock::default(),
+            rng: seed(),
         }
     }
 }
@@ -103,13 +154,27 @@ impl Playback {
         self.index.and_then(|i| self.queue.get(i))
     }
 
-    /// Replaces the queue and plays `index` of it.
+    fn current_id(&self) -> Option<String> {
+        self.current().map(|t| t.id.clone())
+    }
+
+    /// Replaces the queue and plays `index` of it. With shuffle on, what follows it is shuffled
+    /// and the given order kept for switching shuffle off.
     pub fn start(&mut self, api: &Api, tracks: Vec<Track>, index: usize) {
         if tracks.is_empty() {
             return;
         }
-        self.queue = tracks;
-        self.index = Some(index.min(self.queue.len() - 1));
+        let index = index.min(tracks.len() - 1);
+        if self.shuffle {
+            let mut rng = self.rng;
+            self.queue = queue::shuffle_upcoming(&tracks, index, &mut || next_random(&mut rng));
+            self.rng = rng;
+            self.unshuffled = Some(tracks);
+        } else {
+            self.queue = tracks;
+            self.unshuffled = None;
+        }
+        self.index = Some(index);
         self.open(api);
     }
 
@@ -119,16 +184,25 @@ impl Playback {
         self.generation
     }
 
+    /// Plays the queue's `index`, leaving the queue as it is (a row in "Hàng chờ").
+    pub fn play_at(&mut self, api: &Api, index: usize) {
+        if index < self.queue.len() {
+            self.index = Some(index);
+            self.open(api);
+        }
+    }
+
     /// Opens the current track on a worker (the stream asks the server for the file first);
     /// `poll` makes the clip when it is ready.
     fn open(&mut self, api: &Api) {
         self.error = None;
         self.scrub = None;
         self.ahead_for = None;
+        self.ended = false;
         if let Some(old) = self.clip.take() {
             old.pause();
         }
-        let Some(id) = self.current().map(|t| t.id.clone()) else {
+        let Some(id) = self.current_id() else {
             return;
         };
         self.clock.set(0.0, false);
@@ -167,7 +241,8 @@ impl Playback {
                 if let Some(w) = &self.waker {
                     clip.set_waker(w.clone());
                 }
-                clip.set_volume(self.volume * self.volume);
+                clip.set_volume(volume::amplitude_for(self.volume));
+                clip.set_muted(self.muted);
                 clip.play();
                 self.clip = Some(clip);
             }
@@ -194,20 +269,29 @@ impl Playback {
     pub fn toggle(&mut self, api: &Api) {
         match &self.clip {
             Some(c) if c.is_playing() => c.pause(),
-            Some(c) if matches!(c.state(), PlayerState::Failed(_)) => self.open(api),
+            // Pressing play on a finished track plays it again, as an audio element does.
+            Some(c) if matches!(c.state(), PlayerState::Failed(_) | PlayerState::Ended) => {
+                self.open(api)
+            }
             Some(c) => c.play(),
             None if self.current().is_some() && self.opening.is_none() => self.open(api),
             None => {}
         }
     }
 
-    pub fn has_next(&self) -> bool {
-        self.index.is_some_and(|i| i + 1 < self.queue.len())
+    pub fn pause(&mut self) {
+        if let Some(c) = &self.clip {
+            c.pause();
+        }
     }
 
+    /// The next track, wrapping to the first while the whole queue repeats.
     pub fn next(&mut self, api: &Api) {
-        if let Some(i) = self.index.filter(|i| i + 1 < self.queue.len()) {
-            self.index = Some(i + 1);
+        if let Some(i) = self
+            .index
+            .and_then(|i| queue::index_after(self.queue.len(), i, self.repeat))
+        {
+            self.index = Some(i);
             self.open(api);
         }
     }
@@ -249,6 +333,117 @@ impl Playback {
             .unwrap_or(0.0)
     }
 
+    // ------------------------------------------------------------ volume
+
+    /// The slider's position, 0..1.
+    pub fn volume(&self) -> f32 {
+        self.volume
+    }
+
+    pub fn muted(&self) -> bool {
+        self.muted
+    }
+
+    /// Moves the slider (which also unmutes, as on the web).
+    pub fn set_volume(&mut self, level: f32) {
+        self.volume = if level.is_finite() {
+            level.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.muted = false;
+        if let Some(c) = &self.clip {
+            c.set_volume(volume::amplitude_for(self.volume));
+            c.set_muted(false);
+        }
+    }
+
+    pub fn toggle_muted(&mut self) {
+        self.muted = !self.muted;
+        if let Some(c) = &self.clip {
+            c.set_muted(self.muted);
+        }
+    }
+
+    // ------------------------------------------------------------ the queue
+
+    /// Tracks that played before the current one, oldest first.
+    pub fn played(&self) -> &[Track] {
+        match self.index {
+            Some(i) => &self.queue[..i.min(self.queue.len())],
+            None => &[],
+        }
+    }
+
+    /// Tracks after the current one, in play order.
+    pub fn upcoming(&self) -> &[Track] {
+        match self.index {
+            Some(i) if i < self.queue.len() => &self.queue[i + 1..],
+            _ => &[],
+        }
+    }
+
+    /// The queue changed under the current track: find it again.
+    fn replace_queue(&mut self, queue: Vec<Track>) {
+        let id = self.current_id();
+        self.queue = queue;
+        self.index = id.and_then(|id| self.queue.iter().position(|t| t.id == id));
+    }
+
+    /// Removes a waiting track; the current one is never removed.
+    pub fn remove(&mut self, id: &str) {
+        let q = queue::remove(&self.queue, self.current_id().as_deref(), id);
+        self.replace_queue(q);
+    }
+
+    /// Moves a waiting track one place earlier (-1) or later (+1).
+    pub fn nudge(&mut self, id: &str, step: i32) {
+        let q = queue::move_upcoming(&self.queue, self.current_id().as_deref(), id, step);
+        self.replace_queue(q);
+    }
+
+    /// Puts the waiting tracks in the order of `ids` (a drag in the queue).
+    pub fn reorder(&mut self, ids: &[String]) {
+        let q = queue::reorder_upcoming(&self.queue, self.current_id().as_deref(), ids);
+        self.replace_queue(q);
+    }
+
+    /// Drops everything after the current track.
+    pub fn clear_upcoming(&mut self) {
+        if let Some(i) = self.index {
+            self.queue.truncate(i + 1);
+        }
+    }
+
+    pub fn toggle_shuffle(&mut self) {
+        let current = self.current_id();
+        if self.shuffle {
+            self.shuffle = false;
+            if let Some(original) = self.unshuffled.take() {
+                let q = queue::restore_order(&self.queue, current.as_deref(), &original);
+                self.replace_queue(q);
+            }
+        } else {
+            self.shuffle = true;
+            self.unshuffled = Some(self.queue.clone());
+            if let Some(i) = self.index {
+                let mut rng = self.rng;
+                let q = queue::shuffle_upcoming(&self.queue, i, &mut || next_random(&mut rng));
+                self.rng = rng;
+                self.replace_queue(q);
+            }
+        }
+    }
+
+    pub fn cycle_repeat(&mut self) {
+        self.repeat = self.repeat.cycled();
+    }
+
+    /// Whether a track ended into the sleep timer's pause since the last call.
+    pub fn take_slept(&mut self) -> bool {
+        std::mem::take(&mut self.slept)
+    }
+
     /// Moves on at the end of a track, reports a failure, fetches ahead. Returns whether the
     /// bar should redraw, and whether to keep ticking (something is playing or loading).
     pub fn poll(&mut self, api: &Api) -> (bool, bool) {
@@ -258,9 +453,31 @@ impl Playback {
         };
         let state = clip.state();
         match &state {
-            PlayerState::Ended => {
-                if self.has_next() {
-                    self.next(api);
+            PlayerState::Ended if !self.ended => {
+                self.ended = true;
+                let reached = if clip.time() > 0.0 {
+                    clip.time()
+                } else {
+                    self.clock.now()
+                };
+                if reached < 1.0 {
+                    // It never really played: moving on would run through the whole queue
+                    // in a moment.
+                    eprintln!("musify: the track ended without playing");
+                    self.error =
+                        Some("Không phát được bài này. Thử lại hoặc chọn bài khác.".into());
+                } else if self.stop_at_end {
+                    self.stop_at_end = false;
+                    self.slept = true;
+                } else if self.repeat == Repeat::One {
+                    self.open(api);
+                    return (true, true);
+                } else if let Some(i) = self
+                    .index
+                    .and_then(|i| queue::index_after(self.queue.len(), i, self.repeat))
+                {
+                    self.index = Some(i);
+                    self.open(api);
                     return (true, true);
                 }
             }
@@ -274,7 +491,12 @@ impl Playback {
             .run(matches!(state, PlayerState::Playing) && !clip.is_seeking());
         let time = self.time();
         if time >= AHEAD_AFTER
-            && let Some(next) = self.index.and_then(|i| self.queue.get(i + 1))
+            && self.repeat != Repeat::One
+            && let Some(next) = self
+                .index
+                .and_then(|i| queue::index_after(self.queue.len(), i, self.repeat))
+                .and_then(|i| self.queue.get(i))
+            && Some(next.id.as_str()) != self.current().map(|t| t.id.as_str())
             && self.ahead_for.as_deref() != Some(next.id.as_str())
         {
             self.ahead_for = Some(next.id.clone());
@@ -296,5 +518,347 @@ impl Playback {
         let busy =
             matches!(state, PlayerState::Playing | PlayerState::Loading) || clip.is_seeking();
         (changed, busy)
+    }
+}
+
+/// A seed for shuffling: the clock's nanoseconds, never zero (xorshift's one dead state).
+fn seed() -> u64 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    nanos | 1
+}
+
+/// xorshift64*: plenty for shuffling a queue, and no dependency.
+fn next_random(state: &mut u64) -> f64 {
+    let mut x = *state;
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    *state = x;
+    (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// The volume slider and what the ear hears (`volume.ts`). Loudness follows roughly the
+/// logarithm of amplitude, so a slider that sets amplitude directly spends most of its travel
+/// near "loud". Squaring it gives an even feel: halfway is a quarter of the amplitude (about
+/// −12 dB), which sounds like half as loud.
+pub mod volume {
+    /// Where the slider starts for someone who has never moved it.
+    pub const DEFAULT_VOLUME: f32 = 0.6;
+
+    fn clamp(v: f32) -> f32 {
+        if v.is_finite() {
+            v.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Clip volume (amplitude, 0–1) for a slider position (0–1).
+    pub fn amplitude_for(level: f32) -> f32 {
+        let p = clamp(level);
+        p * p
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn is_quieter_in_the_middle_than_a_straight_line() {
+            assert!((amplitude_for(0.5) - 0.25).abs() < 1e-6);
+            assert_eq!(amplitude_for(1.0), 1.0);
+            assert_eq!(amplitude_for(0.0), 0.0);
+        }
+
+        #[test]
+        fn round_trips_and_clamps() {
+            assert!((amplitude_for(0.37).sqrt() - 0.37).abs() < 1e-6);
+            assert_eq!(amplitude_for(2.0), 1.0);
+            assert_eq!(amplitude_for(f32::NAN), 0.0);
+        }
+
+        #[test]
+        fn starts_well_below_full_volume() {
+            assert!(amplitude_for(DEFAULT_VOLUME) < 0.4);
+        }
+    }
+}
+
+/// Pure queue operations (`queue.ts`). Playback applies them; nothing here touches audio.
+/// Ids are unique in a queue, as on the web.
+pub mod queue {
+    use super::Repeat;
+    use crate::api::Track;
+
+    fn position(queue: &[Track], id: Option<&str>) -> Option<usize> {
+        let id = id?;
+        queue.iter().position(|t| t.id == id)
+    }
+
+    /// What plays after `index`: the next one, or the first again while the queue repeats.
+    pub fn index_after(len: usize, index: usize, repeat: Repeat) -> Option<usize> {
+        if index + 1 < len {
+            Some(index + 1)
+        } else if repeat == Repeat::All && len > 0 {
+            Some(0)
+        } else {
+            None
+        }
+    }
+
+    /// Removes a waiting track. The current track is never removed.
+    pub fn remove(queue: &[Track], current: Option<&str>, id: &str) -> Vec<Track> {
+        if current == Some(id) {
+            return queue.to_vec();
+        }
+        queue.iter().filter(|t| t.id != id).cloned().collect()
+    }
+
+    /// Shuffles everything after `index` (Fisher–Yates), leaving what has played in place.
+    /// `random` gives numbers in 0..1, injectable so tests are deterministic.
+    pub fn shuffle_upcoming(
+        queue: &[Track],
+        index: usize,
+        random: &mut dyn FnMut() -> f64,
+    ) -> Vec<Track> {
+        let split = (index + 1).min(queue.len());
+        let mut out = queue.to_vec();
+        let tail = &mut out[split..];
+        for i in (1..tail.len()).rev() {
+            let j = ((random() * (i + 1) as f64).floor() as usize).min(i);
+            tail.swap(i, j);
+        }
+        out
+    }
+
+    /// Undoes a shuffle: tracks after the current one return to the order they had in
+    /// `original`. Tracks added while shuffled keep their place at the end.
+    pub fn restore_order(queue: &[Track], current: Option<&str>, original: &[Track]) -> Vec<Track> {
+        let split = position(queue, current).map_or(0, |i| i + 1);
+        let rank = |id: &str| original.iter().position(|t| t.id == id);
+        let mut known: Vec<&Track> = queue[split..]
+            .iter()
+            .filter(|t| rank(&t.id).is_some())
+            .collect();
+        known.sort_by_key(|t| rank(&t.id));
+        let added = queue[split..].iter().filter(|t| rank(&t.id).is_none());
+        queue[..split]
+            .iter()
+            .chain(known)
+            .chain(added)
+            .cloned()
+            .collect()
+    }
+
+    /// Puts the waiting tracks named in `order` into that order. Waiting tracks it does not
+    /// name keep their own order, after the named ones. What has played, and the current
+    /// track, stay where they are.
+    pub fn reorder_upcoming(
+        queue: &[Track],
+        current: Option<&str>,
+        order: &[String],
+    ) -> Vec<Track> {
+        let split = position(queue, current).map_or(0, |i| i + 1);
+        let rank = |id: &str| order.iter().position(|o| o == id);
+        let mut named: Vec<&Track> = queue[split..]
+            .iter()
+            .filter(|t| rank(&t.id).is_some())
+            .collect();
+        named.sort_by_key(|t| rank(&t.id));
+        let unnamed = queue[split..].iter().filter(|t| rank(&t.id).is_none());
+        queue[..split]
+            .iter()
+            .chain(named)
+            .chain(unnamed)
+            .cloned()
+            .collect()
+    }
+
+    /// Moves a waiting track one place earlier (-1) or later (+1). At either end of the
+    /// waiting tracks nothing changes: it never jumps ahead of the current track.
+    pub fn move_upcoming(
+        queue: &[Track],
+        current: Option<&str>,
+        id: &str,
+        step: i32,
+    ) -> Vec<Track> {
+        let mut next = queue.to_vec();
+        let now = position(queue, current).map_or(-1, |i| i as i64);
+        let Some(from) = position(queue, Some(id)) else {
+            return next;
+        };
+        let to = from as i64 + i64::from(step);
+        if from as i64 <= now || to <= now || to >= queue.len() as i64 {
+            return next;
+        }
+        let moved = next.remove(from);
+        next.insert(to as usize, moved);
+        next
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn track(id: &str) -> Track {
+            Track {
+                id: id.into(),
+                title: id.into(),
+                duration: 1.0,
+                ..Track::default()
+            }
+        }
+        fn q(ids: &str) -> Vec<Track> {
+            ids.chars().map(|c| track(&c.to_string())).collect()
+        }
+        fn ids(tracks: &[Track]) -> String {
+            tracks.iter().map(|t| t.id.as_str()).collect()
+        }
+        fn names(s: &[&str]) -> Vec<String> {
+            s.iter().map(|x| (*x).to_owned()).collect()
+        }
+
+        #[test]
+        fn moves_forward_and_wraps_only_when_repeating_all() {
+            assert_eq!(index_after(4, 0, Repeat::Off), Some(1));
+            assert_eq!(index_after(4, 3, Repeat::Off), None);
+            assert_eq!(index_after(4, 3, Repeat::All), Some(0));
+            assert_eq!(index_after(4, 3, Repeat::One), None);
+            assert_eq!(index_after(0, 0, Repeat::All), None);
+        }
+
+        #[test]
+        fn removes_waiting_tracks_but_never_the_current_one() {
+            assert_eq!(ids(&remove(&q("abcd"), Some("b"), "d")), "abc");
+            assert_eq!(ids(&remove(&q("abcd"), Some("b"), "b")), "abcd");
+        }
+
+        #[test]
+        fn shuffle_reorders_only_what_is_still_to_come() {
+            let shuffled = ids(&shuffle_upcoming(&q("abcde"), 1, &mut || 0.0));
+            assert_eq!(&shuffled[..2], "ab");
+            let mut rest: Vec<char> = shuffled[2..].chars().collect();
+            rest.sort_unstable();
+            assert_eq!(rest.into_iter().collect::<String>(), "cde");
+            assert_ne!(shuffled, "abcde");
+        }
+
+        #[test]
+        fn restores_the_original_order_and_keeps_later_additions_last() {
+            let shuffled = q("abdec");
+            assert_eq!(
+                ids(&restore_order(&shuffled, Some("b"), &q("abcd"))),
+                "abcde"
+            );
+        }
+
+        #[test]
+        fn puts_the_waiting_tracks_in_the_order_asked_for() {
+            let long = q("abcde");
+            assert_eq!(
+                ids(&reorder_upcoming(
+                    &long,
+                    Some("b"),
+                    &names(&["e", "c", "d"])
+                )),
+                "abecd"
+            );
+            assert_eq!(
+                ids(&reorder_upcoming(
+                    &long,
+                    Some("c"),
+                    &names(&["a", "e", "d", "b"])
+                )),
+                "abced"
+            );
+            assert_eq!(
+                ids(&reorder_upcoming(&long, Some("a"), &names(&["d", "b"]))),
+                "adbce"
+            );
+            assert_eq!(
+                ids(&reorder_upcoming(&long, Some("a"), &names(&["zzz", "c"]))),
+                "acbde"
+            );
+        }
+
+        #[test]
+        fn moves_one_waiting_track_a_place_at_a_time_and_stops_at_the_ends() {
+            let long = q("abcde");
+            assert_eq!(ids(&move_upcoming(&long, Some("a"), "d", -1)), "abdce");
+            assert_eq!(ids(&move_upcoming(&long, Some("a"), "d", 1)), "abced");
+            assert_eq!(ids(&move_upcoming(&long, Some("b"), "c", -1)), "abcde");
+            assert_eq!(ids(&move_upcoming(&long, Some("b"), "e", 1)), "abcde");
+            assert_eq!(ids(&move_upcoming(&long, Some("c"), "a", 1)), "abcde");
+            assert_eq!(ids(&move_upcoming(&long, Some("a"), "nope", 1)), "abcde");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tracks(ids: &str) -> Vec<Track> {
+        ids.chars()
+            .map(|c| Track {
+                id: c.to_string(),
+                title: c.to_string(),
+                ..Track::default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn queue_edits_keep_the_current_track_current() {
+        let mut p = Playback {
+            queue: tracks("abcde"),
+            index: Some(2),
+            ..Playback::default()
+        };
+        assert_eq!(p.played().len(), 2);
+        assert_eq!(p.upcoming().len(), 2);
+        p.remove("a");
+        assert_eq!(
+            (p.index, p.current().map(|t| t.id.as_str())),
+            (Some(1), Some("c"))
+        );
+        p.nudge("e", -1);
+        assert_eq!(p.upcoming()[0].id, "e");
+        p.clear_upcoming();
+        assert!(p.upcoming().is_empty());
+        assert_eq!(p.current().map(|t| t.id.as_str()), Some("c"));
+    }
+
+    #[test]
+    fn shuffle_on_then_off_gives_the_order_back() {
+        let mut p = Playback {
+            queue: tracks("abcdefgh"),
+            index: Some(1),
+            ..Playback::default()
+        };
+        p.toggle_shuffle();
+        assert!(p.shuffle);
+        assert_eq!(p.current().map(|t| t.id.as_str()), Some("b"));
+        p.toggle_shuffle();
+        let order: String = p.queue.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(order, "abcdefgh");
+    }
+
+    #[test]
+    fn the_slider_unmutes_and_clamps() {
+        let mut p = Playback::default();
+        p.toggle_muted();
+        assert!(p.muted());
+        p.set_volume(1.7);
+        assert_eq!((p.volume(), p.muted()), (1.0, false));
+    }
+
+    #[test]
+    fn repeat_cycles_off_all_one() {
+        assert_eq!(Repeat::Off.cycled(), Repeat::All);
+        assert_eq!(Repeat::All.cycled(), Repeat::One);
+        assert_eq!(Repeat::One.cycled(), Repeat::Off);
     }
 }

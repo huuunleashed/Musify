@@ -35,6 +35,12 @@ pub fn dock(s: &State, window_w: f32) -> El {
     };
     let info = row()
         .key("dock-info")
+        .role("button")
+        .label(format!("Mở trình phát: {}", track.title))
+        .focusable(true)
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .on_press(crate::now_playing::open)
         .grow(1.0)
         .shrink()
         .gap(12.0)

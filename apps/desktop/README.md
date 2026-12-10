@@ -54,7 +54,10 @@ no sound and Rune's player time does not run there; play audio in a real window
 | `src/app.rs` | `State` (one per window, Rune's model), `poll` (takes what workers finished, moves playback on), the actions views call. |
 | `src/api.rs` | The server's HTTP API (`docs/api-contract.md`), blocking, on workers. Shapes as serde types. |
 | `src/stream.rs` | Audio over HTTP `Range` for Rune's player, with the session as a Bearer header. |
-| `src/player.rs` | The queue, the clip, moving through the queue, fetching ahead, its own clock. |
+| `src/player.rs` | The queue, the clip, moving through the queue, fetching ahead, its own clock; the web's queue edits, shuffle, repeat and volume curve. |
+| `src/now_playing.rs` | The Now Playing sheet's state: open, panel, the lit lyric, a queue drag, the sleep timer, the backdrop painter. |
+| `src/lyrics.rs` | Lyrics per track from `/lyrics`, the LRC parser, the line being sung. |
+| `src/sleep.rs` | The sleep timer and its arithmetic (wheel, labels, clock). |
 | `src/art.rs` | Artwork: fetched on workers, decoded at the size it is drawn. |
 | `src/catalog.rs` | Search, artist, playlist, album and genre data: what is fetched and kept, recent searches, the actions those pages call (`open_artist`, `open_collection`, `open_genre`). |
 | `src/aurora.rs` | The aurora field, drawn on the CPU into a small picture. |

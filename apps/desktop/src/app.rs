@@ -106,6 +106,7 @@ pub struct State {
     pub aurora: Aurora,
     pub library: crate::library::Library,
     pub sync: crate::sync::Sync,
+    pub now_playing: crate::now_playing::NowPlaying,
     aurora_for: Option<String>,
     /// What to play once the listener has signed in.
     pending: Option<(Vec<Track>, usize)>,
@@ -136,6 +137,7 @@ impl Default for State {
             aurora: Aurora::new(theme.bg, resting_aurora()),
             library: Default::default(),
             sync: Default::default(),
+            now_playing: Default::default(),
             aurora_for: None,
             pending: None,
             charter: Latest::default(),
@@ -153,6 +155,7 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.charter.set_waker(waker.clone());
     s.restorer.set_waker(waker.clone());
     s.sync.setup(waker.clone());
+    s.now_playing.setup(waker.clone());
     s.login.set_waker(waker);
 }
 
@@ -470,6 +473,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.aurora.set(resting_aurora(), now);
         s.aurora_for = None;
     }
+    changed |= crate::now_playing::poll(s, now, tx);
     if s.aurora.step(now, AURORA_SHAPE) {
         tx.wake_after(Duration::ZERO);
         changed = true;

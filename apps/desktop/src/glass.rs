@@ -200,6 +200,10 @@ pub mod mark {
     pub const BACK: u32 = 42;
     /// A track's menu (the library's part of the web's `TrackMenu`).
     pub const TRACK_MENU: u32 = 31;
+    /// The Now Playing sheet: its close button, play button and the sleep timer's popover.
+    pub const NP_CLOSE: u32 = 50;
+    pub const NP_PLAY: u32 = 51;
+    pub const NP_POPOVER: u32 = 52;
 }
 
 // ---------------------------------------------------------------- the profile

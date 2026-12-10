@@ -11,6 +11,7 @@ mod dock;
 mod home;
 mod library;
 mod nav;
+mod now_playing;
 mod search;
 mod sign_in;
 
@@ -27,7 +28,7 @@ pub const DOCK_ROOM: f32 = 112.0;
 pub const PAGE_PAD: f32 = 40.0;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let (w, _) = cx.window_size();
+    let (w, h) = cx.window_size();
     let mut root = el()
         .key("root")
         .w_full()
@@ -37,6 +38,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(page(s, w))
         .child(titlebar(s))
         .child(dock::dock(s, w))
+        .child(now_playing::now_playing(s, (w, h)))
         // Back as in a browser: the mouse's back button, and (before focus moves on arrows)
         // Alt+Left and the Back key; `on_key` takes them when nothing has focus.
         .on_button(|s: &mut State, b: PointerButton, _: &mut Tx| {
@@ -143,6 +145,9 @@ fn is_back_key(ev: &KeyEvent) -> bool {
 /// Keys that work anywhere a text field is not taking them (`player/useShortcuts.ts`).
 pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     use rune::{Key, MediaKey};
+    if now_playing::on_key(s, ev, tx) {
+        return true;
+    }
     let typing = tx.text_focused();
     match &ev.key {
         _ if is_back_key(ev) => {

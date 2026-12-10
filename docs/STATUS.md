@@ -34,7 +34,7 @@ The owner's brief for the rewrite, still the yardstick for every change:
 | Relax mode (widget grid) | Done | `design/relax.ts`, `features/relax` |
 | Liquid Glass | Refraction in Chromium, frost elsewhere | `glass` |
 | Deployment | Live: web app on GitHub Pages, server on Railway | `.github/workflows/pages.yml`, `Dockerfile`, `deploy/`, `docs/DEPLOY.md` |
-| Windows client (native, Rune) | Prototype: shell, glass, home, charts, search, artist, playlist, album and genre pages, back navigation, library and its sync, sign-in, playback, dock | `apps/desktop` |
+| Windows client (native, Rune) | Prototype: shell, glass, home, charts, search, artist, playlist, album and genre pages, back navigation, library and its sync, the Now Playing sheet, sign-in, playback, dock | `apps/desktop` |
 | Android shell | Removed; to be rebuilt on `apps/web` | — |
 
 Tests: 351 in the web app, 234 in Rust, 5 in Express. The smoke test checks 39
@@ -201,18 +201,17 @@ Each of these was made on purpose. Change one only with a reason, and record it 
 To port, with the web app as the reference: the home page's library-fed sections (recently
 played, generated mixes, personalised suggestions, stats strip; they read `browse::taste`,
 which is empty until the library lands) and the mix page they open (mix cards show but do not
-open), the Now Playing sheet (lyrics, queue, scrubber, volume, sleep timer, backdrops),
-Listen Together, account pages, settings and appearance (schemes, accents,
+open), Listen Together, account pages, settings and appearance (schemes, accents,
 wallpapers, glass clarity), Conclude, relax mode, notices, downloads, the equalizer (Rune
 exposes no audio path to filter), import and export.
 
 Home, charts, search, artist, playlist, album and genre pages are ported; where they still
 differ:
 
-- **Track rows** have no favourite button and no track menu (the library and the menu are not
-  ported), so "Đến nghệ sĩ" by name is not reachable yet; `State::open_artist_named` and the
-  `/artist/name` lookup are there for the menu.
-- **"Lưu vào thư viện"** on playlist and album pages is left out until the library exists.
+- **The track menu** holds the library's entries only (favourite, add to a playlist, leave
+  this playlist); its queue, download, room and "Đến nghệ sĩ" entries are not ported, so
+  `State::open_artist_named` and the `/artist/name` lookup wait for the last one.
+- **"Lưu vào thư viện"** on playlist and album pages is not built yet.
 - **"Trộn bài"** plays a shuffled copy of the list: the player has no shuffle mode to switch on
   as the web's collection page does.
 - **Glass:** the mood and genre tiles on the search page are tinted panes with a lit rim over
@@ -231,6 +230,25 @@ status, the timed play log for Conclude (`playLog.ts`), the page art following t
 favourite and the rows' entrance stagger. The display font is Inter, not Bricolage Grotesque.
 A playlist open in the library closes with the titlebar's back, as the browser's back does on
 the web.
+
+In the Now Playing sheet (built 2026-12-10, `src/views/now_playing.rs`), still missing:
+- The lyric typeface choice (`LyricFontButton`): the client has none of the web's font files
+  (Bricolage Grotesque, Be Vietnam Pro, Lora, Nunito, Dancing Script); lines and the title are
+  in Inter, at the web's sizes and weights.
+- The backdrop's settings (`BackdropButton`, "Hiệu ứng nền"): styles, tempo and strength. The
+  backdrop is the web's default ("Hào quang", strength 0.8, tempo 1). "Theo nhịp" needs the
+  audio's spectrum, which Rune does not expose; the client keeps no settings between launches
+  yet either.
+- The equalizer button (see above) and the room's shared queue (Listen Together).
+- Toasts for the sleep timer ("Sẽ dừng lúc …", "Đã tắt hẹn giờ", "Đã dừng phát theo hẹn
+  giờ"): the client has no toasts. The button's label and the popover say the same.
+- Volume, mute, shuffle and repeat are not kept between launches; the queue does not extend
+  itself with similar tracks at its end (autoplay), so an empty queue says only "Hết hàng
+  chờ."
+- The accent does not follow the artwork anywhere in the client (the theme's accent is
+  fixed), so the play button's tint and the queue's current title stay teal.
+- The phone layout (one scrolling column) and the drag handle that pulls the sheet down: the
+  window always uses the web's wide layout and closes with the button or Escape.
 
 Desktop work: media keys and the Windows
 media overlay (SMTC), an installer and updates, a tray icon.
@@ -758,3 +776,33 @@ Newest last. One entry per milestone or owner request.
   - Not verified: a counted play reaching `/stats/play` (it needs 30 s of sound, longer than
     a test window may play), the sync on the window coming back, the flush before signing
     out (the tests must not sign out).
+
+- 2026-12-10 — **Windows client: the Now Playing sheet** (sub-agent, branch from the
+  prototype). Ported `NowPlaying.tsx` with `Scrubber`, `Lyrics`, `SleepButton`, `sleep.ts`,
+  `queue.ts`, `volume.ts` and `PlayerBackdrop`: the sheet slides up over the window from the
+  dock's track info (the web's 300/34 spring) and closes with its glass chevron or Escape;
+  artwork breathing with playback (1 ↔ 0.86), title and artist (or the error), the scrubber
+  (drag, click, arrows, elapsed and remaining), shuffle, previous, the tinted play button,
+  next, repeat (off, all, one), volume on the web's squared curve with mute, and Up/Down, M, K
+  as on the web. Beside it "Lời bài hát" (synced lyrics from `/lyrics`, the LRC parser ported
+  with its tests, the lit line 0.25 s early and centred unless the listener scrolled in the
+  last 4 s, a line pressed seeks there; plain, instrumental, none, loading, error states) and
+  "Hàng chờ" (played, playing with the bouncing bars, up next with drag-to-reorder by the
+  grip, arrow keys on the grip, remove, clear; it opens on what is playing). The sleep timer
+  popover: the snapping wheel, presets, "Hết bài này", the countdown ring with +5 and +15
+  minutes. The backdrop: the web's five drifting, swelling blobs in the artwork's colours,
+  painted on the CPU into a small picture (as the aurora is) at 30 frames a second while the
+  sheet is up. Pure logic has tests (`lyrics.rs`, `sleep.rs`, `player::queue`,
+  `player::volume`, the backdrop's easing).
+  - Decided: the window always uses the web's wide (`lg`) layout, two columns; a track whose
+    clip ends before it has played a second is reported as failed instead of skipped, or the
+    queue would run through every track in a moment (seen in headless runs, where clips end
+    at once).
+  - Verified: headless snapshots of the sheet over a playing chart track (lyrics, queue, a
+    drag that moved a row two places, the sleep popover and a running countdown, Escape
+    closing the popover then the sheet, a pressed lyric seeking to 0:20 and lighting its
+    line, mute, shuffle and repeat-one); in a real window, the lit line followed playback in
+    the log (lines 0–3 at 1.5, 5.0, 8.5 and 11.4 s).
+  - Not verified: moving the window by the sheet's top band, the bars bouncing and the
+    artwork breathing while sound plays (headless clips do not play), the sleep timer
+    actually pausing after its time.
