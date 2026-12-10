@@ -34,7 +34,7 @@ The owner's brief for the rewrite, still the yardstick for every change:
 | Relax mode (widget grid) | Done | `design/relax.ts`, `features/relax` |
 | Liquid Glass | Refraction in Chromium, frost elsewhere | `glass` |
 | Deployment | Live: web app on GitHub Pages, server on Railway | `.github/workflows/pages.yml`, `Dockerfile`, `deploy/`, `docs/DEPLOY.md` |
-| Windows client (native, Rune) | Prototype: shell, glass, home chart, search, sign-in, playback, dock | `apps/desktop` |
+| Windows client (native, Rune) | Prototype: shell, glass, home, charts, search, artist, playlist, album and genre pages, back navigation, library and its sync, the Now Playing sheet, sign-in, playback, dock | `apps/desktop` |
 | Android shell | Removed; to be rebuilt on `apps/web` | — |
 
 Tests: 351 in the web app, 234 in Rust, 5 in Express. The smoke test checks 39
@@ -170,7 +170,8 @@ Each of these was made on purpose. Change one only with a reason, and record it 
   look like the web"). `src/glass.rs` runs the web's optics (`optics.ts`: squircle profile,
   Snell at n = 1.5, rim normals, colour split; `glass.css`: blur, saturate, brightness, tint;
   the specular rim) in one shader at an effect slot that copies what is behind it, at the
-  owner's Glass Lab tuning. It refracts on every Windows machine, where the web app refracts
+  owner's Glass Lab tuning, with all five variants and each surface's own optics as the web
+  passes them. It refracts on every Windows machine, where the web app refracts
   only in Blink. A change to the web engine is mirrored there.
 - **Audio goes through Rune's HTTP range reader** with ureq as the transport: Media Foundation
   given the URL never played the server's fragmented MP4, and Rune cannot send headers to it.
@@ -191,16 +192,83 @@ Each of these was made on purpose. Change one only with a reason, and record it 
   rest is ~146–156 MiB (smaller wgpu blocks, `main.rs`); see the desktop README.
 - **Sub-agents** (owner): this work is split between Opus sub-agents and Muse Ember through
   OpenCode, each in its own worktree and branch, merged and reviewed here.
+- **One library with the web** (2026-12-10): the client keeps the web's library documents
+  (favourites, history, playlists; the play counts; each list's view) as JSON in
+  `%APPDATA%\Musify` (Rune's app folders; `RUNE_DIRS_ROOT` moves them for test runs), field for
+  field in the web's shapes, and syncs `/api/me/sync/library` with a port of the web's engine
+  and three-way merge (`src/sync.rs`, `src/sync/merge.rs`). A round runs on a worker with a
+  copy of the library; edits made while it runs are merged over its result with that copy as
+  the base. Counted plays (30 s, or half a short track) go to `/stats/play` as on the web.
+- **Headless runs keep no session:** Rune gives a headless run an in-memory credential store,
+  so a scripted `--realtime` run starts signed out and must sign in through the dialog. The
+  server allows 15 sign-ins per 15 minutes per address, shared by everyone testing on this
+  machine: script one signed-in run, then render pages signed out (the device library stays).
 
 ## Missing in the Windows client compared with the web app
 
-To port, with the web app as the reference: the home page proper (mixes, moods and genres,
-stats strip), charts, the full search page (filters, suggestions), artist, playlist and album
-pages, the Now Playing sheet (lyrics, queue, scrubber, volume, sleep timer, backdrops),
-library and sync, Listen Together, account pages, settings and appearance (schemes, accents,
+To port, with the web app as the reference: the home page's library-fed sections (recently
+played, generated mixes, personalised suggestions, stats strip; they read `browse::taste`,
+which is empty until the library lands) and the mix page they open (mix cards show but do not
+open), Listen Together, account pages, settings and appearance (schemes, accents,
 wallpapers, glass clarity), Conclude, relax mode, notices, downloads, the equalizer (Rune
-exposes no audio path to filter), import and export. Desktop work: a tray icon and
-auto-update checks (the installer already replaces in place).
+exposes no audio path to filter), import and export.
+
+Home, charts, search, artist, playlist, album and genre pages are ported; where they still
+differ:
+
+- **The track menu** holds the library's entries only (favourite, add to a playlist, leave
+  this playlist); its queue, download, room and "Đến nghệ sĩ" entries are not ported, so
+  `State::open_artist_named` and the `/artist/name` lookup wait for the last one.
+- **"Lưu vào thư viện"** on playlist and album pages is not built yet.
+- **"Trộn bài"** plays a shuffled copy of the list: the player has no shuffle mode to switch on
+  as the web's collection page does.
+- **Glass:** the mood and genre tiles on the search page are tinted panes with a lit rim over
+  their light, not glass (the home page's are glass), since each pane of glass copies the
+  frame; the search field uses the default optics (the web asks for a smaller bezel there).
+- **Type:** Inter stands in for Bricolage Grotesque in headings, so they set wider; page titles
+  use the desktop's 30 pt rather than the web's fluid 40–80 pt.
+- **Shelves** scroll sideways with Shift and the wheel or a trackpad, without snapping.
+- **Loading placeholders** do not pulse.
+
+The library is ported, without what depends on parts not built yet: the "Đã tải" tab, "Tải
+tất cả" and the "Đã tải về" filter (downloads), "Gửi vào phòng" (rooms), "Nhập playlist"
+(import), the track menu's queue, download, room and artist entries, toasts after an action,
+the settings document of the sync (no appearance settings yet), the account page's sync
+status, the timed play log for Conclude (`playLog.ts`), the page art following the first
+favourite and the rows' entrance stagger. The display font is Inter, not Bricolage Grotesque.
+A playlist open in the library closes with the titlebar's back, as the browser's back does on
+the web.
+
+In the Now Playing sheet (built 2026-12-10, `src/views/now_playing.rs`), still missing:
+- The lyric typeface choice (`LyricFontButton`): the client has none of the web's font files
+  (Bricolage Grotesque, Be Vietnam Pro, Lora, Nunito, Dancing Script); lines and the title are
+  in Inter, at the web's sizes and weights.
+- The backdrop's settings (`BackdropButton`, "Hiệu ứng nền"): styles, tempo and strength. The
+  backdrop is the web's default ("Hào quang", strength 0.8, tempo 1). "Theo nhịp" needs the
+  audio's spectrum, which Rune does not expose; the client keeps no settings between launches
+  yet either.
+- The equalizer button (see above) and the room's shared queue (Listen Together).
+- Toasts for the sleep timer ("Sẽ dừng lúc …", "Đã tắt hẹn giờ", "Đã dừng phát theo hẹn
+  giờ"): the client has no toasts. The button's label and the popover say the same.
+- Volume, mute, shuffle and repeat are not kept between launches; the queue does not extend
+  itself with similar tracks at its end (autoplay), so an empty queue says only "Hết hàng
+  chờ."
+- The accent does not follow the artwork anywhere in the client (the theme's accent is
+  fixed), so the play button's tint and the queue's current title stay teal.
+- The phone layout (one scrolling column) and the drag handle that pulls the sheet down: the
+  window always uses the web's wide layout and closes with the button or Escape.
+
+Desktop work: a tray icon and auto-update checks (the installer already replaces in place).
+
+The library is ported, without what depends on parts not built yet: the "Đã tải" tab, "Tải
+tất cả" and the "Đã tải về" filter (downloads), "Gửi vào phòng" (rooms), "Nhập playlist"
+(import), the track menu's queue, download, room and artist entries, toasts after an action,
+the settings document of the sync (no appearance settings yet), the account page's sync
+status, the timed play log for Conclude (`playLog.ts`), the page art following the first
+favourite, the rows' entrance stagger and the moving equaliser bars (a still speaker icon
+marks the playing row, as elsewhere in the client). "Phát tất cả" is the accent, not tinted
+glass: the Windows glass has no tinted variant yet. The display font is Inter, not Bricolage
+Grotesque. A playlist page has a back button the web leaves to the browser.
 
 ## Missing compared with Aurora
 
@@ -648,6 +716,118 @@ Newest last. One entry per milestone or owner request.
     at rest with the home page loaded (D3D12 takes a good part of it), 0.15 % of one core at
     rest (the window draws no frames when nothing moves).
   - Not verified: sound by ear, a long session, memory while playing in the release build.
+
+- 2026-12-10 — **Windows client: home page and charts page** (`apps/desktop`). The home page
+  replaced the chart-only prototype with the web app's page in its order: greeting, week
+  stats strip, recently played, Conclude shelf, generated mixes, personalised suggestions,
+  "because you listened", mood tiles, trending in Vietnam, new releases, and the global /
+  US-UK / Korea shelves. The charts page (nav: Xếp hạng) has the region switch, the leader
+  with play/shuffle, Top 30/50/100, the diacritic-insensitive in-chart filter, ranked rows,
+  and YouTube Music by country (trending, top artists, top songs, genre charts) plus mood and
+  genre tiles. Library-fed sections read `browse::taste`, empty until the library port lands,
+  so they stay hidden as they are on the web with no history; mixes/week/filter/country logic
+  is ported with tests. Verified headless against the local server at 1280x820 and 920x620:
+  home shelves and mood tiles, region switching (Việt Nam -> Hàn Quốc), filtering ("son tung"
+  found Sơn Tùng at rank 3), and the country picker (Việt Nam -> Hoa Kỳ). Not verified: a
+  signed-in greeting and playback from the new shelves (headless runs make no sound), and
+  the taste-fed sections, which need the library. The server's new-releases and overview
+  top/trending answers were empty/failing, so those shelves hid, as on the web.
+
+- 2026-12-10 — **Windows client: search, artist, playlist, album and genre pages, and going
+  back** (sub-agent, own branch). Ported from `features/search`, `features/artist`,
+  `features/collection` and the `tracks` pieces they use. Search: the sticky glass field with
+  YouTube Music's suggestions (arrow keys into the list), the five filters, recent searches
+  kept on the computer (`%APPDATA%\Musify Desktop\recent-searches.json`, as the web keeps them
+  in the browser), moods and genres before searching, then artists, playlists, albums and
+  songs with "Xem thêm kết quả", the old results dimmed while a new query loads, and the web's
+  loading, empty and error states. As on the web there is no top-result card (the old desktop
+  page had one). Artist: two columns from 1280 pt with the left one held in view, play,
+  shuffle, "Giới thiệu" with "Đọc thêm", ten songs then all, related artists. Playlist and
+  album: cover (or a mosaic), eyebrow, length, play, shuffle, numbered rows for albums, other
+  versions or related playlists. Genre: its sections as shelves. While nothing plays the aurora
+  follows the page's artwork (`usePageArt`).
+  - Navigation: routes carry their ids (`Route::Artist`, `Collection(kind, id)`, `Genre`,
+    `ArtistNamed`); a history of 50 visits keeps the search query and filter so going back
+    restores them; the nav's "Tìm kiếm" opens a fresh search as the web's link does. Back is
+    a glass button at the titlebar's left end (the window has no browser chrome), the mouse's
+    back button, Alt+Left and the Back key. Each page opens at the top, as the web's
+    `ScrollToTop`. Pages stay cached (24 of each kind), so going back shows them at once.
+  - Verified with headless renders against the local server at 1280×820 and 1000×760: idle
+    search with moods and genres and a recent search, results for "son tung" with the
+    suggestion list, the sticky field with albums and songs scrolling under it, the Album
+    filter, Sơn Tùng M-TP's page (wide and narrow, "Đọc thêm", all 76 songs, related artists),
+    a related artist, Alt+Left, the titlebar's back button and the mouse's back button
+    restoring the search with its filter, the Sky Tour album, the "Buồn" mood page, keyboard
+    picking of a suggestion, the empty, loading and error states. Compared with the web app's
+    search and artist pages at 1280×820 in a browser: same sections, order, sizes and words.
+  - Not verified: playing from these pages with a session (the headless runs were signed out;
+    "Phát" reached the sign-in prompt with the album's tracks queued), a real window.
+
+- 2026-12-10 — **Windows client: the library and its sync** (sub-agent, own branch). Ported
+  `library/` (model, sorting, stats, the store), `sync/` (engine, merge) and the library
+  page with the web's list views, playlists and history; hearts and a "more" menu (its
+  library entries) on every track row. The account's library document is the web's, so both
+  apps share one library.
+  - Verified with the QA listener against the local server, headless with an isolated data
+    folder: three favourites made signed out went into the empty account on sign-in
+    (revision 1); a playlist made from a row's menu and a second song added from the picker
+    (revisions 2–3); an edit written by another device mid-run (a favourite, a rename, a new
+    playlist) merged three ways with a local favourite (revision 5, both sides kept, the
+    web's order); signing in as the QA admin replaced the device's library with the admin's
+    empty one and wrote nothing to it; signing back in as the listener brought the
+    listener's back. In a real window a song entered the history when it started and reached
+    the account two seconds later. Snapshots of every view: rows, covers, table, the native
+    sort picker, header sort, filter, playlists, the playlist page, its menu, the delete
+    confirmation, the empty states, history. 35 new unit tests (model, sorting and the
+    collator, stats, merge as `merge.test.ts`, sync decisions, dates against `Intl`).
+  - Not verified: a counted play reaching `/stats/play` (it needs 30 s of sound, longer than
+    a test window may play), the sync on the window coming back, the flush before signing
+    out (the tests must not sign out).
+
+- 2026-12-10 — **Windows client: the Now Playing sheet** (sub-agent, branch from the
+  prototype). Ported `NowPlaying.tsx` with `Scrubber`, `Lyrics`, `SleepButton`, `sleep.ts`,
+  `queue.ts`, `volume.ts` and `PlayerBackdrop`: the sheet slides up over the window from the
+  dock's track info (the web's 300/34 spring) and closes with its glass chevron or Escape;
+  artwork breathing with playback (1 ↔ 0.86), title and artist (or the error), the scrubber
+  (drag, click, arrows, elapsed and remaining), shuffle, previous, the tinted play button,
+  next, repeat (off, all, one), volume on the web's squared curve with mute, and Up/Down, M, K
+  as on the web. Beside it "Lời bài hát" (synced lyrics from `/lyrics`, the LRC parser ported
+  with its tests, the lit line 0.25 s early and centred unless the listener scrolled in the
+  last 4 s, a line pressed seeks there; plain, instrumental, none, loading, error states) and
+  "Hàng chờ" (played, playing with the bouncing bars, up next with drag-to-reorder by the
+  grip, arrow keys on the grip, remove, clear; it opens on what is playing). The sleep timer
+  popover: the snapping wheel, presets, "Hết bài này", the countdown ring with +5 and +15
+  minutes. The backdrop: the web's five drifting, swelling blobs in the artwork's colours,
+  painted on the CPU into a small picture (as the aurora is) at 30 frames a second while the
+  sheet is up. Pure logic has tests (`lyrics.rs`, `sleep.rs`, `player::queue`,
+  `player::volume`, the backdrop's easing).
+  - Decided: the window always uses the web's wide (`lg`) layout, two columns; a track whose
+    clip ends before it has played a second is reported as failed instead of skipped, or the
+    queue would run through every track in a moment (seen in headless runs, where clips end
+    at once).
+  - Verified: headless snapshots of the sheet over a playing chart track (lyrics, queue, a
+    drag that moved a row two places, the sleep popover and a running countdown, Escape
+    closing the popover then the sheet, a pressed lyric seeking to 0:20 and lighting its
+    line, mute, shuffle and repeat-one); in a real window, the lit line followed playback in
+    the log (lines 0–3 at 1.5, 5.0, 8.5 and 11.4 s).
+  - Not verified: moving the window by the sheet's top band, the bars bouncing and the
+    artwork breathing while sound plays (headless clips do not play), the sleep timer
+    actually pausing after its time.
+
+- 2026-12-10 — **Windows client: paused by the owner** with two ports unfinished. To resume:
+  - Windows integration (SMTC and media keys, one instance, the exe's icon and version, the
+    Inno Setup installer, memory work), by Muse Ember: saved unreviewed on the local branch
+    `desktop/windows-integration-wip` (commit e4e7445, based on 84d8c28, in the OpenCode
+    worktree `~/.local/share/opencode/worktree/84757a/kind-lagoon`). Its installer build and
+    the silent install, launch and uninstall test had not run. Review, finish and merge it.
+  - Home page fed by the library (port `library/taste.ts`, `playLog.ts` and the mix page, fill
+    `browse::taste`): stopped before writing anything; start again from the same brief
+    (in this log's terms: the home's library-fed sections, the week stats, Conclude shelf and
+    mix cards stay hidden or inert until then).
+  - Merged and checked so far: home, charts, search, artist, album, playlist and genre pages,
+    back navigation, the library and its sync, the Now Playing sheet; 113 tests, clippy clean.
+
+
 - 2026-12-10 — **Windows integration and packaging** (`apps/desktop`): SMTC media overlay
   and media keys, one instance, exe icon/version resources, a per-user Inno Setup installer,
   and the size/memory measurements. Details and numbers in `apps/desktop/README.md`

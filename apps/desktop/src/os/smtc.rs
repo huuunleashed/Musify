@@ -331,6 +331,7 @@ mod tests {
             artist: "Ca sĩ".into(),
             thumbnail: Some("https://example.com/a=w544-h544-l90".into()),
             duration: 200.0,
+            rank: None,
         }
     }
 

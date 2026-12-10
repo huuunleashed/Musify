@@ -10,9 +10,11 @@ use crate::theme::{font, motion};
 use crate::ui::{Icon, icon, text_button};
 
 /// Only destinations that exist; new areas join as they are built.
-const ITEMS: [(Route, &str, Icon, &str); 2] = [
+const ITEMS: [(Route, &str, Icon, &str); 4] = [
     (Route::Home, "Trang chủ", Icon::Home, "nav-home"),
     (Route::Search, "Tìm kiếm", Icon::Search, "nav-search"),
+    (Route::Charts, "Xếp hạng", Icon::Chart, "nav-charts"),
+    (Route::Library, "Thư viện", Icon::Library, "nav-library"),
 ];
 
 pub fn nav(s: &State) -> El {
@@ -64,7 +66,7 @@ fn item(s: &State, route: Route, label: &'static str, which: Icon, key: &'static
         .gap(8.0)
         .center_y()
         .radius(20.0)
-        .on_press(move |s: &mut State, tx: &mut Tx| s.go(route, tx));
+        .on_press(move |s: &mut State, tx: &mut Tx| s.go(route.clone(), tx));
     if on {
         // One highlight that flies between items, as the web app's `layoutId="nav-active"`.
         // First, so it sits behind the icon and the label.

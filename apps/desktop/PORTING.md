@@ -29,8 +29,9 @@ starts from its web source, not from a blank page. Read `README.md` here first.
 - API calls go in `src/api.rs` with serde types, blocking, called only from workers.
 - Artwork: `s.art.want(&api, url, Size::…)` when the data arrives (in poll), then
   `ui::cover(s, url, size, radius, Size::…)` in the view.
-- Glass: `views::glass_panel(mark, radius, Variant::…)` (the variant the web uses there), with a mark of its own in
-  `glass::mark`. Glass is for chrome and a few surfaces, never for every list item.
+- Glass: `views::glass_panel(mark, radius, Variant::…)` with the variant the web uses there
+  (`glass_panel_with(…, Optics::with(bezel, refraction))` where the web passes `optics=`), and
+  a mark of its own in `glass::mark`. Glass is for chrome and a few surfaces, never for every list item.
 - Keys: every interactive element gets a stable `.key(…)` (scripts and tests use them), a
   role and a Vietnamese label.
 - Pure logic (parsing, merging, formatting) lives in plain functions with `#[cfg(test)]`
@@ -64,9 +65,12 @@ apps/desktop/target/debug/musify.exe --realtime --script s.json --snap out.png -
 
 Read the PNG and compare it with the web page. Fix what differs. `--tree tree.json` dumps the
 element tree with rectangles. Throwaway accounts: `node apps/server/scripts/qa-accounts.mjs
-create` (passwords in `musify-qa-accounts.json` in the temp folder; never print them). A saved
-session in Credential Manager signs the app in at launch, so a script may not see the
-"Đăng nhập" button.
+create` (passwords in `musify-qa-accounts.json` in the temp folder; never print them). Headless
+runs use Rune's in-memory credential store, so a scripted run always starts signed out and
+signs in through the dialog (`type` sends a character every 35 ms: leave room before the next
+event, or give it `"wait_s"`). The server takes 15 sign-ins per 15 minutes per address, shared
+by everyone testing here: sign in once per run, and render signed-out pages where you can.
+`RUNE_DIRS_ROOT=<folder>` keeps a run's library and sync files off the real `%APPDATA%\Musify`.
 
 In a separate worktree, seed its `apps/desktop/target/debug` with a copy of the main
 checkout's before the first build, so Rune is not rebuilt (a few minutes); its own target
