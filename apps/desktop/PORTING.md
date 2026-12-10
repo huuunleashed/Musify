@@ -64,9 +64,12 @@ apps/desktop/target/debug/musify.exe --realtime --script s.json --snap out.png -
 
 Read the PNG and compare it with the web page. Fix what differs. `--tree tree.json` dumps the
 element tree with rectangles. Throwaway accounts: `node apps/server/scripts/qa-accounts.mjs
-create` (passwords in `musify-qa-accounts.json` in the temp folder; never print them). A saved
-session in Credential Manager signs the app in at launch, so a script may not see the
-"Đăng nhập" button.
+create` (passwords in `musify-qa-accounts.json` in the temp folder; never print them). Headless
+runs use Rune's in-memory credential store, so a scripted run always starts signed out and
+signs in through the dialog (`type` sends a character every 35 ms: leave room before the next
+event, or give it `"wait_s"`). The server takes 15 sign-ins per 15 minutes per address, shared
+by everyone testing here: sign in once per run, and render signed-out pages where you can.
+`RUNE_DIRS_ROOT=<folder>` keeps a run's library and sync files off the real `%APPDATA%\Musify`.
 
 In a separate worktree, seed its `apps/desktop/target/debug` with a copy of the main
 checkout's before the first build, so Rune is not rebuilt (a few minutes); its own target

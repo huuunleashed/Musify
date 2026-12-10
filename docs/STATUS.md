@@ -34,7 +34,7 @@ The owner's brief for the rewrite, still the yardstick for every change:
 | Relax mode (widget grid) | Done | `design/relax.ts`, `features/relax` |
 | Liquid Glass | Refraction in Chromium, frost elsewhere | `glass` |
 | Deployment | Live: web app on GitHub Pages, server on Railway | `.github/workflows/pages.yml`, `Dockerfile`, `deploy/`, `docs/DEPLOY.md` |
-| Windows client (native, Rune) | Prototype: shell, glass, home chart, search, sign-in, playback, dock | `apps/desktop` |
+| Windows client (native, Rune) | Prototype: shell, glass, home chart, search, sign-in, playback, dock, library and its sync | `apps/desktop` |
 | Android shell | Removed; to be rebuilt on `apps/web` | — |
 
 Tests: 351 in the web app, 234 in Rust, 5 in Express. The smoke test checks 39
@@ -183,16 +183,37 @@ Each of these was made on purpose. Change one only with a reason, and record it 
   overrides).
 - **Sub-agents** (owner): this work is split between Opus sub-agents and Muse Ember through
   OpenCode, each in its own worktree and branch, merged and reviewed here.
+- **One library with the web** (2026-12-10): the client keeps the web's library documents
+  (favourites, history, playlists; the play counts; each list's view) as JSON in
+  `%APPDATA%\Musify` (Rune's app folders; `RUNE_DIRS_ROOT` moves them for test runs), field for
+  field in the web's shapes, and syncs `/api/me/sync/library` with a port of the web's engine
+  and three-way merge (`src/sync.rs`, `src/sync/merge.rs`). A round runs on a worker with a
+  copy of the library; edits made while it runs are merged over its result with that copy as
+  the base. Counted plays (30 s, or half a short track) go to `/stats/play` as on the web.
+- **Headless runs keep no session:** Rune gives a headless run an in-memory credential store,
+  so a scripted `--realtime` run starts signed out and must sign in through the dialog. The
+  server allows 15 sign-ins per 15 minutes per address, shared by everyone testing on this
+  machine: script one signed-in run, then render pages signed out (the device library stays).
 
 ## Missing in the Windows client compared with the web app
 
 To port, with the web app as the reference: the home page proper (mixes, moods and genres,
 stats strip), charts, the full search page (filters, suggestions), artist, playlist and album
 pages, the Now Playing sheet (lyrics, queue, scrubber, volume, sleep timer, backdrops),
-library and sync, Listen Together, account pages, settings and appearance (schemes, accents,
+Listen Together, account pages, settings and appearance (schemes, accents,
 wallpapers, glass clarity), Conclude, relax mode, notices, downloads, the equalizer (Rune
 exposes no audio path to filter), import and export. Desktop work: media keys and the Windows
 media overlay (SMTC), an installer and updates, a tray icon.
+
+The library is ported, without what depends on parts not built yet: the "Đã tải" tab, "Tải
+tất cả" and the "Đã tải về" filter (downloads), "Gửi vào phòng" (rooms), "Nhập playlist"
+(import), the track menu's queue, download, room and artist entries, toasts after an action,
+the settings document of the sync (no appearance settings yet), the account page's sync
+status, the timed play log for Conclude (`playLog.ts`), the page art following the first
+favourite, the rows' entrance stagger and the moving equaliser bars (a still speaker icon
+marks the playing row, as elsewhere in the client). "Phát tất cả" is the accent, not tinted
+glass: the Windows glass has no tinted variant yet. The display font is Inter, not Bricolage
+Grotesque. A playlist page has a back button the web leaves to the browser.
 
 ## Missing compared with Aurora
 

@@ -113,6 +113,12 @@ impl Playback {
         self.open(api);
     }
 
+    /// Counts the tracks opened, so a track started again is a new play (the library records
+    /// each play once, as the web player's `recorded` and `counted` do).
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     /// Opens the current track on a worker (the stream asks the server for the file first);
     /// `poll` makes the clip when it is ready.
     fn open(&mut self, api: &Api) {

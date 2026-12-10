@@ -116,6 +116,8 @@ pub mod mark {
     pub const DIALOG: u32 = 4;
     pub const TOP_RESULT: u32 = 5;
     pub const MENU: u32 = 7;
+    /// A track's menu (the library's part of the web's `TrackMenu`).
+    pub const TRACK_MENU: u32 = 31;
 }
 
 // ---------------------------------------------------------------- the profile

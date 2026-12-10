@@ -19,6 +19,8 @@ pub enum Route {
     Home,
     /// Tìm kiếm.
     Search,
+    /// Thư viện, and a playlist open in it.
+    Library,
 }
 
 /// Something fetched: not asked yet, on its way, here, or failed with a message to show.
@@ -77,6 +79,8 @@ pub struct State {
     /// The account popover under the nav capsule.
     pub account_menu: bool,
     pub aurora: Aurora,
+    pub library: crate::library::Library,
+    pub sync: crate::sync::Sync,
     aurora_for: Option<String>,
     /// What to play once the listener has signed in.
     pending: Option<(Vec<Track>, usize)>,
@@ -105,6 +109,8 @@ impl Default for State {
             sign_in: None,
             account_menu: false,
             aurora: Aurora::new(theme.bg, resting_aurora()),
+            library: Default::default(),
+            sync: Default::default(),
             aurora_for: None,
             pending: None,
             searcher: Latest::default().debounce(Duration::from_millis(220)),
@@ -121,11 +127,13 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.searcher.set_waker(waker.clone());
     s.charter.set_waker(waker.clone());
     s.restorer.set_waker(waker.clone());
+    s.sync.setup(waker.clone());
     s.login.set_waker(waker);
 }
 
 /// After the first frame: sign back in and load what the first page shows.
 pub fn start(s: &mut State) {
+    crate::library::start(s);
     let api = s.api.clone();
     s.restorer.request(api, |api| {
         let options = api.auth_options();
@@ -151,6 +159,9 @@ impl State {
 
     pub fn go(&mut self, route: Route, tx: &mut Tx) {
         self.route = route;
+        if route == Route::Library {
+            self.library.show_tab(crate::library::Tab::Favorites);
+        }
         if route == Route::Search {
             tx.focus("search-field", false);
         }
@@ -183,7 +194,7 @@ impl State {
                 _ => None,
             }),
             "chart" => self.chart.ready().map(|c| c.results.clone()),
-            _ => None,
+            _ => self.library.list(key),
         }
     }
 
@@ -273,7 +284,9 @@ impl State {
     pub fn sign_out(&mut self) {
         let api = self.api.clone();
         let cookie = self.account.cookie.take();
+        let flush = crate::sync::before_sign_out(self);
         let _ = rune::task::spawn("musify-sign-out", move || {
+            flush();
             let _ = api.logout(cookie.as_deref());
             session::forget(api.origin());
         });
@@ -365,6 +378,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
 
     changed |= s.art.poll();
+    changed |= crate::library::poll(s);
+    changed |= crate::sync::poll(s, tx);
 
     let api = s.api.clone();
     let before = s.playback.current().map(|t| t.id.clone());

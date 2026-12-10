@@ -5,6 +5,7 @@ use rune::{Color, Cursor, El, LineCap, Shape, SurfaceFit, canvas, col, el, row, 
 use crate::api::{Track, format_time};
 use crate::app::State;
 use crate::art::Size;
+use crate::library::model::Saved;
 use crate::theme::{Theme, font, motion};
 
 // ---------------------------------------------------------------- icons (24 × 24)
@@ -23,6 +24,12 @@ pub enum Icon {
     Close,
     Spinner,
     Retry,
+    /// Lucide's `library-big`, the web nav's Thư viện.
+    Library,
+    Heart,
+    HeartFilled,
+    /// Lucide's `ellipsis`: a track's menu.
+    More,
 }
 
 pub fn icon(which: Icon, size: f32, color: Color) -> El {
@@ -42,9 +49,16 @@ pub fn icon(which: Icon, size: f32, color: Color) -> El {
         Icon::Close => s.stroke_svg("M6.5 6.5l11 11M17.5 6.5l-11 11", 2.0, LineCap::Round, color),
         Icon::Retry => s.stroke_svg("M20 11.5A8 8 0 1 1 17.7 6M20 4v5h-5", 2.0, LineCap::Round, color),
         Icon::Spinner => s.stroke_svg("M12 3.5a8.5 8.5 0 1 0 8.5 8.5", 2.2, LineCap::Round, color),
+        Icon::Library => s.stroke_svg("M4 3h6a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM7 3v18M20.4 18.9c.2.5-.1 1.1-.6 1.3l-1.9.7c-.5.2-1.1-.1-1.3-.6L11.1 5.1c-.2-.5.1-1.1.6-1.3l1.9-.7c.5-.2 1.1.1 1.3.6Z", 1.8, LineCap::Round, color),
+        Icon::Heart => s.stroke_svg(HEART, 1.8, LineCap::Round, color),
+        Icon::HeartFilled => s.fill_svg(HEART, color).stroke_svg(HEART, 1.8, LineCap::Round, color),
+        Icon::More => s.fill_svg("M5 10.1a1.9 1.9 0 1 0 0 3.8a1.9 1.9 0 1 0 0-3.8ZM12 10.1a1.9 1.9 0 1 0 0 3.8a1.9 1.9 0 1 0 0-3.8ZM19 10.1a1.9 1.9 0 1 0 0 3.8a1.9 1.9 0 1 0 0-3.8Z", color),
     };
     canvas(shape).size(size, size).a11y_hidden()
 }
+
+/// Lucide's heart.
+const HEART: &str = "M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z";
 
 // ---------------------------------------------------------------- buttons
 
@@ -138,8 +152,9 @@ pub fn track_row(s: &State, list_key: &str, list: &[Track], index: usize) -> El 
                 .color(t.text3),
         )
     };
+    let key = format!("{list_key}-{index}-{id}");
     row()
-        .key(format!("{list_key}-{index}-{id}"))
+        .key(key.clone())
         .role("button")
         .label(format!("{} – {}", track.title, track.artist))
         .focusable(true)
@@ -184,4 +199,68 @@ pub fn track_row(s: &State, list_key: &str, list: &[Track], index: usize) -> El 
             .font(font::small())
             .color(t.text3),
         )
+        .child(favorite_button(s, &format!("{key}-heart"), track))
+        .child(more_button(s, &format!("{key}-more"), track, None))
+}
+
+// ---------------------------------------------------------------- the library on a track
+
+/// The heart on a track (`FavoriteButton` in `TrackRow.tsx`): keeps it in Yêu thích, or takes
+/// it out. `size-10`, a 20 pt heart, filled with the accent while it is a favourite.
+pub fn favorite_button(s: &State, key: &str, track: &Track) -> El {
+    let t = &s.theme;
+    let on = s.library.is_favorite(&track.id);
+    let saved = Saved::from_track(track);
+    el().key(key)
+        .role("button")
+        .label(if on {
+            format!("Bỏ yêu thích {}", track.title)
+        } else {
+            format!("Yêu thích {}", track.title)
+        })
+        .checked(on)
+        .focusable(true)
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .size(40.0, 40.0)
+        .radius(20.0)
+        .center()
+        .hover_fill(t.press)
+        .press_scale(0.9)
+        .press_motion(motion::snappy(), motion::snappy())
+        .on_press(move |s: &mut State| s.library.toggle_favorite(&saved))
+        .child(icon(
+            if on { Icon::HeartFilled } else { Icon::Heart },
+            20.0,
+            if on { t.accent } else { t.text3 },
+        ))
+}
+
+/// The "more" button on a track (`TrackMenu.tsx`). Its menu holds the library's entries:
+/// favourite, add to a playlist, and leave the playlist the row is in (`playlist`).
+pub fn more_button(s: &State, key: &str, track: &Track, playlist: Option<&str>) -> El {
+    let t = &s.theme;
+    let open = s.library.menu.as_ref().is_some_and(|m| m.anchor == key);
+    let anchor = key.to_owned();
+    let saved = Saved::from_track(track);
+    let playlist = playlist.map(str::to_owned);
+    el().key(key)
+        .role("button")
+        .label(format!("Tùy chọn cho {}", track.title))
+        .expanded(open)
+        .focusable(true)
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .size(40.0, 40.0)
+        .radius(20.0)
+        .center()
+        .fill(if open { t.press } else { Color::TRANSPARENT })
+        .hover_fill(t.press)
+        .press_scale(0.9)
+        .press_motion(motion::snappy(), motion::snappy())
+        .on_press(move |s: &mut State| {
+            s.library
+                .open_menu(anchor.clone(), saved.clone(), playlist.clone())
+        })
+        .child(icon(Icon::More, 20.0, if open { t.text } else { t.text3 }))
 }

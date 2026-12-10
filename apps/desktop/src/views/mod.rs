@@ -5,6 +5,7 @@
 
 mod dock;
 mod home;
+mod library;
 mod nav;
 mod search;
 mod sign_in;
@@ -31,7 +32,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(aurora(s))
         .child(page(s, w))
         .child(titlebar(s))
-        .child(dock::dock(s, w));
+        .child(dock::dock(s, w))
+        .on_window_focus(|s: &mut State, focused, _: &mut Tx| {
+            if focused {
+                crate::sync::returned(s);
+            }
+        });
+    if let Some(menu) = library::track_menu(s) {
+        root = root.child(menu);
+    }
     if let Some(form) = &s.sign_in {
         root = root.child(sign_in::sign_in(s, form));
     }
@@ -73,11 +82,13 @@ fn page(s: &State, width: f32) -> El {
     let body = match s.route {
         Route::Home => home::home(s, width),
         Route::Search => search::search(s, width),
+        Route::Library => library::library(s, width),
     };
     col()
         .key(match s.route {
             Route::Home => "page-home",
             Route::Search => "page-search",
+            Route::Library => "page-library",
         })
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .min_h(0.0)
