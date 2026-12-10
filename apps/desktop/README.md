@@ -59,6 +59,7 @@ no sound and Rune's player time does not run there; play audio in a real window
 | `src/aurora.rs` | The aurora field, drawn on the CPU into a small picture. |
 | `src/glass.rs` | Liquid Glass: the web engine's optics as a shader, run at every glass slot. |
 | `src/session.rs` | The device cookie in Credential Manager. |
+| `src/os/smtc.rs` | System Media Transport Controls: the Windows media overlay and media keys, wired to the player (see "Windows integration and packaging" below). |
 | `src/theme.rs` | Colours, type, springs, from the web app's tokens. |
 | `src/ui.rs` | Shared pieces: icons, buttons, covers, track rows. |
 | `src/views/` | The shell (`mod.rs`), nav capsule, dock, pages, dialogs. One file per surface. |
@@ -95,6 +96,83 @@ handing Media Foundation the URL directly never played the fragmented MP4 the se
 and Rune reports a Windows audio clip's position only when the file states its length, which
 the server zeroes in YouTube's M4A headers. So the stream goes through Rune's range reader,
 and `player.rs` keeps its own clock.
+
+## Windows integration and packaging
+
+`src/os/` holds what only a desktop app has. Nothing there changes how a page looks.
+
+- **System media controls (SMTC)** (`src/os/smtc.rs`): the Windows media overlay and the
+  media keys, bound to the main window (`ISystemMediaTransportControlsInterop::GetForWindow`
+  from `App::on_window` in `main.rs`). It publishes the track's title, artist and artwork
+  (the thumbnail at 512 px), the timeline (position bucketed to whole seconds; Windows
+  extrapolates while playing) and the playback status, exactly as the web app's
+  `navigator.mediaSession` handlers do (`apps/web/src/player/store.ts`): play only plays,
+  pause only pauses, next/previous/seek go to the player. Button events come back through
+  `AppHandle::update`; publishing happens in `app::poll` and only on change, so at rest it
+  costs nothing. The controls exist only in a real window — headless renders never attach.
+- **One instance**: `rune::single_instance("Musify.Desktop")` at startup. A second launch
+  hands itself to the running process (which brings its window forward) and exits.
+  Rune's own tooling flags (`--snap`, `--script`, `--window-script`, `--tree`, `--realtime`)
+  bypass the claim: a scripted render is not a launch and must work while the app runs.
+- **Icon and version information**: `assets/musify.ico` (256/128/64/48/32/16 px, generated
+  from `apps/web/public/icon-512.png` by `scripts/generate-icon.py`) and `assets/musify.rc`
+  are compiled by `build.rs` with MinGW `windres` and linked into the exe; `main.rs` points
+  Rune at icon resource 1 (`set_app_icon_resource`), so title bar, taskbar, Alt+Tab and
+  Explorer all show it with nothing decoded at launch. `windres` comes from the same WinLibs
+  toolchain as `dlltool`/`as` (`WINDRES` overrides its path); without it the build warns and
+  ships without the resources. There is deliberately no `RT_MANIFEST` in the `.rc`: the GNU
+  toolchain links a default manifest and two would fight; Rune/winit sets PerMonitorV2 DPI
+  awareness at startup. The version in the `.rc` (0.1.0.0) is static — bump it with the
+  package version.
+
+### Installer
+
+```powershell
+winget install --id JRSoftware.InnoSetup -e   # once
+apps/desktop/scripts/package.ps1               # dist exe + installer
+apps/desktop/scripts/package.ps1 -Version 0.2.0 -Profile release -SkipBuild
+```
+
+`installer/musify.iss` (Inno Setup 6) installs per user — no admin: `{localappdata}\Programs\Musify`,
+a Start menu shortcut, an optional desktop shortcut (task, checked by default), an Apps &
+features entry with uninstall, and it launches Musify after install (not on a silent install).
+It closes a running Musify before replacing the exe, and the setup itself needs no network:
+it only carries the exe (a release build already points at the live server; see `src/config.rs`).
+Output: `installer/output/Musify-Setup-<version>.exe` (git-ignored).
+
+### Size and memory
+
+Measured on this machine (RTX 3050 Laptop GPU), local server, home page loaded,
+`scripts/measure.ps1` (settle 8 s, 5 s samples). Private memory has a high-water component
+(wgpu keeps allocator blocks after the chart artwork's decode spike), so treat single runs
+with care; the rows below are two runs each unless noted.
+
+| | exe size | private memory at rest |
+| --- | --- | --- |
+| release, before this change (one run, settle 6 s) | 36,589,056 B (34.9 MiB) | 190.3 MiB |
+| release, this change, Rune's default GPU blocks (4–8 MiB) | 36,739,072 B (35.0 MiB) | 156.0 / 156.0 MiB |
+| release, blocks 256 KiB–1 MiB (shipped, see `main.rs`) | 36,739,072 B (35.0 MiB) | 149.3 / 146.2 MiB |
+| dist (fat LTO, what the installer ships) | DIST_EXE_TBD | — |
+| installer | — | INSTALLER_TBD |
+
+Working set at rest: 146–149 MiB. CPU at rest: 0–5 % of one core over 5 s windows
+(typically ~2 %; the window draws no frames, the remainder is background housekeeping).
+Threads: 52–65. Cold start to a window: 194–1003 ms across runs (first launch after a
+rebuild is the slow end; a re-measured baseline was 868 ms).
+
+While playing, measured on the debug build (the release build has no script tooling to
+start playback with): 187.2 MiB private, 206.7 MiB working set, 5.9 % of one core,
+70 threads — Media Foundation decoding in process accounts for the player threads.
+
+Where the at-rest memory goes: mostly out of the app's hands — the D3D12/wgpu driver heaps
+(device, swapchain, Rune's glyph and image atlases, the retained allocator blocks; the
+Manual block size above is the one slice the app controls, worth ~8 MiB here). The client's
+own caches are small by design: artwork is decoded at its drawn size (the loaded home page
+holds ~12 tiles at 400 px and a few dozen 144 px thumbnails, low tens of MiB on the GPU),
+the aurora picture is 160 px wide, and there are no decoded-image CPU copies kept beside
+Rune's. Thread stacks are mostly untouched reservations from Rune's, wgpu's and the media
+pools (52–70 threads); their touched pages are a few MiB. No app-side change found beyond
+the GPU block size moves the at-rest figure without changing what is drawn.
 
 ## Bumping Rune
 

@@ -377,6 +377,9 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         tx.wake_after(Duration::from_millis(250));
     }
 
+    // Publish what is playing to the Windows media overlay (no-op until a window exists).
+    crate::os::smtc::sync(s);
+
     // The aurora follows the cover once it has been decoded, cross-fading as the web app does.
     let cover = s.playback.current().and_then(|t| t.thumbnail.clone());
     if cover.is_some()

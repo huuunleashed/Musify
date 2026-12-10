@@ -181,6 +181,14 @@ Each of these was made on purpose. Change one only with a reason, and record it 
   token stays in memory.
 - **Debug builds talk to the local server, release builds to Railway** (`MUSIFY_SERVER`
   overrides).
+- **Windows integration** (2026-12-10): SMTC (media overlay + media keys) binds to the main
+  window via `ISystemMediaTransportControlsInterop::GetForWindow`, mirrors the web app's
+  `mediaSession` handling, and publishes from `app::poll` only on change; one instance via
+  `rune::single_instance` (Rune tooling flags bypass it so scripted renders still work);
+  the exe carries the web icon as a multi-size resource plus version info (`build.rs` +
+  windres), and Rune loads it as the window icon; installs are per-user Inno Setup
+  (`apps/desktop/installer`, built by `scripts/package.ps1`). Release private memory at
+  rest is ~146–156 MiB (smaller wgpu blocks, `main.rs`); see the desktop README.
 - **Sub-agents** (owner): this work is split between Opus sub-agents and Muse Ember through
   OpenCode, each in its own worktree and branch, merged and reviewed here.
 
@@ -191,8 +199,8 @@ stats strip), charts, the full search page (filters, suggestions), artist, playl
 pages, the Now Playing sheet (lyrics, queue, scrubber, volume, sleep timer, backdrops),
 library and sync, Listen Together, account pages, settings and appearance (schemes, accents,
 wallpapers, glass clarity), Conclude, relax mode, notices, downloads, the equalizer (Rune
-exposes no audio path to filter), import and export. Desktop work: media keys and the Windows
-media overlay (SMTC), an installer and updates, a tray icon.
+exposes no audio path to filter), import and export. Desktop work: a tray icon and
+auto-update checks (the installer already replaces in place).
 
 ## Missing compared with Aurora
 
@@ -640,3 +648,18 @@ Newest last. One entry per milestone or owner request.
     at rest with the home page loaded (D3D12 takes a good part of it), 0.15 % of one core at
     rest (the window draws no frames when nothing moves).
   - Not verified: sound by ear, a long session, memory while playing in the release build.
+- 2026-12-10 — **Windows integration and packaging** (`apps/desktop`): SMTC media overlay
+  and media keys, one instance, exe icon/version resources, a per-user Inno Setup installer,
+  and the size/memory measurements. Details and numbers in `apps/desktop/README.md`
+  ("Windows integration and packaging").
+  - Verified: in a real window against the local server, the system media session showed the
+    playing track (title, artist, Playing, position and length following playback; the
+    packaged exe's session id is `musify.exe`), and system pause/play/next/previous drove
+    the player both ways (next showed Changing while the track loaded); a hardware
+    play/pause key with the window focused toggled exactly once. A second launch exited in
+    ~0.2 s while the first instance kept running. Headless home render unchanged. `cargo
+    fmt`, clippy (`-D warnings`) and 24 tests pass.
+  - Not verified: seek-back from the overlay slider (the session API offers no try-seek;
+    the handler shares the proven button path), release-build memory while playing (the
+    script tooling that starts playback exists only in debug builds; the debug build
+    measured 187 MiB private while playing).
