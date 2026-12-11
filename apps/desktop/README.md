@@ -77,7 +77,9 @@ share it, and signing out (or in as someone else) in one signs the other out too
 | `src/browse.rs` | Home, mix and charts data: the loads, the home page's parts made from the library, the mix page. |
 | `src/sync.rs` | Keeps the library in step with the account (`/me/sync/library`), with the web's three-way merge. |
 | `src/account.rs`, `src/account/` | The account page: its forms, the account's picture, name, password and devices, the toasts its actions leave; the checks and formats (`model.rs`), "Thói quen nghe" (`listening.rs`), a picture made ready to send (`avatar.rs`). |
+| `src/admin.rs`, `src/admin/` | Quản trị, for admin accounts: what the page has fetched (`Query`, kept five minutes and asked again after a change, as TanStack Query does on the web) and typed, what its forms do, the inbox its workers answer through; the answers read and the figures formatted (`model.rs`), the admin endpoints (`api.rs`). |
 | `src/views/` | The shell (`mod.rs`), nav capsule, dock, pages, dialogs. One file per surface. |
+| `src/views/admin/` | The admin page, a file per web file: the frame and tabs (`mod.rs`), the sections (`overview.rs`, `requests.rs`, `users.rs`, `notices.rs`, `conclude.rs`, `server.rs`), the dialogs (`dialogs.rs`), the lists that drop down (`select.rs`), small pieces and icons (`ui.rs`). |
 
 Rune in one paragraph: a view is a plain function `fn(&State, &mut Cx) -> El` that builds an
 element tree (`row()`, `col()`, `el()`, `text()`), keyed for identity; handlers

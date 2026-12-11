@@ -37,6 +37,8 @@ pub enum Route {
     Mix(String),
     /// Tài khoản (`/account`).
     Account,
+    /// Quản trị (`/admin/*`), for admins: one of its sections.
+    Admin(crate::admin::Tab),
 }
 
 /// A page left behind, to come back to, with what the search page was showing.
@@ -121,6 +123,8 @@ pub struct State {
     pub now_playing: crate::now_playing::NowPlaying,
     /// Tài khoản: its forms, the account's parts, its toasts (`account.rs`).
     pub account_page: crate::account::AccountPage,
+    /// Quản trị: what the admin page has fetched and typed (`admin.rs`).
+    pub admin: crate::admin::Admin,
     /// The line of feedback after an action (`views::toast`).
     pub toast: crate::toast::Toasts,
     aurora_for: Option<String>,
@@ -157,6 +161,7 @@ impl Default for State {
             sync: Default::default(),
             now_playing: Default::default(),
             account_page: Default::default(),
+            admin: Default::default(),
             toast: Default::default(),
             aurora_for: None,
             pending: None,
@@ -178,6 +183,7 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.now_playing.setup(waker.clone());
     s.library.setup(waker.clone());
     s.account_page.setup(waker.clone());
+    s.admin.setup(waker.clone());
     s.login.set_waker(waker);
 }
 
@@ -477,6 +483,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= crate::library::poll(s);
     changed |= crate::sync::poll(s, tx);
     changed |= crate::account::poll(s, tx);
+    changed |= crate::admin::poll(s, tx);
     changed |= s.toast.poll(tx);
 
     let api = s.api.clone();

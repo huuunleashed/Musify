@@ -107,6 +107,37 @@ Scripted runs, learnt on the account page:
   approved, signing in to it through the API gives it other devices, and the page deletes it
   at the end. A script that holds a password is deleted when the run ends.
 
+Learnt on the admin page (a page with many parts, forms, dialogs and server data):
+
+- A page that is a set of tabs keeps its routes in the `Route` (`Route::Admin(Tab)`, each tab
+  opened with `State::visit`, so Back walks the tabs as the browser does) and its data in one
+  module. TanStack Query's behaviour is a small type (`admin::Query`: the data, the last error,
+  when it was asked, stale after a change, asked again when a tab opens); every answer comes
+  back through one inbox tagged with the account it was asked for. Whatever the web keeps in
+  component state (typed text, a filter, an open dialog) is one `Forms` struct, dropped when the
+  tab changes.
+- Read the server's answers with `serde_json::Value` helpers that mirror the web's `model.ts`
+  (`text`, `count`, `time`: anything missing is empty, nothing panics) and test them with the same
+  cases as the web's `model.test.ts`. Build bodies with `json!`, or a struct that skips unset
+  fields (`#[serde(skip_serializing_if)]`), where the web leaves a field `undefined`.
+- Dialogs and lists that drop down go in a function the root view calls
+  (`views::admin::overlays`), after the page: a full-window layer (dimmed backdrop, panel with
+  `modal`, moving in by `Transition::offset + scale`, `equalizer.rs` is the pattern) or a glass
+  panel `anchored_fit` under a keyed element. A modal inside a modal works: list the inner one
+  after the outer.
+- The web's `<select>` is the browser's list; there is none here. A field-shaped button opens a
+  glass panel under it (`admin::Pick`, `select.rs`), with the canvas colour laid over the glass:
+  over a dialog the clear glass shows the buttons behind it through the list.
+- Layout: `grid_columns(&[GridTrack::new(0.0, 1.0); n])` with `.gaps(row, column)` is CSS grid
+  (`minmax(0,1fr)`), and its cells stretch like a grid's; `GridTrack::fixed` for a column of a
+  table. A pill is not `self_start()` (that pins it to the top of a centring row). A sideways
+  scroller's child is as wide as the scroller until it sits in a `row()`.
+- Scripts: a key with an id in it (`admin-user-menu-<id>`) takes the id from a placeholder the
+  runner fills; an element made in the run itself is tapped by `x`/`y`. `triple-click` selects
+  a field's text to type over it; a password field does not select (see above).
+  `wait_s` on a tap waits for the element. Every run signs in, and the server allows 15 sign-ins
+  per 15 minutes for everyone testing: plan the runs.
+
 In a separate worktree, seed its `apps/desktop/target/debug` with a copy of the main
 checkout's before the first build, so Rune is not rebuilt (a few minutes); its own target
 folder keeps your builds and your `musify.exe` apart from anyone else's.

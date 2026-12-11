@@ -282,7 +282,11 @@ impl Api {
         self.token.as_ref().map(|t| format!("Bearer {t}"))
     }
 
-    fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<T, ApiError> {
+    pub(crate) fn get<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<T, ApiError> {
         let mut req = self.agent.get(self.url(path));
         for (k, v) in query {
             req = req.query(*k, *v);
@@ -294,7 +298,7 @@ impl Api {
         read(resp)
     }
 
-    fn post<B: Serialize, T: DeserializeOwned>(
+    pub(crate) fn post<B: Serialize, T: DeserializeOwned>(
         &self,
         path: &str,
         body: &B,
@@ -802,7 +806,7 @@ impl Api {
         }
     }
 
-    fn patch<B: Serialize, T: DeserializeOwned>(
+    pub(crate) fn patch<B: Serialize, T: DeserializeOwned>(
         &self,
         path: &str,
         body: &B,
@@ -812,7 +816,7 @@ impl Api {
     }
 
     /// `DELETE`, with a JSON body when the route reads one (`DELETE /me` takes the password).
-    fn delete(
+    pub(crate) fn delete(
         &self,
         path: &str,
         body: Option<&serde_json::Value>,
@@ -982,7 +986,7 @@ fn cookie_pair(header: &str) -> Option<String> {
 }
 
 /// Percent-encodes everything but RFC 3986's unreserved characters.
-fn encode(s: &str) -> String {
+pub(crate) fn encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {

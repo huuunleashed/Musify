@@ -679,7 +679,12 @@ pub fn arrive(s: &mut State) {
         }
         Route::Collection(kind, id) => c.collections.want(&api, &(kind, id), fetch_collection),
         Route::Genre(id) => c.genre_pages.want(&api, &id, fetch_genre),
-        Route::Home | Route::Charts | Route::Library | Route::Mix(_) | Route::Account => {}
+        Route::Home
+        | Route::Charts
+        | Route::Library
+        | Route::Mix(_)
+        | Route::Account
+        | Route::Admin(_) => {}
     }
     want_page_art(s);
 }
@@ -752,7 +757,8 @@ fn want_page_art(s: &mut State) {
         | Route::Library
         | Route::Mix(_)
         | Route::ArtistNamed(_)
-        | Route::Account => {}
+        | Route::Account
+        | Route::Admin(_) => {}
     }
 }
 
@@ -957,7 +963,8 @@ impl State {
             | Route::Charts
             | Route::Library
             | Route::Mix(_)
-            | Route::Account => {}
+            | Route::Account
+            | Route::Admin(_) => {}
         }
     }
 

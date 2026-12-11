@@ -4,6 +4,7 @@
 //! dock floats at the bottom; dialogs go over everything.
 
 mod account;
+mod admin;
 mod artist;
 mod back;
 mod charts;
@@ -69,6 +70,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(dialog) = account::delete_dialog(s) {
         root = root.child(dialog);
     }
+    for layer in admin::overlays(s, (w, h)) {
+        root = root.child(layer);
+    }
     if let Some(toast) = toast::toast(s) {
         root = root.child(toast);
     }
@@ -119,6 +123,7 @@ fn page(s: &State, width: f32) -> El {
         Route::Library => library::library(s, width),
         Route::Mix(id) => mix::mix(s, id, width),
         Route::Account => account::account(s, width),
+        Route::Admin(tab) => admin::admin(s, *tab, width),
     };
     // A page of its own per address, so each opens at the top as the web's `ScrollToTop` does.
     let key = match &s.route {
@@ -132,6 +137,7 @@ fn page(s: &State, width: f32) -> El {
         Route::Library => "page-library".to_owned(),
         Route::Mix(id) => format!("page-mix-{id}"),
         Route::Account => "page-account".to_owned(),
+        Route::Admin(tab) => format!("page-admin-{}", tab.key()),
     };
     col()
         .key(key)
