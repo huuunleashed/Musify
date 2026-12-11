@@ -7,10 +7,12 @@
 mod api;
 mod app;
 mod art;
+mod audio;
 mod aurora;
 mod browse;
 mod catalog;
 mod config;
+mod equalizer;
 mod glass;
 mod library;
 mod lyrics;
