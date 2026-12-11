@@ -262,7 +262,8 @@ fn popover(mark: u32, key: &str, label: &str, close: fn(&mut State), body: El) -
         .modal(true, move |s: &mut State| close(s))
         // The web's popovers appear and go at once; a fading pane would lose its backdrop.
         .transition(Transition::none())
-        .child(col().w_full().padding(12.0).child(body))
+        // `p-2` around a `p-3` body.
+        .child(col().w_full().padding(20.0).child(body))
 }
 
 fn toggle_backdrop(s: &mut State) {
@@ -294,7 +295,7 @@ pub(super) fn backdrop_button(s: &State) -> El {
     let body = open.then(|| {
         popover(
             mark::BACKDROP_MENU,
-            "np-backdrop-menu",
+            "np-effects-menu",
             "Hiệu ứng nền",
             close_backdrop,
             col()
@@ -306,12 +307,12 @@ pub(super) fn backdrop_button(s: &State) -> El {
                         .role("heading")
                         .level(2),
                 )
-                .child(player_backdrop_controls(s, "np", WIDTH - 24.0).mt(12.0)),
+                .child(player_backdrop_controls(s, "np", WIDTH - 40.0).mt(12.0)),
         )
     });
     button(
         t,
-        "np-backdrop",
+        "np-effects",
         "Hiệu ứng nền",
         Sym::Sparkles,
         open,
@@ -331,7 +332,7 @@ pub(super) fn font_button(s: &State) -> El {
             "np-font-menu",
             "Phông chữ lời bài hát",
             close_font,
-            lyric_font_picker(s, "np", WIDTH - 48.0),
+            lyric_font_picker(s, "np", WIDTH - 40.0),
         )
     });
     button(

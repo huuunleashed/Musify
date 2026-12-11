@@ -67,15 +67,18 @@ share it, and signing out (or in as someone else) in one signs the other out too
 | `src/sleep.rs` | The sleep timer and its arithmetic (wheel, labels, clock). |
 | `src/art.rs` | Artwork: fetched on workers, decoded at the size it is drawn. |
 | `src/catalog.rs` | Search, artist, playlist, album and genre data: what is fetched and kept, recent searches, the actions those pages call (`open_artist`, `open_collection`, `open_genre`). |
-| `src/aurora.rs` | The aurora field, drawn on the CPU into a small picture. |
-| `src/glass.rs` | Liquid Glass: the web engine's optics as a shader, run at every glass slot. |
+| `src/aurora.rs` | The aurora field, drawn on the CPU into a small picture: the scheme's strength, still, breathing or flowing. |
+| `src/glass.rs` | Liquid Glass: the web engine's optics as a shader, run at every glass slot, in the listener's clarity, tier (lens, frost, solid) and scheme. |
+| `src/settings.rs`, `src/settings/` | What the listener chose for the look and the feel, in `%APPDATA%\Musify\settings.json`: `scheme.rs` (schemes, tones, accents, the tokens of each), `glass.rs`, `motion.rs`, `wallpaper.rs` (the shipped pictures, the cover, getting a picture ready), `looks.rs`, `lyric_font.rs`, `player_prefs.rs` (volume, mute, shuffle, repeat: `player.json`), `sync.rs` (the settings document and its three-way merge). Pure and tested. |
+| `src/appearance.rs` | Makes the look from the choices, the system and the artwork: resolves the scheme, remakes `s.theme`, lights the aurora (artwork or pinned accent), hands the glass its look, follows the wallpaper. Runs from `app::poll`. |
+| `src/backdrop.rs` | The wallpaper at work: its picture made ready for the window on a worker, the listener's own picture added (`wallpaper.jpg`) and removed, the small pictures the settings page previews with. |
 | `src/session.rs` | The device cookie in Credential Manager. |
 | `src/os/smtc.rs` | System Media Transport Controls: the Windows media overlay and media keys, wired to the player (see "Windows integration and packaging" below). |
-| `src/theme.rs` | Colours, type, springs, from the web app's tokens. |
+| `src/theme.rs` | The tokens a view reads (the scheme's are made in `settings/scheme.rs`), type, springs, the fonts the app carries. |
 | `src/ui.rs` | Shared pieces: icons, buttons, covers, track rows, the heart and "more" buttons. |
 | `src/library/` | The library (favourites, history, playlists, play counts, the timed play log, list views) in the web's shapes, kept in `%APPDATA%\Musify`, and the listener's taste made from it (`taste.rs`). |
 | `src/browse.rs` | Home, mix and charts data: the loads, the home page's parts made from the library, the mix page. |
-| `src/sync.rs` | Keeps the library in step with the account (`/me/sync/library`), with the web's three-way merge. |
+| `src/sync.rs` | Keeps the library and the settings in step with the account (`/me/sync/library`, `/me/sync/settings`), with the web's three-way merge. |
 | `src/account.rs`, `src/account/` | The account page: its forms, the account's picture, name, password and devices, the toasts its actions leave; the checks and formats (`model.rs`), "Thói quen nghe" (`listening.rs`), a picture made ready to send (`avatar.rs`). |
 | `src/views/` | The shell (`mod.rs`), nav capsule, dock, pages, dialogs. One file per surface. |
 
@@ -105,6 +108,28 @@ tint, blur, saturation and brightness `glass.css` gives each. Each
 slot copies the frame, so keep glass to the chrome and a few surfaces at once (not every list
 item), and give every surface on screen its own `mark`. `cargo test` parses and validates the
 shader with naga, so a WGSL mistake fails there, not on screen.
+
+The look glass is drawn in is the listener's (`glass::Look`, handed over by
+`appearance::poll`): the clarity slider (`--lg-clarity`: tint, blur and the backdrop's
+brightness all follow it, `Variant::material`), the tier (lens, frost without the lens,
+or opaque with transparency off) and the scheme (a light scheme has white ink, a lifted
+backdrop and lighter shadows, paper and OLED their own; `glass.css` and `themes.css` side by
+side in `material`). Blurs wider than 3 px take a 5 x 5 grid of taps instead of the 3 x 3 a
+small one does, and no colour split.
+
+### Appearance
+
+The scheme, accent, aurora strength, wallpaper, motion, glass and lyric typeface are the
+listener's (`settings`, kept in `settings.json`, synced as the web's `settings` document).
+`appearance::poll` turns them into the page: `s.theme` is made again from the scheme's tokens
+(`settings::scheme::theme_for`) whenever a choice, the OS's light or dark, or the artwork's
+hue changes, so a view reads `s.theme` and never asks which scheme is on (a view that must
+differ between a dark and a light page asks `t.tone`). The OS's preferences reach `poll`
+through `Appearance::see`, which the view calls each frame (`Cx` knows them, `poll` does not).
+The aurora's lights are the artwork's, or a pinned accent's (`Accent::palette`), and the accent
+takes their hue at the lightness the tone reads on. A wallpaper (`backdrop.rs`) is covered to
+the window's shape and blurred on a worker, shown over the canvas under a scrim, and drifts as
+a repeating `Sequence`.
 
 ### Playback
 
@@ -245,6 +270,13 @@ to the first sound on a track the server has cached: about 0.1 s (stream 2 ms, h
 the device 51 ms, from the debug log), where both builds took about 2.2 s before the IPv4 fix
 above. `measure.ps1 -Play` presses play on the media session, and on a fresh launch nothing
 is queued, so that sample stays at rest.
+
+Settings and appearance (2026-12-11): the release exe is 42,679,296 B (40.7 MiB), 3.1 MB more
+than the 39,586,304 B above. The embedded files are 0.37 MB of fonts (Lora, Nunito, Dancing
+Script, subset to Latin and Vietnamese like the others) and 0.74 MB of wallpapers (four
+pictures and their small versions, as WebP); the rest is code (the settings, the schemes'
+tokens, the page and its controls, the JPEG encoder for the listener's own picture). Memory
+at rest was not measured again.
 
 ## Bumping Rune
 

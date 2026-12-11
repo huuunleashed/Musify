@@ -1004,9 +1004,9 @@ fn panel(s: &State, window_h: f32) -> El {
                 .pr(12.0)
                 .gap(8.0)
                 .center_y()
-                .justify_between()
                 .child(tabs)
-                // The lyric typeface, beside the tabs while the lyrics show.
+                // The lyric typeface, beside the tabs while the lyrics show. The web sets it at
+                // the column's far edge; here that is under the window's caption buttons.
                 .child(match current {
                     Panel::Lyrics => super::backdrop_menu::font_button(s),
                     Panel::Queue => el().key("np-font-none"),

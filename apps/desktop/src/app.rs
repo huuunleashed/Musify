@@ -253,6 +253,7 @@ impl State {
             self.history.remove(0);
         }
         self.account_menu = false;
+        self.appearance.menu = false;
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -280,6 +281,7 @@ impl State {
         }
         self.route = visit.route;
         self.account_menu = false;
+        self.appearance.menu = false;
         catalog::arrive(self);
         true
     }

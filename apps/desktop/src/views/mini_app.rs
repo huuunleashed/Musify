@@ -103,7 +103,7 @@ pub fn mini_app(spec: &Spec, width: f32) -> El {
         .gap(2.4 * u)
         .items_start();
     for i in 0..5 {
-        let cover = cover(&t, spec.accent, hue, i, spec.art[i], tile, 1.2 * u);
+        let cover = cover(spec.accent, hue, i, spec.art[i], tile, 1.2 * u);
         let line = el()
             .w(tile * 0.82)
             .h(1.5 * u)
@@ -153,15 +153,7 @@ pub fn mini_app(spec: &Spec, width: f32) -> El {
                 .px(1.5 * u)
                 .gap(2.0 * u)
                 .center_y()
-                .child(cover(
-                    &t,
-                    spec.accent,
-                    hue,
-                    0,
-                    spec.art[0],
-                    6.4 * u,
-                    1.0 * u,
-                ))
+                .child(cover(spec.accent, hue, 0, spec.art[0], 6.4 * u, 1.0 * u))
                 .child(text_lines)
                 .child(play),
         )
@@ -177,15 +169,7 @@ pub fn mini_app(spec: &Spec, width: f32) -> El {
 /// A cover: the art if there is one, else a stand-in in the accent's neighbourhood of hues
 /// (`.mini-cover`: `linear-gradient(140deg, hsl(h + i·34 60% 60%), hsl(h + i·34 + 48 56% 32%))`,
 /// grey for graphite).
-fn cover(
-    t: &Theme,
-    accent: Accent,
-    hue: f32,
-    i: usize,
-    art: Option<&Pixels>,
-    size: f32,
-    radius: f32,
-) -> El {
+fn cover(accent: Accent, hue: f32, i: usize, art: Option<&Pixels>, size: f32, radius: f32) -> El {
     let frame = el().size(size, size).radius(radius).clip_rounded(radius);
     if let Some(art) = art {
         return frame.child(el().w_full().h_full().pixels_fit(art, SurfaceFit::Fill));
@@ -199,7 +183,6 @@ fn cover(
         let h = hue + i as f32 * 34.0;
         (hsl(h, 0.60, 0.60), hsl(h + 48.0, 0.56, 0.32))
     };
-    let _ = t;
     frame.linear_gradient(140.0 * PI / 180.0, [(0.0, from), (1.0, to)])
 }
 

@@ -24,10 +24,11 @@ mod settings_menu;
 mod sign_in;
 mod toast;
 
-use rune::{Cx, El, KeyEvent, PointerButton, SurfaceFit, Tx, col, el};
+use rune::{Beat, Cx, El, KeyEvent, PointerButton, Sequence, SurfaceFit, Tx, col, el};
 
 use crate::app::{Route, State};
 use crate::glass::{self, Optics, Variant};
+use crate::settings::motion::BackdropMotion;
 
 /// The titlebar band the nav capsule sits in. Rune draws the caption buttons at its height.
 pub const TITLEBAR: f32 = 72.0;
@@ -87,6 +88,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     root
 }
 
+/// `wallpaper-drift 46s ease-in-out infinite alternate`: scale 1 to 1.07 (and `translate: -1.5%
+/// -1%`, which is that scale about the point `centre + shift / (1 - scale)` of the picture).
+const DRIFT: &[Beat] = &[
+    Beat::new(0.0).scale(1.0),
+    Beat::new(46.0).scale(1.07),
+    Beat::new(92.0).scale(1.0),
+];
+const DRIFT_ORIGIN: (f32, f32) = (0.5 + 0.015 / 0.07, 0.5 + 0.01 / 0.07);
+
 /// The field behind everything: the aurora picture stretched over the window, and grain; or
 /// the listener's wallpaper under a scrim of the canvas colour (`AuroraField`).
 fn aurora(s: &State) -> El {
@@ -97,19 +107,31 @@ fn aurora(s: &State) -> El {
     if let Some(id) = s.appearance.backdrop.shown() {
         // A new picture is a new element, so it fades in rather than snapping.
         let dim = s.settings.dim(s.theme.tone);
-        return field
-            .child(
-                el().key(format!("wallpaper-{id}"))
-                    .w_full()
-                    .h_full()
-                    .pixels_fit(&s.appearance.backdrop.pixels, SurfaceFit::Fill)
-                    .transition(rune::Transition::opacity()),
-            )
-            .child(
-                el().key("wallpaper-scrim")
-                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .fill(s.theme.bg.alpha(dim)),
-            );
+        let picture = el()
+            .key(format!("wallpaper-{id}"))
+            .w_full()
+            .h_full()
+            .pixels_fit(&s.appearance.backdrop.pixels, SurfaceFit::Fill)
+            .transition(rune::Transition::opacity());
+        // It drifts too, slowly enough to be felt rather than seen (`wallpaper-drift`: 46 s
+        // each way, scale 1.07 and a shift of 1.5 % and 1 %). One scale about a point to the
+        // lower right of the middle is that scale and shift together. It stops with the
+        // backdrop's motion, while the sheet covers it and while the window is behind.
+        let drifts = s.settings.motion.app_backdrop(s.appearance.reduced) != BackdropMotion::Still
+            && !s.now_playing.open
+            && s.window_active;
+        let picture = if drifts {
+            picture
+                .origin(DRIFT_ORIGIN.0, DRIFT_ORIGIN.1)
+                .sequence(Sequence::new(DRIFT).repeating().fps(5.0))
+        } else {
+            picture
+        };
+        return field.child(picture).child(
+            el().key("wallpaper-scrim")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .fill(s.theme.bg.alpha(dim)),
+        );
     }
     let field = field.child(
         el().w_full()
