@@ -277,8 +277,8 @@ format is `docs/api-contract.md`'s "Listen Together".
   toolchain as `dlltool`/`as` (`WINDRES` overrides its path); without it the build warns and
   ships without the resources. There is deliberately no `RT_MANIFEST` in the `.rc`: the GNU
   toolchain links a default manifest and two would fight; Rune/winit sets PerMonitorV2 DPI
-  awareness at startup. The version in the `.rc` (0.1.0.0) is static — bump it with the
-  package version.
+  awareness at startup. The version is written out in `Cargo.toml`, the `.rc`, the manifest,
+  `installer/musify.iss` and `scripts/package.ps1`: bump all five together.
 
 ### Installer
 
@@ -306,6 +306,8 @@ yet at rest.
 
 | | exe size | private memory at rest |
 | --- | --- | --- |
+| dist from `Musify-Setup-0.2.0.exe` (ed767b6: settings, admin, Conclude, notices, downloads, import, Listen Together, relax mode), not measured at rest | 36,772,352 B (35.1 MiB) | — |
+| installer (`Musify-Setup-0.2.0.exe`, ed767b6) | 14,805,026 B (14.1 MiB) | — |
 | dist from `Musify-Setup-0.1.0.exe` (4a0c74e), installed, 45 s settle, two runs | 31,784,448 B (30.3 MiB) | 174.3 MiB (0.62 % CPU, first launch), then 135.5 MiB |
 | installer (`Musify-Setup-0.1.0.exe`, 4a0c74e) | 12,932,369 B (12.3 MiB) | — |
 | release, artwork cropped and decoded at the window's scale (2026-12-11), 45 s settle, three runs alternating with the next row | 38,792,192 B (37.0 MiB) | 133.9–135.1 MiB (0 % CPU) |

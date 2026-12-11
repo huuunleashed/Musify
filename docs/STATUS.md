@@ -474,8 +474,8 @@ Features:
 6. A WebGL lens so Safari and iOS get refraction on the Now Playing sheet.
 7. Android and desktop shells on `apps/web`.
 8. Both players' half of the stopping songs: move on to the next song when one cannot play.
-   The Windows client's eight missing features are done (2026-12-11, log). A new installer has
-   not been built since 0.1.0.
+   The Windows client's eight missing features are done and shipped in installer 0.2.0
+   (2026-12-11, log).
 
 ## Not verified yet
 
@@ -1399,3 +1399,16 @@ Newest last. One entry per milestone or owner request.
     "Chế độ thư giãn" in the settings popover and closes from "Thoát", the page stays put, and
     the glass in the hole shows the backdrop from the first frame.
   - 684 desktop tests; fmt and clippy clean.
+- 2026-12-11 — **Windows client: installer 0.2.0** (owner: "Build bộ cài", then "Cài đè luôn
+  đi").
+  - The version is now 0.2.0 everywhere it is written: `Cargo.toml`, the `.rc`, the manifest,
+    `musify.iss` and `package.ps1`. The README says to bump all five together.
+  - `scripts/package.ps1` built it from `ed767b6` (the `dist` profile, fat LTO).
+    - Build time: 13 min 9 s, with Rune rebuilt for the new dependencies.
+    - Exe: 36,772,352 B. Installer: 14,805,026 B, sha256 `4A3B64D0…FB9F5`.
+  - Installed silently over the owner's 0.1.0 in `%LOCALAPPDATA%\Programs\Musify`.
+    - Apps & features now reads 0.2.0.
+    - The installed exe matches the build byte for byte.
+    - The Start menu and desktop shortcuts are kept.
+  - It opened signed in against the live server: home with stat cards as glass, and the nav with
+    "Nghe chung" and the bell.
