@@ -18,42 +18,82 @@ const ITEMS: [(Route, &str, Icon, &str); 4] = [
     (Route::Library, "Thư viện", Icon::Library, "nav-library"),
 ];
 
-pub fn nav(s: &State) -> El {
+/// How much of the capsule fits between the back button and the caption buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+    /// The name, then each page's icon and label side by side (the web's `md` and up).
+    Full,
+    /// The same without the name.
+    Unnamed,
+    /// Each page's icon over a small label, without the name: the web's phone capsule.
+    Stacked,
+}
+
+/// The window's titlebar band holds the back button on the left (16 + 44 points) and the
+/// caption buttons on the right (140): a capsule centred in the window must keep 150 points
+/// clear on each side. Widths are the capsule's as drawn (2026-12-11): 810 points signed out
+/// with the name, 44 more for the bell once signed in, 90 fewer without the name.
+pub fn fit(window_w: f32, signed_in: bool) -> Fit {
+    const CLEAR: f32 = 2.0 * 150.0;
+    let bell = if signed_in { 44.0 } else { 0.0 };
+    let full = 810.0 + bell;
+    if window_w >= full + CLEAR {
+        Fit::Full
+    } else if window_w >= full - 90.0 + CLEAR {
+        Fit::Unnamed
+    } else {
+        Fit::Stacked
+    }
+}
+
+pub fn nav(s: &State, window_w: f32) -> El {
     let t = &s.theme;
-    let mut items = row().gap(4.0).center_y();
+    let fit = fit(window_w, s.account.user.is_some());
+    let size = if fit == Fit::Stacked { 20.0 } else { 16.0 };
+    let gap = if fit == Fit::Stacked { 2.0 } else { 4.0 };
+    let mut items = row().gap(gap).center_y();
     for (route, label, which, key) in ITEMS {
         let stays_lit = route == Route::Charts;
-        items = items.child(item(s, route, label, move |c| icon(which, 16.0, c), key));
+        items = items.child(item(
+            s,
+            fit,
+            route,
+            label,
+            move |c| icon(which, size, c),
+            key,
+        ));
         // Between the charts and the library, as the web lists it.
         if stays_lit {
             items = items.child(item(
                 s,
+                fit,
                 Route::Rooms,
                 "Nghe chung",
-                |c| super::rooms::radio_icon(16.0, c),
+                move |c| super::rooms::radio_icon(size, c),
                 "nav-rooms",
             ));
         }
     }
+    let name = (fit == Fit::Full).then(|| {
+        text("Musify")
+            .font(font::brand())
+            .color(t.text)
+            .pl(16.0)
+            .pr(12.0)
+            .a11y_hidden()
+    });
     let mut capsule = glass_panel(mark::NAV, 26.0, Variant::Regular)
         .key("nav")
         .role("navigation")
         .label("Điều hướng chính")
-        .h(52.0)
+        .h(if fit == Fit::Stacked { 60.0 } else { 52.0 })
         .child(
             row()
                 .h_full()
                 .padding(6.0)
-                .gap(4.0)
+                .gap(gap)
                 .center_y()
-                .child(
-                    text("Musify")
-                        .font(font::brand())
-                        .color(t.text)
-                        .pl(16.0)
-                        .pr(12.0)
-                        .a11y_hidden(),
-                )
+                .children(name)
                 .child(items)
                 // The web's bell, between the pages and the account, once signed in.
                 .children(super::notices::bell(s))
@@ -68,6 +108,7 @@ pub fn nav(s: &State) -> El {
 
 fn item(
     s: &State,
+    fit: Fit,
     route: Route,
     label: &'static str,
     glyph: impl Fn(Color) -> El,
@@ -77,18 +118,21 @@ fn item(
     // Pages opened from an item keep it lit (`end: false`): a room's own address too.
     let is_rooms = route == Route::Rooms;
     let on = s.route == route || (is_rooms && matches!(s.route, Route::Room(_)));
-    let mut it = row()
+    let stacked = fit == Fit::Stacked;
+    // Stacked: `flex-col items-center gap-0.5 min-w-[3.625rem] px-1.5 py-2 text-[0.6875rem]`.
+    let it = if stacked {
+        col().min_w(58.0).h(48.0).px(6.0).gap(2.0).center()
+    } else {
+        row().h(40.0).px(16.0).gap(8.0).center_y()
+    };
+    let mut it = it
         .key(key)
         .role("link")
         .label(label)
         .focusable(true)
         .press_on_return()
         .cursor(Cursor::Pointer)
-        .h(40.0)
-        .px(16.0)
-        .gap(8.0)
-        .center_y()
-        .radius(20.0)
+        .radius(if stacked { 24.0 } else { 20.0 })
         .on_press(move |s: &mut State, tx: &mut Tx| s.go(route.clone(), tx));
     if on {
         // One highlight that flies between items, as the web app's `layoutId="nav-active"`.
@@ -98,13 +142,18 @@ fn item(
                 .matched("nav-active")
                 .matched_motion(motion::snappy())
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .radius(20.0)
+                .radius(if stacked { 24.0 } else { 20.0 })
                 .fill(t.press),
         );
     }
+    let label_font = if stacked {
+        rune::TextStyle::new(11.0, 500.0)
+    } else {
+        font::medium()
+    };
     it = it.child(glyph(if on { t.text } else { t.text2 })).child(
         text(label)
-            .font(font::medium())
+            .font(label_font)
             .color(if on { t.text } else { t.text2 }),
     );
     // A dot while in a room, whichever page is open.
@@ -227,4 +276,21 @@ fn account_menu(s: &State) -> El {
                     },
                 )),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Fit, fit};
+
+    #[test]
+    fn the_capsule_gives_way_as_the_window_narrows() {
+        assert_eq!(fit(1280.0, false), Fit::Full);
+        assert_eq!(fit(1280.0, true), Fit::Full);
+        // The bell takes the name's room first.
+        assert_eq!(fit(1120.0, false), Fit::Full);
+        assert_eq!(fit(1120.0, true), Fit::Unnamed);
+        // The smallest window (920) stacks, signed in or not.
+        assert_eq!(fit(920.0, false), Fit::Stacked);
+        assert_eq!(fit(920.0, true), Fit::Stacked);
+    }
 }

@@ -1354,3 +1354,9 @@ Newest last. One entry per milestone or owner request.
   uses: it now reads `apps/server/.env` like the other scripts. Checked here: the lobby on the
   merged build; at 920 wide the nav, now with "Nghe chung", runs into the back button and the
   caption buttons (next).
+- 2026-12-11 — **Windows client: the nav fits a narrow window.** With "Nghe chung", the bell
+  and the settings button the capsule is 810 points signed out (854 signed in), and centred in
+  a window under about 1150 it ran into the back button and the caption buttons (seen at 920,
+  the smallest window). `nav::fit` now drops the name below that, and below about 1060 takes
+  the web's phone capsule: each page's icon over an 11-point label. Snapshots at 920, 1050 and
+  1115 wide, signed out; the thresholds count the bell for a signed-in window (tested).

@@ -59,7 +59,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         } else {
             page(s, w, h)
         })
-        .child(titlebar(s))
+        .child(titlebar(s, w))
         .child(dock::dock(s, w))
         .child(now_playing::now_playing(s, (w, h)))
         // Back as in a browser: the mouse's back button, and (before focus moves on arrows)
@@ -176,14 +176,14 @@ fn aurora(s: &State) -> El {
 
 /// The band at the top: moves the window wherever nothing else takes the press, and holds
 /// the nav capsule, centred as on the web. The caption buttons sit over its right end.
-fn titlebar(s: &State) -> El {
+fn titlebar(s: &State, width: f32) -> El {
     el().key("titlebar")
         .pin(Some(0.0), Some(0.0), Some(0.0), None)
         .h(TITLEBAR)
         .window_drag()
         .center()
         .child(back::back(s))
-        .child(nav::nav(s))
+        .child(nav::nav(s, width))
 }
 
 fn page(s: &State, width: f32, height: f32) -> El {
