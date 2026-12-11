@@ -463,7 +463,7 @@ fn offline(t: &Theme) -> El {
         .child(
             text(
                 "Bạn vẫn đăng nhập trên thiết bị này. Khi có mạng lại, Musify tự kết nối lại tài \
-                 khoản.",
+                 khoản; trong lúc này nhạc đã tải về vẫn phát được.",
             )
             .font(base())
             .color(t.text2)
@@ -818,6 +818,7 @@ fn signed_in(s: &State, width: f32) -> El {
             &[
                 ("Yêu thích", lib.favorites.len()),
                 ("Playlist", lib.playlists.len()),
+                ("Đã tải", s.downloads.count()),
             ],
         ))
         .child(sync_line(s))

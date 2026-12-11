@@ -365,6 +365,8 @@ pub mod mark {
     /// The Now Playing sheet's "Hiệu ứng nền" and lyric typeface popovers.
     pub const BACKDROP_MENU: u32 = 71;
     pub const LYRIC_FONT_MENU: u32 = 72;
+    /// The playlists' "Nhập playlist" panel (marks 90–99 are the downloads' and the import's).
+    pub const IMPORT_PANEL: u32 = 90;
 }
 
 // ---------------------------------------------------------------- the profile

@@ -146,22 +146,45 @@ fn library_section(s: &State, title: &str) -> El {
         .w_full()
         .gap(24.0)
         .child(
-            text("Thư viện được lưu trên thiết bị này.")
-                .font(sm())
-                .color(t.text2)
-                .wrap()
-                .w_full(),
+            text(
+                "Thư viện được lưu trên thiết bị này. Xuất ra tệp để sao lưu hoặc chuyển sang \
+                 thiết bị khác; khi nhập, dữ liệu được gộp vào chứ không ghi đè.",
+            )
+            .font(sm())
+            .color(t.text2)
+            .wrap()
+            .w_full(),
         )
-        .child(pill_button(
-            t,
-            "settings-clear-history",
-            "Xóa lịch sử nghe",
-            Some(Sym::Trash),
-            |s: &mut State, _: &mut Tx| {
-                s.library.clear_history();
-                s.toast.show("Đã xóa lịch sử nghe");
-            },
-        ));
+        .child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .gaps(12.0, 12.0)
+                .child(pill_button(
+                    t,
+                    "settings-export",
+                    "Xuất thư viện",
+                    Some(Sym::Download),
+                    |_: &mut State, tx: &mut Tx| crate::library::transfer::export_to_file(tx),
+                ))
+                .child(pill_button(
+                    t,
+                    "settings-import",
+                    "Nhập thư viện",
+                    Some(Sym::Upload),
+                    |_: &mut State, tx: &mut Tx| crate::library::transfer::import_from_file(tx),
+                ))
+                .child(pill_button(
+                    t,
+                    "settings-clear-history",
+                    "Xóa lịch sử nghe",
+                    Some(Sym::Trash),
+                    |s: &mut State, _: &mut Tx| {
+                        s.library.clear_history();
+                        s.toast.show("Đã xóa lịch sử nghe");
+                    },
+                )),
+        );
     section(s, "settings-library", title, vec![body])
 }
 

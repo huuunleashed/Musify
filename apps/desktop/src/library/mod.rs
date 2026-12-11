@@ -10,7 +10,9 @@ pub mod play_log;
 pub mod sorting;
 pub mod stats;
 pub mod taste;
+pub mod transfer;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
@@ -20,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::api::Track;
 use crate::app::{Route, State};
 use crate::art::Size;
+use crate::downloads::Local;
 use disk::Disk;
 use model::{LibraryData, Saved, Synced};
 use sorting::{Direction, ListView, SortKey};
@@ -32,21 +35,23 @@ const PLAYS_FILE: &str = "plays.json";
 /// `musify.listViews.v1`.
 const VIEWS_FILE: &str = "list-views.json";
 
-/// The library's sections (`TABS` in `LibraryPage.tsx`; "Đã tải" waits for downloads).
+/// The library's sections (`TABS` in `LibraryPage.tsx`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tab {
     Favorites,
     Playlists,
+    Downloads,
     History,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Favorites, Tab::Playlists, Tab::History];
+    pub const ALL: [Tab; 4] = [Tab::Favorites, Tab::Playlists, Tab::Downloads, Tab::History];
 
     pub fn label(self) -> &'static str {
         match self {
             Tab::Favorites => "Yêu thích",
             Tab::Playlists => "Playlist",
+            Tab::Downloads => "Đã tải",
             Tab::History => "Lịch sử",
         }
     }
@@ -55,6 +60,7 @@ impl Tab {
         match self {
             Tab::Favorites => "favorites",
             Tab::Playlists => "playlists",
+            Tab::Downloads => "downloads",
             Tab::History => "history",
         }
     }
@@ -65,6 +71,8 @@ impl Tab {
 pub enum List {
     Favorites,
     Playlist,
+    /// What is kept on this computer (`downloads`), newest first.
+    Downloads,
 }
 
 impl List {
@@ -72,6 +80,7 @@ impl List {
         match self {
             List::Favorites => "favorites",
             List::Playlist => "playlist",
+            List::Downloads => "downloads",
         }
     }
 
@@ -80,12 +89,13 @@ impl List {
         match self {
             List::Favorites => "lib:favorites",
             List::Playlist => "lib:playlist",
+            List::Downloads => "lib:downloads",
         }
     }
 
-    /// Favourites keep the newest first; playlists the oldest first.
+    /// Favourites and downloads keep the newest first; playlists the oldest first.
     fn stored_newest_first(self) -> bool {
-        self == List::Favorites
+        self != List::Playlist
     }
 }
 
@@ -116,10 +126,14 @@ pub struct Page {
     pub new_name: TextEdit,
     /// "Lọc theo tên, nghệ sĩ": one list shows at a time, and leaving it clears it, as on the web.
     pub filter: TextEdit,
+    /// "Đã tải về": only what is kept on this computer.
+    pub only_downloaded: bool,
     /// The open playlist's name, edited in place.
     pub rename: TextEdit,
     /// "Xóa playlist" asked for confirmation.
     pub confirming: bool,
+    /// "Xóa tất cả" on the downloads asked for confirmation.
+    pub confirming_clear: bool,
 }
 
 impl Default for Page {
@@ -129,8 +143,10 @@ impl Default for Page {
             playlist: None,
             new_name: TextEdit::default(),
             filter: TextEdit::default(),
+            only_downloaded: false,
             rename: TextEdit::default(),
             confirming: false,
+            confirming_clear: false,
         }
     }
 }
@@ -155,6 +171,8 @@ pub struct Library {
     pub play_log: play_log::PlayLog,
     pub page: Page,
     pub menu: Option<TrackMenu>,
+    /// The tracks kept on this computer: the "Đã tải" list and the "Đã tải về" filter.
+    pub local: Local,
     views: HashMap<String, ViewChoice>,
     /// Counts changes to what syncs, so `sync.rs` sees them as the web's store subscription does.
     revision: u64,
@@ -227,24 +245,36 @@ impl Library {
             .collect()
     }
 
-    fn tracks_of(&self, list: List) -> &[Saved] {
+    fn tracks_of(&self, list: List) -> Cow<'_, [Saved]> {
         match list {
-            List::Favorites => &self.data.synced.favorites,
-            List::Playlist => self.open_playlist().map_or(&[], |p| p.tracks.as_slice()),
+            List::Favorites => Cow::Borrowed(&self.data.synced.favorites),
+            List::Playlist => {
+                Cow::Borrowed(self.open_playlist().map_or(&[], |p| p.tracks.as_slice()))
+            }
+            List::Downloads => Cow::Owned(self.local.tracks()),
         }
     }
 
-    /// The list as shown: sorted as chosen, then filtered. Playing a row queues exactly this.
+    /// The list as shown: sorted as chosen, narrowed to what is on this computer if asked, then
+    /// filtered by text. Playing a row queues exactly this.
     pub fn shown(&self, list: List) -> Vec<Saved> {
         let choice = self.choice(list);
         let sorted = sorting::sort_tracks(
-            self.tracks_of(list),
+            &self.tracks_of(list),
             &self.stat_map(),
             list.stored_newest_first(),
             choice.sort,
             choice.direction,
         );
-        sorting::filter_tracks(&sorted, &self.page.filter.text)
+        let kept: Vec<Saved> = if self.page.only_downloaded && list != List::Downloads {
+            sorted
+                .into_iter()
+                .filter(|t| self.local.has(&t.id))
+                .collect()
+        } else {
+            sorted
+        };
+        sorting::filter_tracks(&kept, &self.page.filter.text)
     }
 
     /// A list `State::play_from` can play, by key.
@@ -252,6 +282,7 @@ impl Library {
         let saved = match key {
             "lib:favorites" => self.shown(List::Favorites),
             "lib:playlist" => self.shown(List::Playlist),
+            "lib:downloads" => self.shown(List::Downloads),
             "lib:playlist-all" => self.open_playlist()?.tracks.clone(),
             "lib:history" => self
                 .data
@@ -361,6 +392,12 @@ impl Library {
         self.commit();
     }
 
+    /// Merges an exported library into this one (`importData`): nothing already here is lost.
+    pub fn import_data(&mut self, incoming: &LibraryData) {
+        self.data = transfer::merge_libraries(&self.data, incoming);
+        self.commit();
+    }
+
     // ------------------------------------------------------------ the page
 
     pub fn choose(&mut self, list: List, change: impl FnOnce(&mut ViewChoice)) {
@@ -378,7 +415,9 @@ impl Library {
         }
         self.page.tab = tab;
         self.page.playlist = None;
+        self.page.only_downloaded = false;
         self.page.confirming = false;
+        self.page.confirming_clear = false;
     }
 
     pub fn show_playlist(&mut self, id: &str) {
@@ -390,6 +429,7 @@ impl Library {
         self.page.rename = TextEdit::default();
         self.page.rename.replace_text(name);
         self.page.filter = TextEdit::default();
+        self.page.only_downloaded = false;
         self.page.confirming = false;
     }
 
@@ -480,12 +520,14 @@ fn want_art(s: &mut State) {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (
         lib.revision,
+        lib.local.revision(),
         lib.page.tab,
         &lib.page.playlist,
         &lib.page.filter.text,
+        lib.page.only_downloaded,
     )
         .hash(&mut h);
-    for list in [List::Favorites, List::Playlist] {
+    for list in [List::Favorites, List::Playlist, List::Downloads] {
         let c = lib.choice(list);
         (c.view as u8, c.sort, c.direction as u8).hash(&mut h);
     }
@@ -510,6 +552,7 @@ fn want_art(s: &mut State) {
             list_art(lib, List::Playlist, &mut wanted);
         }
         (None, Tab::Favorites) => list_art(lib, List::Favorites, &mut wanted),
+        (None, Tab::Downloads) => list_art(lib, List::Downloads, &mut wanted),
         (None, Tab::Playlists) => {
             for p in &lib.data.synced.playlists {
                 wanted.extend(cover_art(p, Size::Tile));

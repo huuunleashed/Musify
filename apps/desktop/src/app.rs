@@ -119,6 +119,10 @@ pub struct State {
     /// Whether the window is the one in front (`window_focus`).
     pub window_active: bool,
     pub library: crate::library::Library,
+    /// Tracks kept on this computer, and the ones on their way (`downloads.rs`).
+    pub downloads: crate::downloads::Downloads,
+    /// "Nhập playlist" (`importing.rs`).
+    pub importer: crate::importing::Import,
     pub sync: crate::sync::Sync,
     pub now_playing: crate::now_playing::NowPlaying,
     /// Tài khoản: its forms, the account's parts, its toasts (`account.rs`).
@@ -158,6 +162,8 @@ impl Default for State {
             appearance: Default::default(),
             window_active: true,
             library: Default::default(),
+            downloads: Default::default(),
+            importer: Default::default(),
             sync: Default::default(),
             now_playing: Default::default(),
             account_page: Default::default(),
@@ -182,6 +188,8 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.sync.setup(waker.clone());
     s.now_playing.setup(waker.clone());
     s.library.setup(waker.clone());
+    crate::downloads::setup(s, waker.clone());
+    crate::importing::setup(s, waker.clone());
     s.account_page.setup(waker.clone());
     s.admin.setup(waker.clone());
     s.login.set_waker(waker);
@@ -190,6 +198,7 @@ pub fn setup(s: &mut State, waker: Waker) {
 /// After the first frame: sign back in and load what the first page shows.
 pub fn start(s: &mut State) {
     crate::library::start(s);
+    crate::downloads::start(s);
     let api = s.api.clone();
     s.restorer.request(api, |api| {
         let options = api.auth_options();
@@ -319,7 +328,8 @@ impl State {
         if index >= tracks.len() {
             return;
         }
-        if self.needs_sign_in() {
+        // A track kept on this computer plays with no account and no connection.
+        if self.needs_sign_in() && !self.playback.is_local(&tracks[index].id) {
             self.pending = Some((tracks, index));
             self.open_sign_in();
             return;
@@ -483,6 +493,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 
     changed |= s.art.poll();
     changed |= crate::library::poll(s);
+    changed |= crate::downloads::poll(s, tx);
+    changed |= crate::importing::poll(s);
     changed |= crate::sync::poll(s, tx);
     changed |= crate::account::poll(s, tx);
     changed |= crate::admin::poll(s, tx);

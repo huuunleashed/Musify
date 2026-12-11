@@ -1,15 +1,17 @@
 //! Playback's own audio path, so the music can go through the equalizer: the server's M4A read
 //! fragment by fragment (`mp4`), AAC decoded in pure Rust (`aac`), held a few seconds ahead
 //! (`ring`), filtered (`filter`) and played through Rune's `AudioOutput` (`engine`). Rune's
-//! media `Player` decodes and plays inside Rune, where no sample can be reached.
+//! media `Player` decodes and plays inside Rune, where no sample can be reached. A track kept
+//! on this computer (`downloads`) is read from its file (`local`) in place of the server.
 
 pub mod aac;
 pub mod engine;
 pub mod filter;
+pub mod local;
 pub mod mp4;
 pub mod ring;
 
-pub use engine::{Engine, Failure};
+pub use engine::{Engine, Failure, Input};
 pub use filter::Mix;
 
 #[cfg(test)]

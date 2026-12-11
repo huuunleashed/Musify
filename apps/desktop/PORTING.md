@@ -170,6 +170,33 @@ Learnt on the admin page (a page with many parts, forms, dialogs and server data
   `wait_s` on a tap waits for the element. Every run signs in, and the server allows 15 sign-ins
   per 15 minutes for everyone testing: plan the runs.
 
+Learnt on downloads, import and library transfer (work with files, the disk and slow networks):
+
+- Downloads live under `AppDirs::state()` (`%LOCALAPPDATA%\Musify\downloads`); under
+  `RUNE_DIRS_ROOT=<root>` that is `<root>/state/Musify/downloads`, the library is
+  `<root>/data/Musify`. Point `APPDATA`, `LOCALAPPDATA` and `RUNE_DIRS_ROOT` at scratch folders
+  and the installed app's downloads are never touched.
+- Watching a download needs a slow one: a small Node pass-through on another port that throttles
+  `/api/stream/` (and delays `/api/search` for the import's progress), with the run's
+  `MUSIFY_SERVER` pointed at it. The real server is only read. `MUSIFY_SERVER=http://localhost:4999`
+  (a closed port) is how a run goes offline; the client's own log then fills with "network error"
+  lines and a downloaded track plays all the same.
+- A worker that is still going when a scripted run ends leaves its `.part` file: the next launch
+  sweeps it, which is also the check that half-written files are handled.
+- A script answers Windows' Open and Save dialogs with `{"type":"file-dialog","path":"…"}`, a
+  second after the tap that asked. The settings page is taller than 820 pt: run with
+  `--size 1280x2400` to reach its buttons. A row far down a list (a chart's 15th) needs the same.
+- Every headless sign-in adds a device to the account's "Thiết bị đang đăng nhập": use the QA
+  listener and end the extra sessions afterwards. Signing in also brings the account's library and
+  settings (a light scheme, say) into the scratch folder, which shows a page in another scheme
+  for free.
+- A page whose content sits under a `col().gap(24.0)` (the library's) gets the web's margin from
+  that gap: `mt-8` on the web is `.mt(8.0)` there, not 32.
+- The web's `<details>` is a button with a chevron and an `expanded` state; its `font-mono`
+  textarea is `Family::Mono` (Windows' Cascadia Mono or Consolas) in an `auto_grow` field.
+- Never write a Rust file from a Windows Python script without `newline=''`: text mode turns every
+  line ending into CRLF and the files show as changed throughout.
+
 In a separate worktree, seed its `apps/desktop/target/debug` with a copy of the main
 checkout's before the first build, so Rune is not rebuilt (a few minutes); its own target
 folder keeps your builds and your `musify.exe` apart from anyone else's.
