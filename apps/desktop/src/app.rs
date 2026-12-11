@@ -114,6 +114,8 @@ pub struct State {
     /// Whether the system asks for reduced motion, as the last view saw it (`Cx` knows it,
     /// `poll` does not): the aurora stays still then, as the web's does.
     pub motion_reduced: std::cell::Cell<bool>,
+    /// Whether the window is the one in front (`window_focus`).
+    pub window_active: bool,
     pub library: crate::library::Library,
     pub sync: crate::sync::Sync,
     pub now_playing: crate::now_playing::NowPlaying,
@@ -150,6 +152,7 @@ impl Default for State {
             account_menu: false,
             aurora: Aurora::new(theme.bg, resting_aurora()),
             motion_reduced: std::cell::Cell::new(false),
+            window_active: true,
             library: Default::default(),
             sync: Default::default(),
             now_playing: Default::default(),
@@ -405,6 +408,11 @@ impl State {
     }
 }
 
+/// The window came to the front or went behind another (`App::on_focus`).
+pub fn window_focus(s: &mut State, focused: bool, _: &mut Tx) {
+    s.window_active = focused;
+}
+
 /// Runs at the start of a frame: takes what workers finished, moves playback on.
 /// Returns whether anything shown changed; at rest it returns false and nothing is drawn.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
@@ -509,10 +517,18 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         s.aurora_for = None;
     }
     changed |= crate::now_playing::poll(s, now, tx);
-    // The lights breathe unless motion is reduced or the sheet, opaque, covers them.
-    let breathe = !s.motion_reduced.get() && !s.now_playing.open;
-    let (repainted, next) = s.aurora.step(now, AURORA_SHAPE, breathe);
-    changed |= repainted;
+    // The lights breathe while someone can see them: they hold while the window is in the
+    // background or the sheet, opaque, covers them, and rest while motion is reduced.
+    let breath = if s.motion_reduced.get() {
+        crate::aurora::Breath::Rest
+    } else if s.now_playing.open || !s.window_active {
+        crate::aurora::Breath::Hold
+    } else {
+        crate::aurora::Breath::Run
+    };
+    // A new picture wakes the window and is drawn without building the view again: `changed`
+    // here would rebuild the whole page ten times a second while the lights breathe.
+    let (_, next) = s.aurora.step(now, AURORA_SHAPE, breath);
     // The accent takes the field's hue (`--accent-h: var(--aurora-hue)`), fading with it.
     let accent = crate::theme::accent(s.aurora.hue());
     if s.theme.accent != accent {

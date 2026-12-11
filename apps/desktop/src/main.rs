@@ -74,6 +74,7 @@ fn main() {
         .app_id("Musify.Desktop")
         .color_scheme(rune::ColorScheme::Dark)
         .titlebar(rune::Titlebar::new(views::TITLEBAR))
+        .on_focus(app::window_focus)
         .compositor(glass::Glass::default());
     let handle = app.handle();
     let smtc_handle = handle.clone();

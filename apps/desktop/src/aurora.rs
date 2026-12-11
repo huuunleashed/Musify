@@ -8,7 +8,9 @@
 //!
 //! The lights breathe as the web's default backdrop does (`data-backdrop="breathe"`): each
 //! drifts and swells on its own slow cycle. They move a few points a second, so the picture is
-//! painted ten times a second rather than sixty, and not at all while motion is reduced.
+//! painted ten times a second rather than sixty (a step moves no pixel by more than a level).
+//! They hold still where they are while nobody is looking (the window in the background, the
+//! Now Playing sheet over them) and rest while motion is reduced.
 
 use rune::{Color, Easing, Pixels};
 
@@ -17,6 +19,17 @@ const WIDTH: usize = 160;
 const FADE: f64 = 1.4;
 /// Seconds between pictures while the lights breathe.
 pub const BREATH_TICK: f64 = 0.1;
+
+/// What the lights do this frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Breath {
+    /// Drift and swell.
+    Run,
+    /// Stay where they are, and pick up from there when they run again.
+    Hold,
+    /// Stand at their resting places (reduced motion: the web's `animation: none`).
+    Rest,
+}
 /// Grain tile side, pixels.
 pub const GRAIN: usize = 96;
 
@@ -136,8 +149,13 @@ pub struct Aurora {
     hue: f32,
     /// Window size in points the picture was drawn for (its aspect).
     size: (f32, f32),
-    /// When the breathing lights were last painted.
-    breathed: Option<f64>,
+    /// Seconds the lights have breathed: their place in their cycles. It stands still while
+    /// they hold, so they pick up where they stopped rather than jump.
+    clock: f64,
+    /// When the clock last moved on, while they run.
+    ticked: Option<f64>,
+    /// Painted at their resting places.
+    resting: bool,
 }
 
 impl Aurora {
@@ -154,7 +172,9 @@ impl Aurora {
             to_hue: crate::theme::RESTING_HUE,
             hue: crate::theme::RESTING_HUE,
             size: (0.0, 0.0),
-            breathed: None,
+            clock: 0.0,
+            ticked: None,
+            resting: false,
         }
     }
 
@@ -177,18 +197,36 @@ impl Aurora {
 
     /// Steps the fade and the breathing and repaints when anything moved or the window's shape
     /// changed. Returns whether it repainted, and in how many seconds it wants to be stepped
-    /// again (`None` at rest: still, and no fade running).
-    pub fn step(&mut self, now: f64, window: (f32, f32), breathe: bool) -> (bool, Option<f64>) {
+    /// again (`None` when still: no breath and no fade running).
+    pub fn step(&mut self, now: f64, window: (f32, f32), breath: Breath) -> (bool, Option<f64>) {
         let mut dirty = false;
-        if breathe {
-            // A wake can land a hair early; waiting a whole tick more would halve the rate.
-            if self.breathed.is_none_or(|at| now - at >= BREATH_TICK * 0.8) {
-                self.breathed = Some(now);
-                dirty = true;
+        match breath {
+            Breath::Run => {
+                if let Some(at) = self.ticked {
+                    // A wake can land a hair early; waiting a whole tick more would halve the
+                    // rate. A late one moves on by a tick or two at most, never a jump.
+                    if now - at >= BREATH_TICK * 0.8 {
+                        self.clock += (now - at).min(BREATH_TICK * 2.0);
+                        self.ticked = Some(now);
+                        dirty = true;
+                    }
+                } else {
+                    // Starting, or after a hold: the clock moves on from the next tick.
+                    self.ticked = Some(now);
+                }
+                if self.resting {
+                    self.resting = false;
+                    dirty = true;
+                }
             }
-        } else if self.breathed.take().is_some() {
-            // Back to the lights' resting places.
-            dirty = true;
+            Breath::Hold => self.ticked = None,
+            Breath::Rest => {
+                self.ticked = None;
+                if !self.resting {
+                    self.resting = true;
+                    dirty = true;
+                }
+            }
         }
         if let Some(t0) = self.started {
             let k = ((now - t0) / FADE).clamp(0.0, 1.0) as f32;
@@ -222,13 +260,13 @@ impl Aurora {
                 } else {
                     (1280.0, 820.0)
                 },
-                self.breathed,
+                (!self.resting).then_some(self.clock),
             );
             self.pixels.set(w, h, rgba);
         }
         let next = if self.started.is_some() {
             Some(0.0)
-        } else if breathe {
+        } else if breath == Breath::Run {
             Some(BREATH_TICK)
         } else {
             None
@@ -357,13 +395,16 @@ mod tests {
     #[test]
     fn a_fade_runs_for_its_length_and_stops() {
         let mut a = Aurora::new(oklch(0.12, 0.012, 265.0), crate::theme::resting_aurora());
-        assert_eq!(a.step(0.0, (1280.0, 820.0), false), (true, None));
+        assert_eq!(a.step(0.0, (1280.0, 820.0), Breath::Hold), (true, None));
         a.set([oklch(0.6, 0.2, 20.0); 4], 20.0, 1.0);
-        assert_eq!(a.step(1.5, (1280.0, 820.0), false), (true, Some(0.0)));
+        assert_eq!(
+            a.step(1.5, (1280.0, 820.0), Breath::Hold),
+            (true, Some(0.0))
+        );
         // Half way through the hue's sweep, eased: between the two, not at either.
         assert!(a.hue() < 165.0 && a.hue() > 20.0, "{}", a.hue());
-        assert_eq!(a.step(2.5, (1280.0, 820.0), false), (true, None));
-        assert_eq!(a.step(3.0, (1280.0, 820.0), false), (false, None));
+        assert_eq!(a.step(2.5, (1280.0, 820.0), Breath::Hold), (true, None));
+        assert_eq!(a.step(3.0, (1280.0, 820.0), Breath::Hold), (false, None));
         assert_eq!(a.shown, [oklch(0.6, 0.2, 20.0); 4]);
         assert_eq!(a.hue(), 20.0);
     }
@@ -372,13 +413,56 @@ mod tests {
     fn breathing_repaints_ten_times_a_second_and_rests_when_asked() {
         let mut a = Aurora::new(oklch(0.12, 0.012, 265.0), crate::theme::resting_aurora());
         let shape = (1280.0, 820.0);
-        assert_eq!(a.step(10.0, shape, true), (true, Some(BREATH_TICK)));
+        // The first picture, then one each tick.
+        assert_eq!(a.step(10.0, shape, Breath::Run), (true, Some(BREATH_TICK)));
         // Too soon for the next picture, but it still wants stepping.
-        assert_eq!(a.step(10.05, shape, true), (false, Some(BREATH_TICK)));
-        assert_eq!(a.step(10.1, shape, true), (true, Some(BREATH_TICK)));
-        // Motion reduced (or the sheet up): one last picture at rest, then nothing.
-        assert_eq!(a.step(10.2, shape, false), (true, None));
-        assert_eq!(a.step(10.3, shape, false), (false, None));
+        assert_eq!(
+            a.step(10.05, shape, Breath::Run),
+            (false, Some(BREATH_TICK))
+        );
+        assert_eq!(a.step(10.1, shape, Breath::Run), (true, Some(BREATH_TICK)));
+        // Motion reduced: one last picture at rest, then nothing.
+        assert_eq!(a.step(10.2, shape, Breath::Rest), (true, None));
+        assert_eq!(a.step(10.3, shape, Breath::Rest), (false, None));
+    }
+
+    #[test]
+    fn held_lights_stay_put_and_pick_up_where_they_stopped() {
+        let mut a = Aurora::new(oklch(0.12, 0.012, 265.0), crate::theme::resting_aurora());
+        let shape = (1280.0, 820.0);
+        a.step(0.0, shape, Breath::Run);
+        a.step(0.1, shape, Breath::Run);
+        a.step(0.2, shape, Breath::Run);
+        assert!((a.clock - 0.2).abs() < 1e-9);
+        // In the background for half a minute: no pictures, no wakes.
+        assert_eq!(a.step(0.3, shape, Breath::Hold), (false, None));
+        assert_eq!(a.step(30.0, shape, Breath::Hold), (false, None));
+        // Back: the same picture until the next tick, then on from 0.2 s, not from 30.
+        assert_eq!(a.step(30.0, shape, Breath::Run), (false, Some(BREATH_TICK)));
+        assert_eq!(a.step(30.1, shape, Breath::Run), (true, Some(BREATH_TICK)));
+        assert!((a.clock - 0.3).abs() < 1e-9, "{}", a.clock);
+    }
+
+    #[test]
+    fn a_breath_moves_no_pixel_by_more_than_a_level() {
+        let lights = crate::theme::resting_aurora();
+        let canvas = oklch(0.12, 0.012, 265.0);
+        let mut worst = 0u8;
+        let mut t = 0.0;
+        let (_, _, mut last) = paint(canvas, &lights, (1440.0, 900.0), Some(t));
+        while t < 120.0 {
+            t += BREATH_TICK;
+            let (_, _, next) = paint(canvas, &lights, (1440.0, 900.0), Some(t));
+            for (a, b) in last.iter().zip(&next) {
+                worst = worst.max(a.abs_diff(*b));
+            }
+            last = next;
+        }
+        eprintln!("worst step: {worst}");
+        assert!(
+            worst <= 1,
+            "a step of {worst} levels would show as stepping"
+        );
     }
 
     #[test]

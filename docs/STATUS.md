@@ -380,6 +380,10 @@ Features:
 5. Import into an existing playlist; a quality setting; crossfade.
 6. A WebGL lens so Safari and iOS get refraction on the Now Playing sheet.
 7. Android and desktop shells on `apps/web`.
+8. Windows client: an installer from this `main` for the owner (the bar now follows what the
+   device has played, through the client's own playback), then Settings and appearance
+   (pinned accents, glass clarity, the lyric fonts), downloads, and Listen Together. Both
+   players' half of the stopping songs: move on to the next song when one cannot play.
 
 ## Not verified yet
 
@@ -1067,8 +1071,8 @@ Newest last. One entry per milestone or owner request.
     (`{app}\licenses`). Release exe 38.5 MB, 1.25 MB less than with Inter beside the new fonts.
   - **Aurora** (`src/aurora.rs`): the lights drift and swell on the web's `breathe` cycles (the
     same periods, delays and easing), painted ten times a second (each step moves a pixel by
-    under one level), still under Reduce Motion and while the sheet covers the field. Release
-    build at rest on the home page: 0.8 % of one core, 147 MiB private.
+    under one level), still under Reduce Motion and while the sheet covers the field. (The
+    0.8 % of a core at rest first measured here was wrong; see "the aurora's idle cost".)
   - **Colour** (`theme::palette_from_rgba`): the web's `paletteFromPixels` ported (twelve hue
     bins over a 32 × 32 sample, up to four hues 40° apart, neighbours to fill, none for grey
     art). It lights the field and the Now Playing backdrop in place of the quadrant averages,
@@ -1178,3 +1182,14 @@ Newest last. One entry per milestone or owner request.
   `stream::open` already did, so a development build no longer waits 2 s on `::1` for each
   new connection. 213 desktop tests (two new); headless, signed in: a library row played
   next landed right after the playing track in the sheet's queue, and the toast showed.
+- 2026-12-11 — **Windows client: the aurora's idle cost.** After the merges the release build
+  at rest on the home page took 10–11 % of one core, all of it on the UI thread: each breath
+  of the aurora flagged the state as changed, so the whole page was built again ten times a
+  second. A new picture in a `Pixels` already wakes the window and is drawn without a view
+  build, as the sheet's backdrop has always relied on, so the breath no longer flags it
+  (4.7 %). The lights now also hold where they are while the window is behind another one
+  (`App::on_focus`, `aurora::Breath::Hold`) and pick up from there on their own clock rather
+  than jump; Reduce Motion still rests them. A test keeps a 10 Hz step under one level per
+  pixel (5 Hz would step two). Release build, home page: 2.7 % of a core in front, 0.2 %
+  behind a Notepad window, 153 MiB private. Headless with the window blurred, the field
+  stood still from 14 s to 20 s. 215 desktop tests (two new).
