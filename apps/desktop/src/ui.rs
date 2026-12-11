@@ -1,6 +1,9 @@
 //! Shared pieces: vector icons, buttons, artwork, track rows.
 
-use rune::{Color, Cursor, El, LineCap, Shape, SurfaceFit, TextStyle, canvas, col, el, row, text};
+use rune::{
+    Beat, Color, Cursor, Cycle, El, LineCap, Sequence, Shape, Spring, SpringPair, SurfaceFit,
+    TextStyle, Transition, canvas, col, el, row, text,
+};
 
 use crate::api::{ArtistCard, Collection, Track, format_time};
 use crate::app::State;
@@ -173,16 +176,27 @@ pub fn cover(s: &State, url: Option<&str>, size_pt: f32, radius: f32, which: Siz
     }
 }
 
-// ---------------------------------------------------------------- track rows
-
 // ---------------------------------------------------------------- cards & shelves
 
-/// A track as a card on a shelf (`TrackCard` on the web). Pressing it plays the shelf from it.
+/// A track as a card on a shelf (`TrackCard` in `Shelf.tsx`). Pressing it plays the shelf from
+/// it. Under the pointer the cover grows a little and a play button shows at its corner.
 pub fn track_card(s: &State, list_key: &str, list: &[Track], index: usize, width: f32) -> El {
     let t = &s.theme;
     let track = &list[index];
     let current = s.playback.current().is_some_and(|c| c.id == track.id);
     let list_key_owned = list_key.to_owned();
+    // `size-10 bg-ink text-on-ink shadow-lg`, at `bottom-2 right-2`.
+    let play = el()
+        .pin(None, None, Some(8.0), Some(8.0))
+        .size(40.0, 40.0)
+        .radius(20.0)
+        .center()
+        .fill(t.text)
+        .shadow(4.0, 12.0, Color::BLACK.alpha(0.3))
+        .group_opacity(0.0, 1.0)
+        .group_motion(motion::reveal(), motion::reveal())
+        .a11y_hidden()
+        .child(icon(Icon::Play, 16.0, t.on_accent));
     col()
         .key(format!("{list_key}-card-{index}-{}", track.id))
         .role("button")
@@ -192,18 +206,21 @@ pub fn track_card(s: &State, list_key: &str, list: &[Track], index: usize, width
         .cursor(Cursor::Pointer)
         .w(width)
         .gap(8.0)
-        .hover_scale(1.03)
+        .hover_group()
         .press_scale(0.98)
-        .hover_motion(motion::snappy(), motion::snappy())
         .press_motion(motion::snappy(), motion::snappy())
         .on_press(move |s: &mut State| s.play_from(&list_key_owned, index))
-        .child(cover(
-            s,
-            track.thumbnail.as_deref(),
-            width,
-            16.0,
-            Size::Tile,
-        ))
+        .child(
+            el().size(width, width)
+                .child(grows(cover(
+                    s,
+                    track.thumbnail.as_deref(),
+                    width,
+                    16.0,
+                    Size::Tile,
+                )))
+                .child(play),
+        )
         .child(
             text(track.title.clone())
                 .font(font::strong())
@@ -218,44 +235,62 @@ pub fn track_card(s: &State, list_key: &str, list: &[Track], index: usize, width
         )
 }
 
-/// A playlist or album card (`CollectionCard` on the web). Opens its page.
-pub fn collection_card(s: &State, collection: &Collection, width: f32) -> El {
+/// A cover that grows a little while its card is under the pointer
+/// (`group-hover:scale-[1.03]`, 300 ms `ease-out-soft`). The card is the hover group.
+fn grows(cover: El) -> El {
+    cover
+        .group_scale(1.03)
+        .group_motion(motion::grow(), motion::grow())
+}
+
+/// A playlist or album on a shelf or in a grid (`CollectionCard`). Opens its page. Under the
+/// pointer the cover grows and a list mark shows at its corner.
+pub fn collection_card(s: &State, c: &Collection, size: f32, key: String) -> El {
     let t = &s.theme;
-    let kind = collection.kind;
-    let id = collection.id.clone();
+    let (kind, id) = (c.kind, c.id.clone());
+    // `size-9 bg-ink/80 text-on-ink`, at `bottom-2 right-2`.
+    let badge = el()
+        .pin(None, None, Some(8.0), Some(8.0))
+        .size(36.0, 36.0)
+        .radius(18.0)
+        .center()
+        .fill(t.text.alpha(0.8))
+        .group_opacity(0.0, 1.0)
+        .group_motion(motion::reveal(), motion::reveal())
+        .a11y_hidden()
+        .child(icon(Icon::ListMusic, 16.0, t.on_accent));
     col()
-        .key(format!(
-            "collection-{}-{}",
-            collection.kind.path(),
-            collection.id
-        ))
-        .role("button")
-        .label(collection.name.clone())
+        .key(key)
+        .role("link")
+        .label(c.name.clone())
         .focusable(true)
         .press_on_return()
         .cursor(Cursor::Pointer)
-        .w(width)
-        .gap(8.0)
-        .hover_scale(1.03)
+        .w(size)
+        .hover_group()
         .press_scale(0.98)
-        .hover_motion(motion::snappy(), motion::snappy())
         .press_motion(motion::snappy(), motion::snappy())
         .on_press(move |s: &mut State| s.open_collection(kind, id.clone()))
-        .child(cover(
-            s,
-            collection.thumbnail.as_deref(),
-            width,
-            16.0,
-            Size::Tile,
-        ))
         .child(
-            text(collection.name.clone())
-                .font(font::strong())
-                .color(t.text)
-                .truncate(),
+            el().size(size, size)
+                .child(grows(cover(
+                    s,
+                    c.thumbnail.as_deref(),
+                    size,
+                    16.0,
+                    Size::Tile,
+                )))
+                .child(badge),
         )
         .child(
-            text(collection_line(collection))
+            text(c.name.clone())
+                .font(font::medium())
+                .color(t.text)
+                .truncate()
+                .mt(8.0),
+        )
+        .child(
+            text(collection_line(c))
                 .font(font::small())
                 .color(t.text2)
                 .truncate(),
@@ -276,18 +311,22 @@ pub fn artist_chip(s: &State, artist: &ArtistCard, width: f32) -> El {
         .w(width)
         .gap(8.0)
         .items_center()
-        .hover_scale(1.04)
+        .hover_group()
         .press_scale(0.98)
-        .hover_motion(motion::snappy(), motion::snappy())
         .press_motion(motion::snappy(), motion::snappy())
         .on_press(move |s: &mut State| s.open_artist(id.clone()))
-        .child(cover(
-            s,
-            artist.thumbnail.as_deref(),
-            width,
-            width / 2.0,
-            Size::Tile,
-        ))
+        // `group-hover:scale-[1.04]` on the portrait, `duration-300`.
+        .child(
+            cover(
+                s,
+                artist.thumbnail.as_deref(),
+                width,
+                width / 2.0,
+                Size::Tile,
+            )
+            .group_scale(1.04)
+            .group_motion(motion::grow(), motion::grow()),
+        )
         .child(
             text(artist.name.clone())
                 .font(font::strong())
@@ -339,7 +378,7 @@ pub fn shelf(
     let t = &s.theme;
     let mut head_text = col().grow(1.0).shrink().gap(3.0).child(
         text(title.to_owned())
-            .font(font::title())
+            .font(font::display())
             .color(t.text)
             .role("heading")
             .level(2)
@@ -379,9 +418,9 @@ pub fn card_width(window_w: f32) -> f32 {
     }
 }
 
-/// `font-display text-2xl font-bold`: a section's title. Inter stands in for Bricolage.
+/// `font-display text-2xl font-bold`: a section's title.
 pub fn section_font() -> TextStyle {
-    TextStyle::new(24.0, 700.0).tracking(-0.48)
+    font::title()
 }
 
 /// A section's title, as a level-2 heading.
@@ -414,17 +453,58 @@ pub fn wash_button(key: impl Into<String>, label: impl Into<String>, t: &Theme) 
         .child(text(label).font(font::strong()).color(t.text))
 }
 
-/// The three bars a playing row shows in place of its number.
-pub fn playing_bars(t: &Theme) -> El {
-    let bar = |h: f32| el().w(3.0).h(h).radius(1.5).fill(t.accent);
-    row()
+/// `PlayingBars`: three accent bars bouncing while the track plays, held while it pauses.
+pub fn playing_bars(playing: bool, t: &Theme) -> El {
+    const A: &[Beat] = &[
+        Beat::new(0.0).translate(0.0, 12.0),
+        Beat::new(0.9).translate(0.0, 0.0),
+        Beat::new(1.8).translate(0.0, 12.0),
+    ];
+    const B: &[Beat] = &[
+        Beat::new(0.0).translate(0.0, 0.0),
+        Beat::new(0.64).translate(0.0, 12.0),
+        Beat::new(1.28).translate(0.0, 0.0),
+    ];
+    const C: &[Beat] = &[
+        Beat::new(0.0).translate(0.0, 6.0),
+        Beat::new(0.78).translate(0.0, 0.0),
+        Beat::new(1.56).translate(0.0, 12.0),
+        Beat::new(2.34).translate(0.0, 6.0),
+    ];
+    let mut bars = row()
+        .key("bars")
         .h(16.0)
         .gap(2.0)
         .items_end()
-        .a11y_hidden()
-        .child(bar(9.0))
-        .child(bar(15.0))
-        .child(bar(11.0))
+        .clip_rounded(0.0)
+        .a11y_hidden();
+    for (i, (frames, rest)) in [(A, 5.0), (B, 0.0), (C, 8.0)].into_iter().enumerate() {
+        let bar = el()
+            .key(format!("bar-{i}"))
+            .size(3.0, 16.0)
+            .radius(1.0)
+            .fill(t.accent);
+        bars = bars.child(if playing {
+            bar.sequence(Sequence::new(frames).repeating())
+        } else {
+            bar.offset(0.0, rest)
+        });
+    }
+    bars
+}
+
+/// `.track-row`'s entrance (`rise-in 420ms var(--ease-out-soft)`, each row 22 ms after the one
+/// above, the first fifteen): it rises 12 points as it fades in. A row that leaves goes at
+/// once, as on the web, so a filtered or re-sorted list never shows two rows in one place.
+pub fn rise_in(row: El, index: usize) -> El {
+    const RISE: Spring = Spring::new(0.42, 0.0);
+    row.transition(Transition::asymmetric(
+        Transition::offset(0.0, 12.0)
+            .combined(Transition::opacity())
+            .springs(SpringPair::new(RISE, RISE)),
+        Transition::none(),
+    ))
+    .enter_delay(index.min(14) as f32 * 0.022)
 }
 
 /// One track in a list, as the web's `TrackRow`: an optional lead (a rank or a track number),
@@ -464,12 +544,13 @@ pub fn track_row(
     if current {
         button = button.fill(t.hover);
     }
+    button = rise_in(button, index);
     if let Some(n) = lead {
         let mark = if current {
-            playing_bars(t)
+            playing_bars(s.playback.is_playing(), t)
         } else {
             text(n.to_string())
-                .font(TextStyle::new(18.0, 600.0).features("'tnum' 1"))
+                .font(font::display_face(18.0, 600.0).features("'tnum' 1"))
                 .color(t.text3)
                 .group_color(t.text)
         };
@@ -595,7 +676,29 @@ pub fn row_skeletons(count: usize, t: &Theme) -> El {
     for _ in 0..count {
         rows = rows.child(el().w_full().h(64.0).radius(16.0).fill(t.hover));
     }
-    rows
+    pulse(rows)
+}
+
+/// Tailwind's `animate-pulse` on a placeholder: its opacity dips to half and back every two
+/// seconds (`cubic-bezier(0.4, 0, 0.6, 1)`, near enough), every placeholder in step. Under
+/// Reduce Motion it holds still.
+pub fn pulse(placeholder: El) -> El {
+    const STOPS: &[(f32, f32)] = &[
+        (0.0, 1.0),
+        (0.15, 0.9),
+        (0.35, 0.58),
+        (0.5, 0.5),
+        (0.65, 0.58),
+        (0.85, 0.9),
+        (1.0, 1.0),
+    ];
+    placeholder.cycle(Cycle {
+        period: 2.0,
+        phase: 0.0,
+        stops: STOPS,
+        still: 1.0,
+        fps: Cycle::DISPLAY_RATE,
+    })
 }
 
 // ---------------------------------------------------------------- the library on a track

@@ -52,7 +52,7 @@ pub fn home(s: &State, window_w: f32) -> El {
     }
     head = head.child(
         text(title)
-            .font(font::display())
+            .font(font::page_title(window_w))
             .color(t.text)
             .role("heading")
             .level(1)
@@ -136,7 +136,12 @@ pub fn home(s: &State, window_w: f32) -> El {
     {
         let mut strip = row().gap(16.0);
         for album in albums.iter().take(20) {
-            strip = strip.child(collection_card(s, album, card_w(window_w)));
+            strip = strip.child(collection_card(
+                s,
+                album,
+                card_w(window_w),
+                format!("collection-{}-{}", album.kind.path(), album.id),
+            ));
         }
         page = page.child(shelf(
             s,
@@ -266,12 +271,15 @@ pub(crate) fn skeleton_shelf(s: &State, key: &str, window_w: f32) -> El {
                 .fill(t.hover),
         );
     }
-    col()
-        .key(format!("{key}-skeleton"))
-        .w_full()
-        .gap(12.0)
-        .child(el().w(192.0).h(28.0).radius(14.0).fill(t.hover))
-        .child(strip)
+    crate::ui::pulse(
+        col()
+            .key(format!("{key}-skeleton"))
+            .w_full()
+            .gap(12.0)
+            .a11y_hidden()
+            .child(el().w(192.0).h(28.0).radius(14.0).fill(t.hover))
+            .child(strip),
+    )
 }
 
 fn mix_shelf(s: &State, window_w: f32, mixes: &[MixCard]) -> El {
@@ -361,7 +369,7 @@ fn mood_shelf(s: &State, window_w: f32) -> El {
     let t = &s.theme;
     let mut section = col().key("home-moods").w_full().gap(8.0).child(
         text("Tâm trạng hôm nay?")
-            .font(font::title())
+            .font(font::display())
             .color(t.text)
             .role("heading")
             .level(2),
@@ -520,7 +528,7 @@ pub(crate) fn genre_skeleton(s: &State, window_w: f32) -> El {
                 .fill(t.hover),
         );
     }
-    grid
+    crate::ui::pulse(grid.a11y_hidden())
 }
 
 fn trending_shelf(s: &State, window_w: f32, has_seed: bool) -> El {

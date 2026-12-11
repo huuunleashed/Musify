@@ -11,7 +11,7 @@ use crate::app::State;
 use crate::art::Size;
 use crate::lyrics::{self, LyricsState};
 use crate::sleep::{self, Sleep};
-use crate::theme::{aurora_from_rgba, resting_aurora};
+use crate::theme::{palette_from_rgba, resting_aurora};
 
 /// After the listener scrolls the lyrics by hand, leave them alone for this long.
 const MANUAL_SCROLL_GRACE: Duration = Duration::from_secs(4);
@@ -232,9 +232,10 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if cover != np.backdrop.cover
         && let Some(pixels) = s.art.get(cover.as_deref(), Size::Cover)
         && let Some((w, h, rgba)) = pixels.to_rgba()
-        && let Some(colors) = aurora_from_rgba(w, h, &rgba)
     {
-        np.backdrop.set(colors, now);
+        // The `art` layer: the cover's lights, or the resting ones for a grey cover.
+        let lights = palette_from_rgba(w, h, &rgba).map_or_else(resting_aurora, |p| p.lights);
+        np.backdrop.set(lights, now);
         np.backdrop.cover = cover;
     }
     np.backdrop.step(now, s.theme.bg);

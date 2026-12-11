@@ -5,12 +5,18 @@
 //! gradient that soft is smooth at any size, so 160 pixels across is enough, and it costs a
 //! few kilobytes where three blurred layers cost tens of megabytes. A palette change
 //! cross-fades over 1.4 s, as the web app's registered colour properties do.
+//!
+//! The lights breathe as the web's default backdrop does (`data-backdrop="breathe"`): each
+//! drifts and swells on its own slow cycle. They move a few points a second, so the picture is
+//! painted ten times a second rather than sixty, and not at all while motion is reduced.
 
-use rune::{Color, Pixels};
+use rune::{Color, Easing, Pixels};
 
 /// Pixels across the field picture.
 const WIDTH: usize = 160;
 const FADE: f64 = 1.4;
+/// Seconds between pictures while the lights breathe.
+pub const BREATH_TICK: f64 = 0.1;
 /// Grain tile side, pixels.
 pub const GRAIN: usize = 96;
 
@@ -20,6 +26,7 @@ struct Light {
     x: fn(f32, f32) -> f32,
     y: fn(f32, f32) -> f32,
     opacity: f32,
+    cycle: Cycle,
 }
 
 /// `width: 70vmax` with `closest-side`: radius 35vmax. Positions from `.aurora-light:nth-child`.
@@ -29,23 +36,90 @@ const LIGHTS: [Light; 4] = [
         x: |_, _| -18.0 + RADIUS,
         y: |_, _| -28.0 + RADIUS,
         opacity: 0.5,
+        cycle: Cycle {
+            drift: 38.0,
+            swell: 11.0,
+            drift_delay: 0.0,
+            swell_delay: 0.0,
+        },
     },
     Light {
         x: |w, _| w + 22.0 - RADIUS,
         y: |_, _| -34.0 + RADIUS,
         opacity: 0.5,
+        cycle: Cycle {
+            drift: 47.0,
+            swell: 13.0,
+            drift_delay: -20.0,
+            swell_delay: -5.0,
+        },
     },
     Light {
         x: |_, _| 12.0 + RADIUS,
         y: |_, h| h + 40.0 - RADIUS,
         opacity: 0.34,
+        cycle: Cycle {
+            drift: 53.0,
+            swell: 9.0,
+            drift_delay: -41.0,
+            swell_delay: -3.0,
+        },
     },
     Light {
         x: |w, _| w + 8.0 - RADIUS,
         y: |_, h| h + 36.0 - RADIUS,
         opacity: 0.3,
+        cycle: Cycle {
+            drift: 43.0,
+            swell: 15.0,
+            drift_delay: -9.0,
+            swell_delay: -8.0,
+        },
     },
 ];
+
+/// A light's two animations (`--drift`, `--swell` and the `animation-delay` of its
+/// `nth-child`), both `ease-in-out infinite alternate`.
+struct Cycle {
+    drift: f64,
+    swell: f64,
+    drift_delay: f64,
+    swell_delay: f64,
+}
+
+/// `aurora-drift`: `translate` from (-4, -2) to (9, 6) vmax.
+const DRIFT_FROM: (f32, f32) = (-4.0, -2.0);
+const DRIFT_TO: (f32, f32) = (9.0, 6.0);
+/// `aurora-breathe`: `scale` from 0.92 to 1.3.
+const SWELL: (f32, f32) = (0.92, 1.3);
+
+/// Where an `alternate` animation of `period` seconds started `delay` seconds after the clock's
+/// zero stands at `t`: 0 at its `from`, 1 at its `to`, eased in and out.
+fn alternate(t: f64, period: f64, delay: f64) -> f32 {
+    let p = ((t - delay) / period).rem_euclid(2.0);
+    let p = if p > 1.0 { 2.0 - p } else { p };
+    Easing::EASE_IN_OUT.eval(p as f32)
+}
+
+impl Cycle {
+    /// The light's offset in vmax and its scale at `t` seconds; still (no offset, scale 1)
+    /// for `None`, the field at rest.
+    fn at(&self, t: Option<f64>) -> ((f32, f32), f32) {
+        let Some(t) = t else {
+            return ((0.0, 0.0), 1.0);
+        };
+        let d = alternate(t, self.drift, self.drift_delay);
+        let s = alternate(t, self.swell, self.swell_delay);
+        let lerp = |a: f32, b: f32, k: f32| a + (b - a) * k;
+        (
+            (
+                lerp(DRIFT_FROM.0, DRIFT_TO.0, d),
+                lerp(DRIFT_FROM.1, DRIFT_TO.1, d),
+            ),
+            lerp(SWELL.0, SWELL.1, s),
+        )
+    }
+}
 
 pub struct Aurora {
     pub pixels: Pixels,
@@ -55,8 +129,15 @@ pub struct Aurora {
     to: [Color; 4],
     started: Option<f64>,
     shown: [Color; 4],
+    /// The dominant hue, which the accent takes (`--aurora-hue`): it fades with the lights, as
+    /// a number, so it sweeps through the hues between as the web's registered property does.
+    from_hue: f32,
+    to_hue: f32,
+    hue: f32,
     /// Window size in points the picture was drawn for (its aspect).
     size: (f32, f32),
+    /// When the breathing lights were last painted.
+    breathed: Option<f64>,
 }
 
 impl Aurora {
@@ -69,35 +150,59 @@ impl Aurora {
             to: lights,
             started: None,
             shown: lights,
+            from_hue: crate::theme::RESTING_HUE,
+            to_hue: crate::theme::RESTING_HUE,
+            hue: crate::theme::RESTING_HUE,
             size: (0.0, 0.0),
+            breathed: None,
         }
     }
 
-    /// New colours: fades to them from wherever the field is now.
-    pub fn set(&mut self, lights: [Color; 4], now: f64) {
-        if lights == self.to {
+    /// New colours and hue: fades to them from wherever the field is now.
+    pub fn set(&mut self, lights: [Color; 4], hue: f32, now: f64) {
+        if lights == self.to && hue == self.to_hue {
             return;
         }
         self.from = self.shown;
         self.to = lights;
+        self.from_hue = self.hue;
+        self.to_hue = hue;
         self.started = Some(now);
     }
 
-    /// Steps the fade and redraws when the colours or the window's shape changed. Returns
-    /// whether it is still fading (the caller asks for another frame).
-    pub fn step(&mut self, now: f64, window: (f32, f32)) -> bool {
+    /// The hue the field shows now, for the accent.
+    pub fn hue(&self) -> f32 {
+        self.hue
+    }
+
+    /// Steps the fade and the breathing and repaints when anything moved or the window's shape
+    /// changed. Returns whether it repainted, and in how many seconds it wants to be stepped
+    /// again (`None` at rest: still, and no fade running).
+    pub fn step(&mut self, now: f64, window: (f32, f32), breathe: bool) -> (bool, Option<f64>) {
         let mut dirty = false;
+        if breathe {
+            // A wake can land a hair early; waiting a whole tick more would halve the rate.
+            if self.breathed.is_none_or(|at| now - at >= BREATH_TICK * 0.8) {
+                self.breathed = Some(now);
+                dirty = true;
+            }
+        } else if self.breathed.take().is_some() {
+            // Back to the lights' resting places.
+            dirty = true;
+        }
         if let Some(t0) = self.started {
             let k = ((now - t0) / FADE).clamp(0.0, 1.0) as f32;
             let e = ease(k);
             if k >= 1.0 {
                 // Land on the target itself: a mix at 1.0 can round a hair off it.
                 self.shown = self.to;
+                self.hue = self.to_hue;
                 self.started = None;
             } else {
                 for i in 0..4 {
                     self.shown[i] = self.from[i].mix(self.to[i], e);
                 }
+                self.hue = self.from_hue + (self.to_hue - self.from_hue) * e;
             }
             dirty = true;
         }
@@ -107,7 +212,8 @@ impl Aurora {
             self.size = window;
             dirty = true;
         }
-        if dirty || self.pixels.size() == (0, 0) {
+        let repaint = dirty || self.pixels.size() == (0, 0);
+        if repaint {
             let (w, h, rgba) = paint(
                 self.canvas,
                 &self.shown,
@@ -116,10 +222,18 @@ impl Aurora {
                 } else {
                     (1280.0, 820.0)
                 },
+                self.breathed,
             );
             self.pixels.set(w, h, rgba);
         }
-        self.started.is_some()
+        let next = if self.started.is_some() {
+            Some(0.0)
+        } else if breathe {
+            Some(BREATH_TICK)
+        } else {
+            None
+        };
+        (repaint, next)
     }
 }
 
@@ -143,7 +257,13 @@ fn to_srgb(c: f32) -> f32 {
 
 /// The field for a window of `size` points, as RGBA8. Browsers blend gradients in gamma
 /// (sRGB-encoded) space, so this does too, to land on the same colours.
-fn paint(canvas: Color, lights: &[Color; 4], size: (f32, f32)) -> (u32, u32, Vec<u8>) {
+/// `t` places breathing lights where their cycles have them; `None` paints them at rest.
+fn paint(
+    canvas: Color,
+    lights: &[Color; 4],
+    size: (f32, f32),
+    t: Option<f64>,
+) -> (u32, u32, Vec<u8>) {
     let height = ((WIDTH as f32) * size.1 / size.0)
         .round()
         .clamp(16.0, 400.0) as usize;
@@ -151,15 +271,17 @@ fn paint(canvas: Color, lights: &[Color; 4], size: (f32, f32)) -> (u32, u32, Vec
     let (w_vmax, h_vmax) = (size.0 / vmax, size.1 / vmax);
     let enc = |c: Color| [to_srgb(c.r), to_srgb(c.g), to_srgb(c.b)];
     let base = enc(canvas);
-    let lit: Vec<([f32; 3], f32, f32, f32)> = LIGHTS
+    let lit: Vec<([f32; 3], f32, f32, f32, f32)> = LIGHTS
         .iter()
         .zip(lights)
         .map(|(l, c)| {
+            let ((dx, dy), scale) = l.cycle.at(t);
             (
                 enc(*c),
-                (l.x)(w_vmax, h_vmax),
-                (l.y)(w_vmax, h_vmax),
+                (l.x)(w_vmax, h_vmax) + dx,
+                (l.y)(w_vmax, h_vmax) + dy,
                 l.opacity,
+                RADIUS * scale,
             )
         })
         .collect();
@@ -169,9 +291,9 @@ fn paint(canvas: Color, lights: &[Color; 4], size: (f32, f32)) -> (u32, u32, Vec
         for px in 0..WIDTH {
             let x = (px as f32 + 0.5) / WIDTH as f32 * w_vmax;
             let mut out = base;
-            for (c, cx, cy, opacity) in &lit {
+            for (c, cx, cy, opacity, radius) in &lit {
                 let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
-                let a = opacity * (1.0 - d / RADIUS).max(0.0);
+                let a = opacity * (1.0 - d / radius).max(0.0);
                 for k in 0..3 {
                     out[k] = out[k] * (1.0 - a) + c[k] * a;
                 }
@@ -212,6 +334,7 @@ mod tests {
             oklch(0.12, 0.012, 265.0),
             &crate::theme::resting_aurora(),
             (1600.0, 1000.0),
+            None,
         );
         assert_eq!((w, h), (160, 100));
         assert_eq!(px.len(), 160 * 100 * 4);
@@ -220,7 +343,7 @@ mod tests {
     #[test]
     fn the_top_left_is_lit_and_the_middle_is_near_the_canvas() {
         let lights = crate::theme::resting_aurora();
-        let (w, _, px) = paint(oklch(0.12, 0.012, 265.0), &lights, (1600.0, 1000.0));
+        let (w, _, px) = paint(oklch(0.12, 0.012, 265.0), &lights, (1600.0, 1000.0), None);
         let at = |x: usize, y: usize| {
             let i = (y * w as usize + x) * 4;
             px[i] as u32 + px[i + 1] as u32 + px[i + 2] as u32
@@ -234,10 +357,48 @@ mod tests {
     #[test]
     fn a_fade_runs_for_its_length_and_stops() {
         let mut a = Aurora::new(oklch(0.12, 0.012, 265.0), crate::theme::resting_aurora());
-        assert!(!a.step(0.0, (1280.0, 820.0)));
-        a.set([oklch(0.6, 0.2, 20.0); 4], 1.0);
-        assert!(a.step(1.5, (1280.0, 820.0)));
-        assert!(!a.step(2.5, (1280.0, 820.0)));
+        assert_eq!(a.step(0.0, (1280.0, 820.0), false), (true, None));
+        a.set([oklch(0.6, 0.2, 20.0); 4], 20.0, 1.0);
+        assert_eq!(a.step(1.5, (1280.0, 820.0), false), (true, Some(0.0)));
+        // Half way through the hue's sweep, eased: between the two, not at either.
+        assert!(a.hue() < 165.0 && a.hue() > 20.0, "{}", a.hue());
+        assert_eq!(a.step(2.5, (1280.0, 820.0), false), (true, None));
+        assert_eq!(a.step(3.0, (1280.0, 820.0), false), (false, None));
         assert_eq!(a.shown, [oklch(0.6, 0.2, 20.0); 4]);
+        assert_eq!(a.hue(), 20.0);
+    }
+
+    #[test]
+    fn breathing_repaints_ten_times_a_second_and_rests_when_asked() {
+        let mut a = Aurora::new(oklch(0.12, 0.012, 265.0), crate::theme::resting_aurora());
+        let shape = (1280.0, 820.0);
+        assert_eq!(a.step(10.0, shape, true), (true, Some(BREATH_TICK)));
+        // Too soon for the next picture, but it still wants stepping.
+        assert_eq!(a.step(10.05, shape, true), (false, Some(BREATH_TICK)));
+        assert_eq!(a.step(10.1, shape, true), (true, Some(BREATH_TICK)));
+        // Motion reduced (or the sheet up): one last picture at rest, then nothing.
+        assert_eq!(a.step(10.2, shape, false), (true, None));
+        assert_eq!(a.step(10.3, shape, false), (false, None));
+    }
+
+    #[test]
+    fn the_lights_follow_the_webs_cycles() {
+        let first = &LIGHTS[0].cycle;
+        // At rest: in place, at full size.
+        assert_eq!(first.at(None), ((0.0, 0.0), 1.0));
+        // At the start of its cycle the drift is at `from`; one period later at `to`; two
+        // periods later back at `from` (alternate).
+        let ((x0, y0), s0) = first.at(Some(0.0));
+        assert!((x0 - DRIFT_FROM.0).abs() < 1e-4 && (y0 - DRIFT_FROM.1).abs() < 1e-4);
+        assert!((s0 - SWELL.0).abs() < 1e-4);
+        let ((x1, y1), _) = first.at(Some(38.0));
+        assert!((x1 - DRIFT_TO.0).abs() < 1e-3 && (y1 - DRIFT_TO.1).abs() < 1e-3);
+        let ((x2, _), _) = first.at(Some(76.0));
+        assert!((x2 - DRIFT_FROM.0).abs() < 1e-3);
+        // The swell peaks at its own period (11 s), on its own clock.
+        let (_, s1) = first.at(Some(11.0));
+        assert!((s1 - SWELL.1).abs() < 1e-3, "{s1}");
+        // A negative delay starts a light part-way through its cycle.
+        assert_ne!(LIGHTS[1].cycle.at(Some(0.0)), LIGHTS[0].cycle.at(Some(0.0)));
     }
 }

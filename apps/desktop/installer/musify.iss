@@ -48,6 +48,8 @@ Name: "desktopicon"; Description: "Tạo phím tắt trên màn hình nền"; Gr
 
 [Files]
 Source: "{#ExePath}"; DestDir: "{app}"; Flags: ignoreversion
+; The fonts built into the exe are under the SIL Open Font License, which travels with them.
+Source: "..\assets\fonts\OFL-*.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

@@ -8,7 +8,7 @@ use rune::{
 };
 
 use super::artist::{artist_chip, chip_width};
-use super::collection::{collection_card, side_scroller};
+use super::collection::side_scroller;
 use super::{PAGE_PAD, glass_panel};
 use crate::api::{ArtistCard, Collection, GenreChip, Track};
 use crate::app::{Load, State};
@@ -16,7 +16,8 @@ use crate::catalog::{Filter, Shown, columns};
 use crate::glass::{Variant, mark};
 use crate::theme::{font, motion};
 use crate::ui::{
-    Icon, empty_state, error_notice, icon, row_skeletons, section_title, track_row, wash_button,
+    Icon, collection_card, empty_state, error_notice, icon, row_skeletons, section_title,
+    track_row, wash_button,
 };
 
 /// Where the field holds while the page scrolls (`md:top-20`).

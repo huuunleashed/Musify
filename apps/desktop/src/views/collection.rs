@@ -6,17 +6,17 @@
 use rune::{Cursor, El, TextStyle, col, el, row, text};
 
 use super::{PAGE_PAD, glass_panel_with};
-use crate::api::{Collection, CollectionKind, CollectionPage, Track};
+use crate::api::{CollectionKind, CollectionPage, Track};
 use crate::app::State;
 use crate::art::Size;
-use crate::catalog::{collection_eyebrow, collection_line, kind_label, total_length};
+use crate::catalog::{collection_eyebrow, kind_label, total_length};
 use crate::glass::{Optics, Variant, mark};
 use crate::theme::{Theme, font, motion};
-use crate::ui::{Icon, cover, error_notice, icon, row_skeletons, track_row};
+use crate::ui::{Icon, collection_card, cover, error_notice, icon, row_skeletons, track_row};
 
 /// `font-display text-2xl sm:text-3xl font-bold`: a shelf's title.
 fn shelf_font() -> TextStyle {
-    TextStyle::new(30.0, 700.0).tracking(-0.6)
+    font::display()
 }
 
 /// `text-sm font-semibold uppercase tracking-wide`: what kind of page this is.
@@ -37,51 +37,6 @@ pub(super) fn shelf_card_width(window_w: f32) -> f32 {
     } else {
         144.0
     }
-}
-
-/// A playlist or album on a shelf or in a grid (`CollectionCard`). Opens its page.
-pub(super) fn collection_card(s: &State, c: &Collection, size: f32, key: String) -> El {
-    let t = &s.theme;
-    let (kind, id) = (c.kind, c.id.clone());
-    let badge = el()
-        .pin(None, None, Some(8.0), Some(8.0))
-        .size(36.0, 36.0)
-        .radius(18.0)
-        .center()
-        .fill(t.text.alpha(0.8))
-        .group_opacity(0.0, 1.0)
-        .a11y_hidden()
-        .child(icon(Icon::ListMusic, 16.0, t.on_accent));
-    col()
-        .key(key)
-        .role("link")
-        .label(c.name.clone())
-        .focusable(true)
-        .press_on_return()
-        .cursor(Cursor::Pointer)
-        .w(size)
-        .hover_group()
-        .press_scale(0.98)
-        .press_motion(motion::snappy(), motion::snappy())
-        .on_press(move |s: &mut State| s.open_collection(kind, id.clone()))
-        .child(
-            el().size(size, size)
-                .child(cover(s, c.thumbnail.as_deref(), size, 16.0, Size::Tile).group_scale(1.03))
-                .child(badge),
-        )
-        .child(
-            text(c.name.clone())
-                .font(font::medium())
-                .color(t.text)
-                .truncate()
-                .mt(8.0),
-        )
-        .child(
-            text(collection_line(c))
-                .font(font::small())
-                .color(t.text2)
-                .truncate(),
-        )
 }
 
 /// A titled row that scrolls sideways (`Shelf`). It runs to the window's edges, so cards
@@ -233,7 +188,8 @@ fn loading(t: &Theme, window_w: f32) -> El {
         .key("collection-loading")
         .w_full()
         .a11y_hidden()
-        .child(
+        // The rows pulse on their own (`row_skeletons`); one pulse inside another would dip twice.
+        .child(crate::ui::pulse(
             row()
                 .w_full()
                 .gap(if window_w >= 1024.0 { 40.0 } else { 24.0 })
@@ -247,7 +203,7 @@ fn loading(t: &Theme, window_w: f32) -> El {
                         .child(bar(el().w_frac(0.75), 48.0))
                         .child(bar(el().w(160.0), 20.0)),
                 ),
-        )
+        ))
         .child(col().w_full().mt(40.0).child(row_skeletons(8, t)))
 }
 
@@ -427,7 +383,7 @@ pub fn genre(s: &State, id: &str, window_w: f32) -> El {
                 .child(eyebrow("Khám phá", t))
                 .child(
                     text(page.name.clone())
-                        .font(TextStyle::new(48.0, 700.0).tracking(-0.96))
+                        .font(font::display_face(48.0, 700.0))
                         .color(t.text)
                         .wrap()
                         .mt(4.0)

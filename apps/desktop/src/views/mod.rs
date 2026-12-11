@@ -30,6 +30,7 @@ pub const PAGE_PAD: f32 = 40.0;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let (w, h) = cx.window_size();
+    s.motion_reduced.set(cx.is_reduced_motion());
     let mut root = el()
         .key("root")
         .w_full()

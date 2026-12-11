@@ -53,7 +53,7 @@ pub fn charts(s: &State, window_w: f32) -> El {
                 )
                 .child(
                     text(title)
-                        .font(font::display())
+                        .font(font::page_title(window_w))
                         .color(t.text)
                         .role("heading")
                         .level(1)
@@ -195,7 +195,7 @@ fn main_chart(s: &State, window_w: f32) -> El {
                         .fill(t.hover),
                 );
             }
-            rows
+            crate::ui::pulse(rows.a11y_hidden())
         }
     }
 }
@@ -279,14 +279,14 @@ fn lead_track(s: &State, track: &crate::api::Track, window_w: f32) -> El {
                 .gap(10.0)
                 .child(
                     text("1")
-                        .font(font::display())
+                        .font(font::display_face(72.0, 800.0).lh(72.0))
                         .color(t.accent)
                         .role("heading")
                         .level(2),
                 )
                 .child(
                     text(track.title.clone())
-                        .font(font::display())
+                        .font(font::display_face(48.0, 700.0).lh(50.4))
                         .color(t.text)
                         .role("heading")
                         .level(2)
@@ -294,7 +294,7 @@ fn lead_track(s: &State, track: &crate::api::Track, window_w: f32) -> El {
                 )
                 .child(
                     text(track.artist.clone())
-                        .font(font::brand())
+                        .font(rune::TextStyle::new(18.0, 400.0))
                         .color(t.text2)
                         .truncate(),
                 )
@@ -441,7 +441,7 @@ fn by_country(s: &State, window_w: f32) -> El {
                     .child(text("YouTube Music").font(font::body()).color(t.text2))
                     .child(
                         text("Theo quốc gia")
-                            .font(font::display())
+                            .font(font::display_face(36.0, 700.0))
                             .color(t.text)
                             .role("heading")
                             .level(2),
@@ -486,7 +486,7 @@ fn by_country(s: &State, window_w: f32) -> El {
                         .gap(8.0)
                         .child(
                             text("Nghệ sĩ hàng đầu")
-                                .font(font::title())
+                                .font(font::display())
                                 .color(t.text)
                                 .role("heading")
                                 .level(3),
@@ -511,7 +511,7 @@ fn by_country(s: &State, window_w: f32) -> El {
                         .gap(10.0)
                         .child(
                             text("Top bài hát")
-                                .font(font::title())
+                                .font(font::display())
                                 .color(t.text)
                                 .role("heading")
                                 .level(3),
@@ -522,7 +522,12 @@ fn by_country(s: &State, window_w: f32) -> El {
             if !data.playlists.is_empty() {
                 let mut strip = row().gap(16.0);
                 for playlist in &data.playlists {
-                    strip = strip.child(collection_card(s, playlist, card_w));
+                    strip = strip.child(collection_card(
+                        s,
+                        playlist,
+                        card_w,
+                        format!("collection-{}-{}", playlist.kind.path(), playlist.id),
+                    ));
                 }
                 out = out.child(shelf(
                     s,

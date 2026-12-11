@@ -46,6 +46,11 @@ no sound and Rune's player time does not run there; play audio in a real window
 (`--window-script`). `RUNE_VIDEO_LOG=1` prints the media player's phases. Debug builds print
 `musify: player …` lines on every state change and every 3 s of playback.
 
+To keep a test run off the installed app's library, point `APPDATA` and `LOCALAPPDATA` at a
+scratch folder. The session is not in those: Credential Manager keeps one device cookie per
+server address for every copy of the app, so two test runs against the same local server
+share it, and signing out (or in as someone else) in one signs the other out too.
+
 ## How it is built
 
 | File | What it is |

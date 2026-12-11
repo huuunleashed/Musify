@@ -137,11 +137,7 @@ fn header(s: &State, a: &ArtistProfile, window_w: f32) -> El {
         )
         .child(
             text(a.name.clone())
-                .font(
-                    TextStyle::new(name_size, 800.0)
-                        .lh(name_size * 0.95)
-                        .tracking(name_size * -0.02),
-                )
+                .font(font::display_face(name_size, 800.0).lh(name_size * 0.95))
                 .color(t.text)
                 .wrap()
                 .mt(4.0)

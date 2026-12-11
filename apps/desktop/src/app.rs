@@ -11,7 +11,7 @@ use crate::aurora::Aurora;
 use crate::browse::Browse;
 use crate::catalog::{self, Catalog, SearchAt};
 use crate::player::Playback;
-use crate::theme::{Theme, aurora_from_rgba, resting_aurora, theme};
+use crate::theme::{RESTING_HUE, Theme, palette_from_rgba, resting_aurora, theme};
 use crate::{config, session};
 
 /// The pages that are built: the web app's nav destinations, and pages opened from them.
@@ -106,6 +106,9 @@ pub struct State {
     /// The account popover under the nav capsule.
     pub account_menu: bool,
     pub aurora: Aurora,
+    /// Whether the system asks for reduced motion, as the last view saw it (`Cx` knows it,
+    /// `poll` does not): the aurora stays still then, as the web's does.
+    pub motion_reduced: std::cell::Cell<bool>,
     pub library: crate::library::Library,
     pub sync: crate::sync::Sync,
     pub now_playing: crate::now_playing::NowPlaying,
@@ -137,6 +140,7 @@ impl Default for State {
             sign_in: None,
             account_menu: false,
             aurora: Aurora::new(theme.bg, resting_aurora()),
+            motion_reduced: std::cell::Cell::new(false),
             library: Default::default(),
             sync: Default::default(),
             now_playing: Default::default(),
@@ -473,18 +477,31 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         && cover != s.aurora_for
         && let Some(pixels) = s.art.get(cover.as_deref(), Size::Cover)
         && let Some((w, h, rgba)) = pixels.to_rgba()
-        && let Some(lights) = aurora_from_rgba(w, h, &rgba)
     {
-        s.aurora.set(lights, now);
+        // A grey cover lights nothing of its own: the field rests, as the web's does.
+        match palette_from_rgba(w, h, &rgba) {
+            Some(p) => s.aurora.set(p.lights, p.hue, now),
+            None => s.aurora.set(resting_aurora(), RESTING_HUE, now),
+        }
         s.aurora_for = cover;
     } else if cover.is_none() && s.aurora_for.is_some() {
-        s.aurora.set(resting_aurora(), now);
+        s.aurora.set(resting_aurora(), RESTING_HUE, now);
         s.aurora_for = None;
     }
     changed |= crate::now_playing::poll(s, now, tx);
-    if s.aurora.step(now, AURORA_SHAPE) {
-        tx.wake_after(Duration::ZERO);
+    // The lights breathe unless motion is reduced or the sheet, opaque, covers them.
+    let breathe = !s.motion_reduced.get() && !s.now_playing.open;
+    let (repainted, next) = s.aurora.step(now, AURORA_SHAPE, breathe);
+    changed |= repainted;
+    // The accent takes the field's hue (`--accent-h: var(--aurora-hue)`), fading with it.
+    let accent = crate::theme::accent(s.aurora.hue());
+    if s.theme.accent != accent {
+        s.theme.accent = accent;
+        crate::glass::set_accent(accent);
         changed = true;
+    }
+    if let Some(after) = next {
+        tx.wake_after(Duration::from_secs_f64(after));
     }
 
     changed

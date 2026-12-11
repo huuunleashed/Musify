@@ -77,6 +77,26 @@ pub enum Variant {
     Sunken,
 }
 
+/// The accent the tinted variant is (`--accent`), which follows the artwork. The compositor
+/// fills a pane's slot away from the state, so the poll that moves the accent hands it here;
+/// `None` until then, the resting accent.
+static ACCENT: std::sync::Mutex<Option<rune::Color>> = std::sync::Mutex::new(None);
+
+/// Tints the tinted panes with `accent` from the next frame drawn.
+pub fn set_accent(accent: rune::Color) {
+    if let Ok(mut a) = ACCENT.lock() {
+        *a = Some(accent);
+    }
+}
+
+fn accent() -> rune::Color {
+    ACCENT
+        .lock()
+        .ok()
+        .and_then(|a| *a)
+        .unwrap_or_else(|| crate::theme::theme().accent)
+}
+
 /// What `glass.css` gives a variant: the tint over the filtered backdrop and the filter chain.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Material {
@@ -134,7 +154,7 @@ impl Variant {
                 ..base
             },
             Variant::Tinted => {
-                let [r, g, b] = encode(crate::theme::theme().accent);
+                let [r, g, b] = encode(accent());
                 Material {
                     tint: [r, g, b, 0.84 - 0.4 * CLARITY],
                     frost: 9.0 - 8.0 * CLARITY,

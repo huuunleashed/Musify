@@ -179,7 +179,7 @@ fn controls(s: &State, track: &Track, window_w: f32) -> El {
                 .child(
                     text(track.title.clone())
                         .key("np-title")
-                        .font(TextStyle::new(36.0, 700.0).lh(45.0))
+                        .font(font::display_face(36.0, 700.0).lh(45.0))
                         .color(t.text)
                         .wrap()
                         .max_lines(3)
@@ -586,7 +586,7 @@ fn sleep_popover(s: &State) -> El {
                 .padding(8.0)
                 .child(
                     text("Hẹn giờ tắt")
-                        .font(TextStyle::new(18.0, 700.0).lh(28.0))
+                        .font(font::display_face(18.0, 700.0).lh(28.0))
                         .color(t.text)
                         .role("heading")
                         .level(2)
@@ -848,9 +848,9 @@ fn wheel(s: &State) -> El {
                 .child(
                     text(sleep::minutes_label(*value))
                         .font(if distance == 0 {
-                            TextStyle::new(21.6, 700.0).features("'tnum' 1")
+                            font::display_face(21.6, 700.0).features("'tnum' 1")
                         } else {
-                            TextStyle::new(17.6, 500.0).features("'tnum' 1")
+                            font::display_face(17.6, 500.0).features("'tnum' 1")
                         })
                         .color(t.text),
                 ),
@@ -906,7 +906,11 @@ fn countdown(fraction: f32, label: String, caption: String, t: &Theme) -> El {
                 .gap(2.0)
                 .child(
                     text(label)
-                        .font(TextStyle::new(30.0, 700.0).lh(36.0).features("'tnum' 1"))
+                        .font(
+                            font::display_face(30.0, 700.0)
+                                .lh(36.0)
+                                .features("'tnum' 1"),
+                        )
                         .color(t.text),
                 )
                 .child(text(caption).font(font::small()).color(t.text2)),
@@ -1080,7 +1084,7 @@ fn lyrics(s: &State, window_h: f32) -> El {
                 list = list.child(
                     it.child(
                         text(words)
-                            .font(TextStyle::new(30.0, 700.0).lh(41.25))
+                            .font(font::display_face(30.0, 700.0).lh(41.25))
                             .color(if on { t.text } else { t.text3 })
                             .group_color(if on { t.text } else { t.text2 })
                             .wrap()
@@ -1231,47 +1235,7 @@ fn now_row(s: &State, track: &Track) -> El {
         .radius(12.0)
         .fill(t.hover)
         .child(track_text(s, track, t.accent, 600.0))
-        .child(playing_bars(s.playback.is_playing(), t))
-}
-
-/// `PlayingBars`: three accent bars bouncing while the track plays, held while it pauses.
-fn playing_bars(playing: bool, t: &Theme) -> El {
-    const A: &[Beat] = &[
-        Beat::new(0.0).translate(0.0, 12.0),
-        Beat::new(0.9).translate(0.0, 0.0),
-        Beat::new(1.8).translate(0.0, 12.0),
-    ];
-    const B: &[Beat] = &[
-        Beat::new(0.0).translate(0.0, 0.0),
-        Beat::new(0.64).translate(0.0, 12.0),
-        Beat::new(1.28).translate(0.0, 0.0),
-    ];
-    const C: &[Beat] = &[
-        Beat::new(0.0).translate(0.0, 6.0),
-        Beat::new(0.78).translate(0.0, 0.0),
-        Beat::new(1.56).translate(0.0, 12.0),
-        Beat::new(2.34).translate(0.0, 6.0),
-    ];
-    let mut bars = row()
-        .key("np-bars")
-        .h(16.0)
-        .gap(2.0)
-        .items_end()
-        .clip_rounded(0.0)
-        .a11y_hidden();
-    for (i, (frames, rest)) in [(A, 5.0), (B, 0.0), (C, 8.0)].into_iter().enumerate() {
-        let bar = el()
-            .key(format!("np-bar-{i}"))
-            .size(3.0, 16.0)
-            .radius(1.0)
-            .fill(t.accent);
-        bars = bars.child(if playing {
-            bar.sequence(Sequence::new(frames).repeating())
-        } else {
-            bar.offset(0.0, rest)
-        });
-    }
-    bars
+        .child(crate::ui::playing_bars(s.playback.is_playing(), t))
 }
 
 fn up_next(s: &State) -> El {

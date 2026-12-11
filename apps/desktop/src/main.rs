@@ -53,6 +53,9 @@ fn main() {
         setup: Some(app::setup),
         poll: Some(app::poll),
         on_key: Some(views::on_key),
+        // The web's fonts in place of Rune's Inter (`theme::FONTS`).
+        fonts: theme::FONTS,
+        families: theme::FAMILIES,
         ..AppSpec::new("Musify", (1280.0, 820.0), app::State::default, views::view)
     };
     // The app draws its own titlebar: the nav capsule sits in it, over the aurora, and Rune

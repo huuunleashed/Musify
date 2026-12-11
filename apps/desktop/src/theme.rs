@@ -37,8 +37,8 @@ pub fn theme() -> Theme {
         hover: oklcha(1.0, 0.0, 0.0, 0.06),
         press: oklcha(1.0, 0.0, 0.0, 0.12),
         field: oklcha(1.0, 0.0, 0.0, 0.06),
-        // hsl(165 82% 76%), the web app's accent before any artwork has played.
-        accent: oklch(0.86, 0.11, 172.0),
+        // The web app's accent before any artwork has played; it follows the artwork after.
+        accent: accent(RESTING_HUE),
         on_accent: oklch(0.16, 0.01, 265.0),
         warn: oklch(0.86, 0.14, 85.0),
         danger: oklch(0.80, 0.13, 20.0),
@@ -46,22 +46,54 @@ pub fn theme() -> Theme {
     }
 }
 
-/// Type scale, in the web app's sizes (Tailwind's rem steps at 16 px). Inter (bundled by
-/// Rune) has every Vietnamese glyph.
+/// The fonts the app carries, the web's own (`--font-sans`, `--font-display` in `tokens.css`):
+/// Be Vietnam Pro for text, Bricolage Grotesque (variable: weight, width, optical size) for
+/// display. Subset to Latin and Vietnamese; other scripts fall back to the system's fonts.
+/// Both are under the SIL Open Font License (`assets/fonts/OFL-*.txt`).
+pub const FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/BeVietnamPro-Regular.ttf"),
+    include_bytes!("../assets/fonts/BeVietnamPro-Medium.ttf"),
+    include_bytes!("../assets/fonts/BeVietnamPro-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/BeVietnamPro-Bold.ttf"),
+    include_bytes!("../assets/fonts/BricolageGrotesque.ttf"),
+];
+/// The sans family (every `TextStyle` that names none) and the mono one, for `AppSpec`.
+pub const FAMILIES: (&str, &str) = ("Be Vietnam Pro", "ui-monospace");
+
+/// Type scale, in the web app's sizes (Tailwind's rem steps at 16 px).
 pub mod font {
+    use rune::Family;
+
     use super::TextStyle;
 
-    /// Page titles (`text-3xl font-bold`).
+    const DISPLAY: Family = Family::Named("Bricolage Grotesque");
+
+    /// The web's `font-display`: Bricolage Grotesque at 84 % width (`font-stretch: 84%`),
+    /// tracked in by 2 % of its size (`letter-spacing: -0.02em`).
+    pub fn display_face(size: f32, weight: f32) -> TextStyle {
+        TextStyle::new(size, weight)
+            .family(DISPLAY)
+            .variations("'wdth' 84")
+            .tracking(-0.02 * size)
+    }
+    /// `PageTitle`: `font-display text-[clamp(2.5rem,7vw,5rem)] font-extrabold
+    /// leading-[0.95]`, sized by the window as the web is by the viewport.
+    pub fn page_title(window_w: f32) -> TextStyle {
+        let size = (window_w * 0.07).clamp(40.0, 80.0).round();
+        display_face(size, 800.0).lh((size * 0.95).round())
+    }
+    /// `font-display text-2xl font-bold sm:text-3xl`: a section's title (shelves, the home
+    /// page's sections, the charts' parts).
     pub fn display() -> TextStyle {
-        TextStyle::new(30.0, 700.0)
+        display_face(30.0, 700.0)
     }
-    /// Section titles (`text-xl font-semibold`).
+    /// `font-display text-2xl font-bold`: a dialog's or an empty state's title.
     pub fn title() -> TextStyle {
-        TextStyle::new(20.0, 600.0)
+        display_face(24.0, 700.0)
     }
-    /// `text-lg font-bold`: the name in the nav bar.
+    /// `font-display text-lg font-bold`: the name in the nav bar, a mix's name on its tile.
     pub fn brand() -> TextStyle {
-        TextStyle::new(18.0, 700.0)
+        display_face(18.0, 700.0)
     }
     pub fn body() -> TextStyle {
         TextStyle::new(14.0, 400.0)
@@ -100,6 +132,14 @@ pub mod motion {
     pub fn soft() -> rune::Curve {
         rune::Curve::tween(0.6, rune::Easing::cubic(0.22, 1.0, 0.36, 1.0))
     }
+    /// A cover growing under the pointer (`duration-300 ease-(--ease-out-soft)`).
+    pub fn grow() -> rune::Curve {
+        rune::Curve::tween(0.3, rune::Easing::cubic(0.22, 1.0, 0.36, 1.0))
+    }
+    /// A badge showing on hover (`transition-opacity duration-200`, CSS `ease`).
+    pub fn reveal() -> rune::Curve {
+        rune::Curve::tween(0.2, rune::Easing::cubic(0.25, 0.1, 0.25, 1.0))
+    }
 }
 
 /// The aurora's four lights before any artwork has played (`aurora.css` initial values).
@@ -112,91 +152,232 @@ pub fn resting_aurora() -> [Color; 4] {
     ]
 }
 
-/// Four lights from a cover's pixels (RGBA8, straight alpha): the average of its four
-/// quadrants, moved into the web palette's lightness and chroma band.
-pub fn aurora_from_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<[Color; 4]> {
+/// The hue of the accent and the aurora before any artwork has played (`--aurora-hue`).
+pub const RESTING_HUE: f32 = 165.0;
+
+/// The accent for a hue, in the dark tone: `hsl(var(--accent-h) 82% 76%)` (`themes.css`).
+pub fn accent(hue: f32) -> Color {
+    hsl(hue, 0.82, 0.76)
+}
+
+/// What a cover lights (`Palette` in `lib/palette.ts`): four aurora lights, most dominant
+/// first, and the dominant hue, which the accent takes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Palette {
+    pub lights: [Color; 4],
+    pub hue: f32,
+}
+
+/// The web's `paletteFromPixels`, from a cover's pixels (RGBA8, straight alpha) scaled to the
+/// 32 × 32 the web samples: colourful pixels vote for one of twelve hue bins, weighted by
+/// their chroma; the strongest bin is the dominant hue, up to three more at least 40° from the
+/// others join it, and neighbours of the dominant hue fill the rest. `None` for a picture
+/// that is essentially grey, so the caller keeps the resting colours rather than inventing
+/// some that are not in the art.
+pub fn palette_from_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Palette> {
+    const SAMPLE: usize = 32;
+    const BINS: usize = 12;
     let (w, h) = (width as usize, height as usize);
-    if w < 2 || h < 2 || rgba.len() < w * h * 4 {
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
         return None;
     }
-    let region = |x0: usize, y0: usize, x1: usize, y1: usize| -> Color {
-        let (mut r, mut g, mut b, mut n) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
-        let step = ((x1 - x0) * (y1 - y0) / 4096).max(1);
-        let mut i = 0usize;
-        for y in y0..y1 {
-            for x in x0..x1 {
-                i += 1;
-                if !i.is_multiple_of(step) {
-                    continue;
-                }
-                let p = (y * w + x) * 4;
-                r += srgb_to_linear(rgba[p]);
-                g += srgb_to_linear(rgba[p + 1]);
-                b += srgb_to_linear(rgba[p + 2]);
-                n += 1.0;
-            }
-        }
-        let n = n.max(1.0);
-        glow(Color {
-            r: (r / n) as f32,
-            g: (g / n) as f32,
-            b: (b / n) as f32,
-            a: 1.0,
-        })
+    let mut weight = [0.0f64; BINS];
+    let mut sum_x = [0.0f64; BINS];
+    let mut sum_y = [0.0f64; BINS];
+    let mut colourful = 0usize;
+    // Cell `i` of 32 along a side `len` long: at least one pixel, even on a tiny picture.
+    let cell = |i: usize, len: usize| {
+        let start = i * len / SAMPLE;
+        (start, ((i + 1) * len / SAMPLE).max(start + 1).min(len))
     };
-    let (mx, my) = (w / 2, h / 2);
-    Some([
-        region(0, 0, mx, my),
-        region(mx, 0, w, my),
-        region(0, my, mx, h),
-        region(mx, my, w, h),
-    ])
-}
-
-fn srgb_to_linear(v: u8) -> f64 {
-    let c = f64::from(v) / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
+    for sy in 0..SAMPLE {
+        let (y0, y1) = cell(sy, h);
+        for sx in 0..SAMPLE {
+            let (x0, x1) = cell(sx, w);
+            // The cell's average, as a canvas scaled down to 32 × 32 gives it.
+            let (mut r, mut g, mut b, mut n) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let p = (y * w + x) * 4;
+                    r += f64::from(rgba[p]);
+                    g += f64::from(rgba[p + 1]);
+                    b += f64::from(rgba[p + 2]);
+                    n += 1.0;
+                }
+            }
+            if n == 0.0 {
+                continue;
+            }
+            let (r, g, b) = (r / n / 255.0, g / n / 255.0, b / n / 255.0);
+            let max = r.max(g).max(b);
+            let min = r.min(g).min(b);
+            let delta = max - min;
+            let lightness = (max + min) / 2.0;
+            // Skip letterbox bars, blown highlights and near-greys.
+            if !(0.1..=0.94).contains(&lightness) || delta < 0.14 {
+                continue;
+            }
+            let hue = hue_of(r, g, b, max, delta);
+            let bin = ((hue / (360.0 / BINS as f64)) as usize).min(BINS - 1);
+            let radians = hue.to_radians();
+            weight[bin] += delta;
+            sum_x[bin] += radians.cos() * delta;
+            sum_y[bin] += radians.sin() * delta;
+            colourful += 1;
+        }
     }
+    if (colourful as f64) / ((SAMPLE * SAMPLE) as f64) < 0.04 {
+        return None;
+    }
+    let mut ranked: Vec<(f64, f64)> = (0..BINS)
+        .filter(|&bin| weight[bin] > 0.0)
+        .map(|bin| {
+            (
+                weight[bin],
+                (sum_y[bin].atan2(sum_x[bin]).to_degrees() + 360.0) % 360.0,
+            )
+        })
+        .collect();
+    // Stable, as the web's sort is: equal weights keep the bins' order.
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let &(primary_weight, primary) = ranked.first()?;
+    let mut hues = vec![primary];
+    for &(weight, hue) in &ranked[1..] {
+        if hues.len() == 4 || weight < primary_weight * 0.08 {
+            break;
+        }
+        if hues.iter().all(|&h| circular_gap(h, hue) >= 40.0) {
+            hues.push(hue);
+        }
+    }
+    // Art with one or two hues: neighbours of the dominant one keep the field in its family.
+    for shift in [32.0, -38.0, 64.0] {
+        if hues.len() == 4 {
+            break;
+        }
+        hues.push((primary + shift + 360.0) % 360.0);
+    }
+    let light = |hue: f64, lightness: f32| hsl(hue.round() as f32, 0.72, lightness);
+    Some(Palette {
+        lights: [
+            light(hues[0], 0.54),
+            light(hues[1], 0.50),
+            light(hues[2], 0.52),
+            light(hues[3], 0.48),
+        ],
+        hue: (primary.round() % 360.0) as f32,
+    })
 }
 
-/// A colour moved into the aurora's band (lightness 0.58–0.70, chroma 0.12–0.20, as the
-/// resting lights are), keeping its hue.
-fn glow(c: Color) -> Color {
-    let [l, a, b, _] = c.to_oklab();
-    let chroma = (a * a + b * b).sqrt();
-    let hue = b.atan2(a);
-    let chroma = (chroma * 1.8).clamp(0.12, 0.20);
-    let l = (0.58 + l * 0.15).clamp(0.58, 0.70);
-    Color::from_oklab_mapped([l, chroma * hue.cos(), chroma * hue.sin(), 1.0])
+fn hue_of(r: f64, g: f64, b: f64, max: f64, delta: f64) -> f64 {
+    let hue = if max == r {
+        ((g - b) / delta) % 6.0
+    } else if max == g {
+        (b - r) / delta + 2.0
+    } else {
+        (r - g) / delta + 4.0
+    };
+    (hue * 60.0 + 360.0) % 360.0
+}
+
+fn circular_gap(a: f64, b: f64) -> f64 {
+    let gap = (a - b).abs() % 360.0;
+    if gap > 180.0 { 360.0 - gap } else { gap }
+}
+
+/// CSS `hsl()` (sRGB) to a linear colour.
+pub fn hsl(hue: f32, saturation: f32, lightness: f32) -> Color {
+    let h = hue.rem_euclid(360.0);
+    let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
+    let k = |n: f32| (n + h / 30.0) % 12.0;
+    let f = |n: f32| lightness - chroma / 2.0 * (k(n) - 3.0).min(9.0 - k(n)).clamp(-1.0, 1.0);
+    let decode = |c: f32| {
+        let c = c.clamp(0.0, 1.0);
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    Color {
+        r: decode(f(0.0)),
+        g: decode(f(8.0)),
+        b: decode(f(4.0)),
+        a: 1.0,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn an_empty_or_short_picture_gives_no_aurora() {
-        assert!(aurora_from_rgba(0, 0, &[]).is_none());
-        assert!(aurora_from_rgba(2, 2, &[0; 8]).is_none());
+    fn fill(rgb: [u8; 3], n: usize) -> Vec<u8> {
+        (0..n * n)
+            .flat_map(|_| [rgb[0], rgb[1], rgb[2], 255])
+            .collect()
+    }
+
+    fn srgb8(c: Color) -> [u8; 3] {
+        let enc = |v: f32| {
+            let v = if v <= 0.003_130_8 {
+                v * 12.92
+            } else {
+                1.055 * v.powf(1.0 / 2.4) - 0.055
+            };
+            (v * 255.0).round() as u8
+        };
+        [enc(c.r), enc(c.g), enc(c.b)]
     }
 
     #[test]
-    fn a_red_cover_glows_red_in_the_aurora_band() {
-        let px: Vec<u8> = (0..64 * 64).flat_map(|_| [220u8, 20, 30, 255]).collect();
-        for c in aurora_from_rgba(64, 64, &px).unwrap() {
-            let [l, a, _, _] = c.to_oklab();
-            assert!((0.57..=0.71).contains(&l), "lightness {l}");
-            assert!(a > 0.08, "still red: a = {a}");
-        }
+    fn hsl_matches_css() {
+        // `hsl(165 82% 76%)`, the resting accent, is #90f4db in a browser.
+        assert_eq!(srgb8(accent(RESTING_HUE)), [0x90, 0xf4, 0xdb]);
+        assert_eq!(srgb8(hsl(0.0, 1.0, 0.5)), [255, 0, 0]);
+        assert_eq!(srgb8(hsl(120.0, 1.0, 0.25)), [0, 128, 0]);
+        assert_eq!(srgb8(hsl(240.0, 0.72, 0.54)), [53, 53, 222]);
     }
 
     #[test]
-    fn a_grey_cover_keeps_a_trace_of_colour() {
-        let px: Vec<u8> = (0..32 * 32).flat_map(|_| [128u8, 128, 128, 255]).collect();
-        let [_, a, b, _] = aurora_from_rgba(32, 32, &px).unwrap()[0].to_oklab();
-        assert!((a * a + b * b).sqrt() >= 0.10);
+    fn an_empty_or_grey_picture_gives_no_palette() {
+        assert!(palette_from_rgba(0, 0, &[]).is_none());
+        assert!(palette_from_rgba(4, 4, &[0; 8]).is_none());
+        assert!(palette_from_rgba(64, 64, &fill([128, 128, 128], 64)).is_none());
+        // Black bars and blown whites are not colour either.
+        assert!(palette_from_rgba(64, 64, &fill([8, 0, 20], 64)).is_none());
+    }
+
+    #[test]
+    fn a_red_cover_gives_a_red_accent_and_its_neighbours() {
+        let p = palette_from_rgba(64, 64, &fill([220, 20, 30], 64)).unwrap();
+        // hsl(357 83% 47%): the dominant hue, rounded as the web rounds it.
+        assert_eq!(p.hue, 357.0);
+        // One hue in the art: the other lights are its neighbours (+32°, -38°, +64°).
+        assert_eq!(srgb8(p.lights[0]), srgb8(hsl(357.0, 0.72, 0.54)));
+        assert_eq!(srgb8(p.lights[1]), srgb8(hsl(29.0, 0.72, 0.50)));
+        assert_eq!(srgb8(p.lights[2]), srgb8(hsl(319.0, 0.72, 0.52)));
+        assert_eq!(srgb8(p.lights[3]), srgb8(hsl(61.0, 0.72, 0.48)));
+    }
+
+    #[test]
+    fn a_two_colour_cover_lights_both_and_the_larger_leads() {
+        // Left two thirds blue, right third yellow.
+        let n = 96;
+        let px: Vec<u8> = (0..n * n)
+            .flat_map(|i| {
+                if i % n < 64 {
+                    [30u8, 60, 220, 255]
+                } else {
+                    [240, 200, 20, 255]
+                }
+            })
+            .collect();
+        let p = palette_from_rgba(n as u32, n as u32, &px).unwrap();
+        assert!((p.hue - 231.0).abs() <= 1.0, "blue leads: {}", p.hue);
+        let [r, g, b] = srgb8(p.lights[1]);
+        assert!(
+            r > b && g > b,
+            "the second light is the yellow: {r} {g} {b}"
+        );
     }
 }

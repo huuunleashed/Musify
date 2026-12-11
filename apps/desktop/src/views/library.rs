@@ -126,11 +126,7 @@ pub fn library(s: &State, width: f32) -> El {
 fn page_title(t: &Theme, width: f32) -> El {
     let size = (width * 0.07).clamp(40.0, 80.0);
     text("Thư viện")
-        .font(
-            TextStyle::new(size, 800.0)
-                .lh(size * 0.95)
-                .tracking(-0.02 * size),
-        )
+        .font(font::display_face(size, 800.0).lh(size * 0.95))
         .color(t.text)
         .role("heading")
         .level(1)
@@ -184,7 +180,7 @@ fn empty_state(t: &Theme, key: &str, title: &str, hint: &str, action: Option<El>
         .gap(8.0)
         .child(
             text(title.to_owned())
-                .font(TextStyle::new(24.0, 700.0).lh(32.0))
+                .font(font::title().lh(32.0))
                 .color(t.text),
         )
         .child(text(hint.to_owned()).font(base()).color(t.text2).wrap());
@@ -451,7 +447,7 @@ fn is_current(s: &State, id: &str) -> bool {
 /// The web's moving bars while this one plays; a pause mark while it is paused on.
 fn playing_mark(s: &State, size: f32) -> El {
     if s.playback.is_playing() {
-        crate::ui::playing_bars(&s.theme)
+        crate::ui::playing_bars(true, &s.theme)
     } else {
         icon(Icon::Pause, size, s.theme.accent)
     }
@@ -484,65 +480,68 @@ fn track_row(
     let active = is_current(s, &track.id);
     let key = format!("{play_key}-{}", track.id);
     let as_played = track.to_track();
-    row()
-        .key(key.clone())
-        .w_full()
-        .min_w(0.0)
-        .gap(4.0)
-        .radius(16.0)
-        .center_y()
-        .hover_fill(t.hover)
-        .child(
-            row()
-                .key(format!("{key}-play"))
-                .role("button")
-                .label(format!("{} – {}", track.title, track.artist))
-                .focusable(true)
-                .press_on_return()
-                .cursor(Cursor::Pointer)
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .py(8.0)
-                .pl(12.0)
-                .gap(16.0)
-                .radius(16.0)
-                .center_y()
-                .on_press(move |s: &mut State| s.play_from(play_key, index))
-                .child(ui::cover(
-                    s,
-                    track.thumbnail.as_deref(),
-                    48.0,
-                    10.0,
-                    Size::Thumb,
-                ))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0)
-                        .child(
-                            text(track.title.clone())
-                                .font(title_font())
-                                .color(if active { t.accent } else { t.text })
-                                .truncate(),
-                        )
-                        .child(
-                            text(track.artist.clone())
-                                .font(sm())
-                                .color(t.text2)
-                                .truncate(),
-                        ),
-                )
-                .child(text(duration(track)).font(sm_figures()).color(t.text3)),
-        )
-        .child(ui::favorite_button(s, &format!("{key}-heart"), &as_played))
-        .child(ui::more_button(
-            s,
-            &format!("{key}-more"),
-            &as_played,
-            playlist,
-        ))
+    crate::ui::rise_in(
+        row()
+            .key(key.clone())
+            .w_full()
+            .min_w(0.0)
+            .gap(4.0)
+            .radius(16.0)
+            .center_y()
+            .hover_fill(t.hover)
+            .child(
+                row()
+                    .key(format!("{key}-play"))
+                    .role("button")
+                    .label(format!("{} – {}", track.title, track.artist))
+                    .focusable(true)
+                    .press_on_return()
+                    .cursor(Cursor::Pointer)
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .py(8.0)
+                    .pl(12.0)
+                    .gap(16.0)
+                    .radius(16.0)
+                    .center_y()
+                    .on_press(move |s: &mut State| s.play_from(play_key, index))
+                    .child(ui::cover(
+                        s,
+                        track.thumbnail.as_deref(),
+                        48.0,
+                        10.0,
+                        Size::Thumb,
+                    ))
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .shrink()
+                            .min_w(0.0)
+                            .child(
+                                text(track.title.clone())
+                                    .font(title_font())
+                                    .color(if active { t.accent } else { t.text })
+                                    .truncate(),
+                            )
+                            .child(
+                                text(track.artist.clone())
+                                    .font(sm())
+                                    .color(t.text2)
+                                    .truncate(),
+                            ),
+                    )
+                    .child(text(duration(track)).font(sm_figures()).color(t.text3)),
+            )
+            .child(ui::favorite_button(s, &format!("{key}-heart"), &as_played))
+            .child(ui::more_button(
+                s,
+                &format!("{key}-more"),
+                &as_played,
+                playlist,
+            )),
+        index,
+    )
 }
 
 fn duration(track: &Saved) -> String {
@@ -1043,9 +1042,7 @@ fn playlist_page(s: &State, id: &str, width: f32) -> El {
         .color(t.text2);
     let name = el().w_full().role("heading").level(1).child(
         text_input(&s.library.page.rename, {
-            TextStyle::new(name_size, 800.0)
-                .lh(name_size * 1.05)
-                .tracking(-0.02 * name_size)
+            font::display_face(name_size, 800.0).lh(name_size * 1.05)
         })
         .single_line()
         .key("playlist-name")

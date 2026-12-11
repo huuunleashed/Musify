@@ -13,7 +13,10 @@ path = "src/main.rs"
 [dependencies]
 # Rune is pre-release: pinned to one `dev` revision. Every Rune line below and in
 # `[patch.crates-io]` must use the same URL and the same rev (see README, "Bumping Rune").
-rune = { git = "https://github.com/anomalyco/rune", rev = "ae4d8bc7e78ed14e2710ffea770f2bdc3c4b8f74" }
+# Rune's defaults that do anything on Windows, without `embedded-fonts`: the app brings its own
+# (`theme::FONTS`), so Rune's Inter would be 1.25 MB of dead weight. The rest of the defaults
+# are other platforms' (Metal, X11, Wayland, D-Bus, the web).
+rune = { git = "https://github.com/anomalyco/rune", rev = "ae4d8bc7e78ed14e2710ffea770f2bdc3c4b8f74", default-features = false, features = ["accessibility", "hunspell", "png", "svg"] }
 rune-media = { git = "https://github.com/anomalyco/rune", rev = "ae4d8bc7e78ed14e2710ffea770f2bdc3c4b8f74" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -39,7 +42,6 @@ naga = { version = "30.0.1", features = ["wgsl-in"] }
 wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "ae4d8bc7e78ed14e2710ffea770f2bdc3c4b8f74" }
 naga = { git = "https://github.com/anomalyco/rune", rev = "ae4d8bc7e78ed14e2710ffea770f2bdc3c4b8f74" }
 winit = { git = "https://github.com/anomalyco/rune", rev = "ae4d8bc7e78ed14e2710ffea770f2bdc3c4b8f74" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "ae4d8bc7e78ed14e2710ffea770f2bdc3c4b8f74" }
 parley_engine = { git = "https://github.com/anomalyco/rune", rev = "ae4d8bc7e78ed14e2710ffea770f2bdc3c4b8f74" }
 
 [profile.dev]

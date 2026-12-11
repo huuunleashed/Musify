@@ -178,8 +178,9 @@ fn mosaic_art(tracks: &[Track]) -> Vec<Option<String>> {
         .collect()
 }
 
-/// The artwork the home and mix pages hand the aurora while nothing plays (`usePageArt`): the
-/// seed's cover, else the chart's first; a mix's first track.
+/// The artwork the home, mix, charts and library pages hand the aurora while nothing plays
+/// (`usePageArt`): the seed's cover, else the chart's first; a mix's first track; the chart's
+/// lead; an open playlist's first track, else the first favourite.
 pub fn page_art(s: &State) -> Option<String> {
     match &s.route {
         Route::Home => s
@@ -202,6 +203,24 @@ pub fn page_art(s: &State) -> Option<String> {
             .and_then(MixPage::tracks)
             .and_then(|t| t.first())
             .and_then(|t| t.thumbnail.clone()),
+        // `ChartsPage`: the chart's lead.
+        Route::Charts => s
+            .browse
+            .chart
+            .ready()
+            .and_then(|c| c.results.first())
+            .and_then(|t| t.thumbnail.clone()),
+        // `LibraryPage`: an open playlist's first track, else the first favourite.
+        Route::Library => match s.library.open_playlist() {
+            Some(p) => p.tracks.first().and_then(|t| t.thumbnail.clone()),
+            None => s
+                .library
+                .data
+                .synced
+                .favorites
+                .first()
+                .and_then(|t| t.thumbnail.clone()),
+        },
         _ => None,
     }
 }

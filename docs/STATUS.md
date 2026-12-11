@@ -232,24 +232,24 @@ pages are ported; where they still differ:
   their light cut off at the tile's corners and softened by extra gradient stops, not glass
   (the home page's are glass), since each pane of glass copies the frame; the search field
   uses the default optics (the web asks for a smaller bezel there).
-- **Type:** Inter stands in for Bricolage Grotesque in headings, so they set wider; page titles
-  use the desktop's 30 pt rather than the web's fluid 40–80 pt.
 - **Shelves** scroll sideways with Shift and the wheel or a trackpad, without snapping.
-- **Loading placeholders** do not pulse.
+- **Type:** the two web fonts are subset to Latin and Vietnamese; text in another script (a
+  Korean or Japanese title) falls back to Windows' fonts, as a browser without them would.
+- **Accent:** always the artwork's; the web's pinned accents and graphite come with the
+  appearance settings.
 
 The library is ported, without what depends on parts not built yet: the "Đã tải" tab, "Tải
 tất cả" and the "Đã tải về" filter (downloads), "Gửi vào phòng" (rooms), "Nhập playlist"
 (import), the track menu's queue, download, room and artist entries, toasts after an action,
-the settings document of the sync (no appearance settings yet), the account page's sync
-status, the page art following the first favourite and the rows' entrance stagger. The
-display font is Inter, not Bricolage Grotesque.
-A playlist open in the library closes with the titlebar's back, as the browser's back does on
-the web.
+the settings document of the sync (no appearance settings yet) and the account page's sync
+status. "Phát tất cả" is tinted glass in the artwork's accent, as the web's. A playlist open
+in the library closes with the titlebar's back, as the browser's back does on the web; a
+playlist page has a back button the web leaves to the browser.
 
 In the Now Playing sheet (built 2026-12-10, `src/views/now_playing.rs`), still missing:
-- The lyric typeface choice (`LyricFontButton`): the client has none of the web's font files
-  (Bricolage Grotesque, Be Vietnam Pro, Lora, Nunito, Dancing Script); lines and the title are
-  in Inter, at the web's sizes and weights.
+- The lyric typeface choice (`LyricFontButton`): lines and the title are in Bricolage
+  Grotesque, the web's default face; Be Vietnam Pro is built in too, but Lora, Nunito and
+  Dancing Script are not, nor is the choice.
 - The backdrop's settings (`BackdropButton`, "Hiệu ứng nền"): styles, tempo and strength. The
   backdrop is the web's default ("Hào quang", strength 0.8, tempo 1). "Theo nhịp" needs the
   audio's spectrum, which Rune does not expose; the client keeps no settings between launches
@@ -260,22 +260,10 @@ In the Now Playing sheet (built 2026-12-10, `src/views/now_playing.rs`), still m
 - Volume, mute, shuffle and repeat are not kept between launches; the queue does not extend
   itself with similar tracks at its end (autoplay), so an empty queue says only "Hết hàng
   chờ."
-- The accent does not follow the artwork anywhere in the client (the theme's accent is
-  fixed), so the play button's tint and the queue's current title stay teal.
 - The phone layout (one scrolling column) and the drag handle that pulls the sheet down: the
   window always uses the web's wide layout and closes with the button or Escape.
 
 Desktop work: a tray icon and auto-update checks (the installer already replaces in place).
-
-The library is ported, without what depends on parts not built yet: the "Đã tải" tab, "Tải
-tất cả" and the "Đã tải về" filter (downloads), "Gửi vào phòng" (rooms), "Nhập playlist"
-(import), the track menu's queue, download, room and artist entries, toasts after an action,
-the settings document of the sync (no appearance settings yet), the account page's sync
-status, the page art following the first favourite, the rows' entrance stagger and the
-moving equaliser bars (a still speaker icon
-marks the playing row, as elsewhere in the client). "Phát tất cả" is the accent, not tinted
-glass: the Windows glass has no tinted variant yet. The display font is Inter, not Bricolage
-Grotesque. A playlist page has a back button the web leaves to the browser.
 
 ## Missing compared with Aurora
 
@@ -1016,3 +1004,36 @@ Newest last. One entry per milestone or owner request.
     runs while Rune says Playing; `duration()` takes the catalogue's in that case. Open: if the
     owner sees it again, what the bar shows (0:00 or a fixed time, and the total).
   Verified: 145 desktop tests (two new), fmt and clippy clean, headless and real-window renders.
+
+- 2026-12-11 — **Windows client: the web's type, motion and colour** (the owner found the app
+  "lackluster" next to the web).
+  - **Type** (`theme::FONTS`, `theme::font`, `assets/fonts`): the web's two fonts, Be Vietnam
+    Pro (400, 500, 600, 700) and Bricolage Grotesque (variable), subset with fontTools to
+    Latin, Latin Extended and Vietnamese and built into the exe in place of Rune's Inter (its
+    `embedded-fonts` feature is off; the desktop now lists the Rune features Windows uses).
+    `font::display_face` is the web's `font-display` (84 % width, -0.02 em); page titles take
+    the web's fluid `clamp(2.5rem, 7vw, 5rem)` extrabold at leading 0.95, and shelves,
+    sections, the charts' lead, the Now Playing title, the sleep wheel, lyric lines and row
+    numbers take the display face where the web does. The OFL licences go into the installer
+    (`{app}\licenses`). Release exe 38.5 MB, 1.25 MB less than with Inter beside the new fonts.
+  - **Aurora** (`src/aurora.rs`): the lights drift and swell on the web's `breathe` cycles (the
+    same periods, delays and easing), painted ten times a second (each step moves a pixel by
+    under one level), still under Reduce Motion and while the sheet covers the field. Release
+    build at rest on the home page: 0.8 % of one core, 147 MiB private.
+  - **Colour** (`theme::palette_from_rgba`): the web's `paletteFromPixels` ported (twelve hue
+    bins over a 32 × 32 sample, up to four hues 40° apart, neighbours to fill, none for grey
+    art). It lights the field and the Now Playing backdrop in place of the quadrant averages,
+    and the accent now takes its hue (`hsl(h 82% 76%)`), fading with the field over 1.4 s; the
+    tinted glass follows (`glass::set_accent`). The charts and library pages hand the field
+    their art as the web's do. A grey cover no longer re-reads its pixels every frame.
+  - **Motion** (`ui::rise_in`, `ui::pulse`, `ui::playing_bars`, `ui::collection_card`): rows
+    rise in (12 pt, 420 ms, 22 ms apart for the first fifteen) and leave at once; loading
+    placeholders pulse; the playing row's bars bounce everywhere, not only in the sheet; cards
+    grow only their cover under the pointer (300 ms) and show the web's play button or list
+    mark at its corner. The two `CollectionCard` builders are one.
+  - Gotcha (README, "Check it"): Credential Manager keeps one session per server address for
+    every copy of the app, so isolated `APPDATA` runs against the same local server share it.
+  Verified: 148 desktop tests (five new), fmt and clippy clean; headless renders of home,
+  charts (accent and field from the chart's lead), library, hover, and the rows mid-entrance.
+  Not yet seen with the new type: the Now Playing sheet (the shared local session was signed
+  out by another run).
