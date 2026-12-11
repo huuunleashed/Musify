@@ -6,16 +6,21 @@
 mod account;
 mod artist;
 mod back;
+mod backdrop_menu;
 mod charts;
 mod collection;
+mod controls;
 mod dock;
 mod equalizer;
 mod home;
 mod library;
+mod mini_app;
 mod mix;
 mod nav;
 mod now_playing;
 mod search;
+mod settings;
+mod settings_menu;
 mod sign_in;
 mod toast;
 
@@ -33,7 +38,7 @@ pub const PAGE_PAD: f32 = 40.0;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let (w, h) = cx.window_size();
-    s.motion_reduced.set(cx.is_reduced_motion());
+    s.appearance.see(cx);
     let mut root = el()
         .key("root")
         .w_full()
@@ -60,6 +65,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 crate::sync::returned(s);
             }
         });
+    if let Some(menu) = settings_menu::menu(s, (w, h)) {
+        root = root.child(menu);
+    }
+    // Over the sheet and the pages alike: the equalizer opens from the sheet and from settings.
+    if let Some(dialog) = equalizer::dialog(s, (w, h)) {
+        root = root.child(dialog);
+    }
     if let Some(menu) = library::track_menu(s) {
         root = root.child(menu);
     }
@@ -75,24 +87,47 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     root
 }
 
-/// The field behind everything: the aurora picture stretched over the window, and grain.
+/// The field behind everything: the aurora picture stretched over the window, and grain; or
+/// the listener's wallpaper under a scrim of the canvas colour (`AuroraField`).
 fn aurora(s: &State) -> El {
-    el().key("aurora")
+    let field = el()
+        .key("aurora")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .a11y_hidden()
-        .child(
-            el().w_full()
-                .h_full()
-                .pixels_fit(&s.aurora.pixels, SurfaceFit::Fill),
-        )
-        .child(
-            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .pixels_tile(
-                    &s.aurora.grain,
-                    [crate::aurora::GRAIN as f32, crate::aurora::GRAIN as f32],
-                )
-                .opacity(0.035),
-        )
+        .a11y_hidden();
+    if let Some(id) = s.appearance.backdrop.shown() {
+        // A new picture is a new element, so it fades in rather than snapping.
+        let dim = s.settings.dim(s.theme.tone);
+        return field
+            .child(
+                el().key(format!("wallpaper-{id}"))
+                    .w_full()
+                    .h_full()
+                    .pixels_fit(&s.appearance.backdrop.pixels, SurfaceFit::Fill)
+                    .transition(rune::Transition::opacity()),
+            )
+            .child(
+                el().key("wallpaper-scrim")
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .fill(s.theme.bg.alpha(dim)),
+            );
+    }
+    let field = field.child(
+        el().w_full()
+            .h_full()
+            .pixels_fit(&s.aurora.pixels, SurfaceFit::Fill),
+    );
+    let grain = s.aurora.field().grain();
+    if grain <= 0.0 {
+        return field;
+    }
+    field.child(
+        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .pixels_tile(
+                &s.aurora.grain,
+                [crate::aurora::GRAIN as f32, crate::aurora::GRAIN as f32],
+            )
+            .opacity(grain),
+    )
 }
 
 /// The band at the top: moves the window wherever nothing else takes the press, and holds
@@ -119,6 +154,7 @@ fn page(s: &State, width: f32) -> El {
         Route::Library => library::library(s, width),
         Route::Mix(id) => mix::mix(s, id, width),
         Route::Account => account::account(s, width),
+        Route::Settings => settings::settings(s, width),
     };
     // A page of its own per address, so each opens at the top as the web's `ScrollToTop` does.
     let key = match &s.route {
@@ -132,6 +168,7 @@ fn page(s: &State, width: f32) -> El {
         Route::Library => "page-library".to_owned(),
         Route::Mix(id) => format!("page-mix-{id}"),
         Route::Account => "page-account".to_owned(),
+        Route::Settings => "page-settings".to_owned(),
     };
     col()
         .key(key)
@@ -199,41 +236,23 @@ pub fn glass_panel(mark: u32, radius: f32, variant: Variant) -> El {
 
 /// [`glass_panel`] with a surface's own optics, where the web passes `optics={{ … }}`.
 pub fn glass_panel_with(mark: u32, radius: f32, variant: Variant, optics: Optics) -> El {
-    let black = |a: f32| rune::oklcha(0.0, 0.0, 0.0, a);
+    // The shadows follow the scheme: lighter on a light page, warm on paper.
+    let scheme = glass::current().scheme;
     let panel = glass::lens(el(), mark, variant, optics)
         .radius(radius)
         .shadow_outside();
-    let panel = if variant == Variant::Sunken {
+    let mut panel = if variant == Variant::Sunken {
         panel
     } else {
-        panel
-            .box_shadow(rune::Shadow {
-                y: 1.0,
-                blur: 1.0,
-                color: black(0.25),
-                ..Default::default()
-            })
-            .box_shadow(rune::Shadow {
-                y: 14.0,
-                blur: 44.0,
-                spread: -14.0,
-                color: black(0.6),
-                ..Default::default()
-            })
+        let [near, far] = glass::shadows(scheme);
+        panel.box_shadow(near).box_shadow(far)
     };
-    let mut panel = panel;
     if variant == Variant::Sunken {
-        // `inset 0 1px 3px` black at 40 %, drawn over the lens.
+        // `inset 0 1px 3px` black at 40 % (2 px at 12 % on a light page), drawn over the lens.
         panel = panel.child(
             el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .radius(radius)
-                .box_shadow(rune::Shadow {
-                    y: 1.0,
-                    blur: 3.0,
-                    color: black(0.4),
-                    inset: true,
-                    ..Default::default()
-                })
+                .box_shadow(glass::sunken_shade(scheme))
                 .a11y_hidden(),
         );
     }

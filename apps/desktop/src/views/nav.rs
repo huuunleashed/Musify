@@ -44,6 +44,7 @@ pub fn nav(s: &State) -> El {
                         .a11y_hidden(),
                 )
                 .child(items)
+                .child(super::settings_menu::button(s))
                 .child(account_button(s)),
         );
     if s.account_menu && s.account.user.is_some() {

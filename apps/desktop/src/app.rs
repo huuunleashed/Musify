@@ -11,7 +11,7 @@ use crate::aurora::Aurora;
 use crate::browse::Browse;
 use crate::catalog::{self, Catalog, SearchAt};
 use crate::player::Playback;
-use crate::theme::{RESTING_HUE, Theme, palette_from_rgba, resting_aurora, theme};
+use crate::theme::{Theme, resting_aurora, theme};
 use crate::{config, session};
 
 /// The pages that are built: the web app's nav destinations, and pages opened from them.
@@ -37,6 +37,8 @@ pub enum Route {
     Mix(String),
     /// Tài khoản (`/account`).
     Account,
+    /// Cài đặt (`/settings`).
+    Settings,
 }
 
 /// A page left behind, to come back to, with what the search page was showing.
@@ -86,9 +88,6 @@ pub struct SignInForm {
     pub busy: bool,
 }
 
-/// The shape the aurora is drawn for; the view stretches it over the window as a cover does.
-const AURORA_SHAPE: (f32, f32) = (1440.0, 900.0);
-
 /// What launch found: the server's rules, a session if the saved cookie still works, and
 /// whether a saved cookie could not be checked at all (the server out of reach).
 type Restored = (Result<AuthOptions, ApiError>, Option<SignedIn>, bool);
@@ -111,9 +110,10 @@ pub struct State {
     /// The account popover under the nav capsule.
     pub account_menu: bool,
     pub aurora: Aurora,
-    /// Whether the system asks for reduced motion, as the last view saw it (`Cx` knows it,
-    /// `poll` does not): the aurora stays still then, as the web's does.
-    pub motion_reduced: std::cell::Cell<bool>,
+    /// What the listener chose for the look and the feel, and how it is applied
+    /// (`settings.rs`, `appearance.rs`).
+    pub settings: crate::settings::Settings,
+    pub appearance: crate::appearance::Appearance,
     /// Whether the window is the one in front (`window_focus`).
     pub window_active: bool,
     pub library: crate::library::Library,
@@ -123,7 +123,6 @@ pub struct State {
     pub account_page: crate::account::AccountPage,
     /// The line of feedback after an action (`views::toast`).
     pub toast: crate::toast::Toasts,
-    aurora_for: Option<String>,
     /// What to play once the listener has signed in.
     pending: Option<(Vec<Track>, usize)>,
     charter: Latest<Result<Chart, ApiError>>,
@@ -151,14 +150,14 @@ impl Default for State {
             sign_in: None,
             account_menu: false,
             aurora: Aurora::new(theme.bg, resting_aurora()),
-            motion_reduced: std::cell::Cell::new(false),
+            settings: Default::default(),
+            appearance: Default::default(),
             window_active: true,
             library: Default::default(),
             sync: Default::default(),
             now_playing: Default::default(),
             account_page: Default::default(),
             toast: Default::default(),
-            aurora_for: None,
             pending: None,
             charter: Latest::default(),
             restorer: Latest::default(),
@@ -170,6 +169,7 @@ impl Default for State {
 pub fn setup(s: &mut State, waker: Waker) {
     s.art.setup(waker.clone(), s.api.clone());
     s.playback.setup(waker.clone());
+    crate::appearance::setup(s, waker.clone());
     s.browse.setup(waker.clone());
     s.catalog.setup(waker.clone());
     s.charter.set_waker(waker.clone());
@@ -493,52 +493,9 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // Publish what is playing to the Windows media overlay (no-op until a window exists).
     crate::os::smtc::sync(s);
 
-    // The aurora follows the cover once it has been decoded, cross-fading as the web app does;
-    // while nothing plays it follows the page's artwork (`AmbientPalette`), else it rests.
-    let cover = s
-        .playback
-        .current()
-        .and_then(|t| t.thumbnail.clone())
-        .or_else(|| s.catalog.page_art(&s.route))
-        .or_else(|| crate::browse::page_art(s));
-    if cover.is_some()
-        && cover != s.aurora_for
-        && let Some(pixels) = s.art.get(cover.as_deref(), Size::Cover)
-        && let Some((w, h, rgba)) = pixels.to_rgba()
-    {
-        // A grey cover lights nothing of its own: the field rests, as the web's does.
-        match palette_from_rgba(w, h, &rgba) {
-            Some(p) => s.aurora.set(p.lights, p.hue, now),
-            None => s.aurora.set(resting_aurora(), RESTING_HUE, now),
-        }
-        s.aurora_for = cover;
-    } else if cover.is_none() && s.aurora_for.is_some() {
-        s.aurora.set(resting_aurora(), RESTING_HUE, now);
-        s.aurora_for = None;
-    }
     changed |= crate::now_playing::poll(s, now, tx);
-    // The lights breathe while someone can see them: they hold while the window is in the
-    // background or the sheet, opaque, covers them, and rest while motion is reduced.
-    let breath = if s.motion_reduced.get() {
-        crate::aurora::Breath::Rest
-    } else if s.now_playing.open || !s.window_active {
-        crate::aurora::Breath::Hold
-    } else {
-        crate::aurora::Breath::Run
-    };
-    // A new picture wakes the window and is drawn without building the view again: `changed`
-    // here would rebuild the whole page ten times a second while the lights breathe.
-    let (_, next) = s.aurora.step(now, AURORA_SHAPE, breath);
-    // The accent takes the field's hue (`--accent-h: var(--aurora-hue)`), fading with it.
-    let accent = crate::theme::accent(s.aurora.hue());
-    if s.theme.accent != accent {
-        s.theme.accent = accent;
-        crate::glass::set_accent(accent);
-        changed = true;
-    }
-    if let Some(after) = next {
-        tx.wake_after(Duration::from_secs_f64(after));
-    }
+    // The look: scheme, accent, the aurora's lights and breath, the glass, the wallpaper.
+    changed |= crate::appearance::poll(s, now, tx);
 
     changed
 }

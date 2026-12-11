@@ -11,25 +11,105 @@
 //! painted ten times a second rather than sixty (a step moves no pixel by more than a level).
 //! They hold still where they are while nobody is looking (the window in the background, the
 //! Now Playing sheet over them) and rest while motion is reduced.
+//!
+//! The listener's settings shape the field (`Field`): a light scheme lays the lights on with
+//! multiply at lower strength, OLED lowers them, "Nhẹ, đứng yên" holds them thin and still,
+//! "Tắt" draws none; and "Nền ứng dụng" picks breathing or the freer flow.
 
 use rune::{Color, Easing, Pixels};
+
+use crate::settings::scheme::{AuroraLevel, Scheme, Tone};
 
 /// Pixels across the field picture.
 const WIDTH: usize = 160;
 const FADE: f64 = 1.4;
 /// Seconds between pictures while the lights breathe.
 pub const BREATH_TICK: f64 = 0.1;
+/// And while they flow: they cover ten times the ground in a second.
+pub const FLOW_TICK: f64 = 0.05;
 
 /// What the lights do this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Breath {
-    /// Drift and swell.
+    /// Drift and swell (`data-backdrop="breathe"`).
     Run,
+    /// Wander wider and swell quicker (`data-backdrop="flow"`).
+    Flow,
     /// Stay where they are, and pick up from there when they run again.
     Hold,
     /// Stand at their resting places (reduced motion: the web's `animation: none`).
     Rest,
 }
+
+impl Breath {
+    /// Seconds between pictures while the lights move; `None` while they do not.
+    fn tick(self) -> Option<f64> {
+        match self {
+            Breath::Run => Some(BREATH_TICK),
+            Breath::Flow => Some(FLOW_TICK),
+            Breath::Hold | Breath::Rest => None,
+        }
+    }
+}
+
+/// What the page's scheme and strength make of the field: the canvas, how strongly each light
+/// shows, and whether they are laid on with multiply (`themes.css`, `aurora.css`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Field {
+    pub canvas: Color,
+    pub opacity: [f32; 4],
+    /// On a light canvas the lights sit under multiply, or they wash out to grey.
+    pub multiply: bool,
+    /// "Tắt": no light at all, and no grain.
+    pub off: bool,
+}
+
+impl Field {
+    /// The dark scheme at full strength, on `canvas`.
+    pub fn dark(canvas: Color) -> Self {
+        Self::of(Scheme::Dark, AuroraLevel::Full, canvas)
+    }
+
+    pub fn of(scheme: Scheme, level: AuroraLevel, canvas: Color) -> Self {
+        // `.aurora-light` and its nth-children, then the light tone's and OLED's own.
+        let mut opacity = match scheme {
+            Scheme::Light | Scheme::Paper => [0.34, 0.34, 0.22, 0.22],
+            Scheme::Oled => [0.3, 0.3, 0.18, 0.18],
+            _ => [
+                LIGHTS[0].opacity,
+                LIGHTS[1].opacity,
+                LIGHTS[2].opacity,
+                LIGHTS[3].opacity,
+            ],
+        };
+        if level == AuroraLevel::Subtle {
+            // `[data-aurora='subtle']` sets 0.2 on every light, but the light tone's and
+            // OLED's rules for the last two are the more specific and stand.
+            let keeps = scheme.tone() == Tone::Light || scheme == Scheme::Oled;
+            let sparse = if keeps { 2 } else { 4 };
+            opacity[..sparse].fill(0.2);
+        }
+        Self {
+            canvas,
+            opacity,
+            multiply: scheme.tone() == Tone::Light,
+            off: level == AuroraLevel::Off,
+        }
+    }
+
+    /// The grain's strength over the field (`.aurora-grain`: 0.07 in overlay, 0.05 in
+    /// multiply on a light canvas). Drawn over normally here, at half.
+    pub fn grain(&self) -> f32 {
+        if self.off {
+            0.0
+        } else if self.multiply {
+            0.025
+        } else {
+            0.035
+        }
+    }
+}
+
 /// Grain tile side, pixels.
 pub const GRAIN: usize = 96;
 
@@ -114,16 +194,41 @@ fn alternate(t: f64, period: f64, delay: f64) -> f32 {
     Easing::EASE_IN_OUT.eval(p as f32)
 }
 
+/// `aurora-wander`: `translate` through (-12, -6), (14, 3) and (2, 15) vmax, each leg eased.
+const WANDER: [(f32, f32); 3] = [(-12.0, -6.0), (14.0, 3.0), (2.0, 15.0)];
+
+/// Where `aurora-wander` stands at `t`: an `alternate` animation whose three keyframes ease
+/// each leg on its own.
+fn wander(t: f64, period: f64, delay: f64) -> (f32, f32) {
+    let p = ((t - delay) / period).rem_euclid(2.0);
+    let p = if p > 1.0 { 2.0 - p } else { p } as f32;
+    let (from, to, u) = if p < 0.5 {
+        (WANDER[0], WANDER[1], p * 2.0)
+    } else {
+        (WANDER[1], WANDER[2], (p - 0.5) * 2.0)
+    };
+    let e = Easing::EASE_IN_OUT.eval(u);
+    (from.0 + (to.0 - from.0) * e, from.1 + (to.1 - from.1) * e)
+}
+
 impl Cycle {
     /// The light's offset in vmax and its scale at `t` seconds; still (no offset, scale 1)
-    /// for `None`, the field at rest.
-    fn at(&self, t: Option<f64>) -> ((f32, f32), f32) {
+    /// for `None`, the field at rest. Flowing, it wanders at twice the pace and swells at
+    /// 1.7 times it (`data-backdrop="flow"`).
+    fn at(&self, t: Option<f64>, flow: bool) -> ((f32, f32), f32) {
         let Some(t) = t else {
             return ((0.0, 0.0), 1.0);
         };
+        let lerp = |a: f32, b: f32, k: f32| a + (b - a) * k;
+        if flow {
+            let s = alternate(t, self.swell * 0.6, self.swell_delay);
+            return (
+                wander(t, self.drift * 0.5, self.drift_delay),
+                lerp(SWELL.0, SWELL.1, s),
+            );
+        }
         let d = alternate(t, self.drift, self.drift_delay);
         let s = alternate(t, self.swell, self.swell_delay);
-        let lerp = |a: f32, b: f32, k: f32| a + (b - a) * k;
         (
             (
                 lerp(DRIFT_FROM.0, DRIFT_TO.0, d),
@@ -137,7 +242,7 @@ impl Cycle {
 pub struct Aurora {
     pub pixels: Pixels,
     pub grain: Pixels,
-    canvas: Color,
+    field: Field,
     from: [Color; 4],
     to: [Color; 4],
     started: Option<f64>,
@@ -156,6 +261,10 @@ pub struct Aurora {
     ticked: Option<f64>,
     /// Painted at their resting places.
     resting: bool,
+    /// Painted for the flowing cycles.
+    flowing: bool,
+    /// The field's look changed since the last picture.
+    restyled: bool,
 }
 
 impl Aurora {
@@ -163,7 +272,7 @@ impl Aurora {
         Self {
             pixels: Pixels::new(),
             grain: grain(),
-            canvas,
+            field: Field::dark(canvas),
             from: lights,
             to: lights,
             started: None,
@@ -175,7 +284,21 @@ impl Aurora {
             clock: 0.0,
             ticked: None,
             resting: false,
+            flowing: false,
+            restyled: false,
         }
+    }
+
+    /// The scheme's canvas and the strength the listener chose: the next step repaints.
+    pub fn set_field(&mut self, field: Field) {
+        if field != self.field {
+            self.field = field;
+            self.restyled = true;
+        }
+    }
+
+    pub fn field(&self) -> &Field {
+        &self.field
     }
 
     /// New colours and hue: fades to them from wherever the field is now.
@@ -199,14 +322,15 @@ impl Aurora {
     /// changed. Returns whether it repainted, and in how many seconds it wants to be stepped
     /// again (`None` when still: no breath and no fade running).
     pub fn step(&mut self, now: f64, window: (f32, f32), breath: Breath) -> (bool, Option<f64>) {
-        let mut dirty = false;
+        let mut dirty = std::mem::take(&mut self.restyled);
         match breath {
-            Breath::Run => {
+            Breath::Run | Breath::Flow => {
+                let tick = breath.tick().unwrap_or(BREATH_TICK);
                 if let Some(at) = self.ticked {
                     // A wake can land a hair early; waiting a whole tick more would halve the
                     // rate. A late one moves on by a tick or two at most, never a jump.
-                    if now - at >= BREATH_TICK * 0.8 {
-                        self.clock += (now - at).min(BREATH_TICK * 2.0);
+                    if now - at >= tick * 0.8 {
+                        self.clock += (now - at).min(tick * 2.0);
                         self.ticked = Some(now);
                         dirty = true;
                     }
@@ -214,8 +338,9 @@ impl Aurora {
                     // Starting, or after a hold: the clock moves on from the next tick.
                     self.ticked = Some(now);
                 }
-                if self.resting {
+                if self.resting || self.flowing != (breath == Breath::Flow) {
                     self.resting = false;
+                    self.flowing = breath == Breath::Flow;
                     dirty = true;
                 }
             }
@@ -253,7 +378,7 @@ impl Aurora {
         let repaint = dirty || self.pixels.size() == (0, 0);
         if repaint {
             let (w, h, rgba) = paint(
-                self.canvas,
+                &self.field,
                 &self.shown,
                 if self.size.0 > 0.0 {
                     self.size
@@ -261,15 +386,14 @@ impl Aurora {
                     (1280.0, 820.0)
                 },
                 (!self.resting).then_some(self.clock),
+                self.flowing,
             );
             self.pixels.set(w, h, rgba);
         }
         let next = if self.started.is_some() {
             Some(0.0)
-        } else if breath == Breath::Run {
-            Some(BREATH_TICK)
         } else {
-            None
+            breath.tick()
         };
         (repaint, next)
     }
@@ -296,11 +420,13 @@ fn to_srgb(c: f32) -> f32 {
 /// The field for a window of `size` points, as RGBA8. Browsers blend gradients in gamma
 /// (sRGB-encoded) space, so this does too, to land on the same colours.
 /// `t` places breathing lights where their cycles have them; `None` paints them at rest.
-fn paint(
-    canvas: Color,
+/// `flow` runs the flowing cycles. On a light canvas the lights multiply into it.
+pub fn paint(
+    field: &Field,
     lights: &[Color; 4],
     size: (f32, f32),
     t: Option<f64>,
+    flow: bool,
 ) -> (u32, u32, Vec<u8>) {
     let height = ((WIDTH as f32) * size.1 / size.0)
         .round()
@@ -308,21 +434,26 @@ fn paint(
     let vmax = size.0.max(size.1) / 100.0;
     let (w_vmax, h_vmax) = (size.0 / vmax, size.1 / vmax);
     let enc = |c: Color| [to_srgb(c.r), to_srgb(c.g), to_srgb(c.b)];
-    let base = enc(canvas);
-    let lit: Vec<([f32; 3], f32, f32, f32, f32)> = LIGHTS
-        .iter()
-        .zip(lights)
-        .map(|(l, c)| {
-            let ((dx, dy), scale) = l.cycle.at(t);
-            (
-                enc(*c),
-                (l.x)(w_vmax, h_vmax) + dx,
-                (l.y)(w_vmax, h_vmax) + dy,
-                l.opacity,
-                RADIUS * scale,
-            )
-        })
-        .collect();
+    let base = enc(field.canvas);
+    let lit: Vec<([f32; 3], f32, f32, f32, f32)> = if field.off {
+        Vec::new()
+    } else {
+        LIGHTS
+            .iter()
+            .zip(lights)
+            .zip(field.opacity)
+            .map(|((l, c), opacity)| {
+                let ((dx, dy), scale) = l.cycle.at(t, flow);
+                (
+                    enc(*c),
+                    (l.x)(w_vmax, h_vmax) + dx,
+                    (l.y)(w_vmax, h_vmax) + dy,
+                    opacity,
+                    RADIUS * scale,
+                )
+            })
+            .collect()
+    };
     let mut rgba = Vec::with_capacity(WIDTH * height * 4);
     for py in 0..height {
         let y = (py as f32 + 0.5) / height as f32 * h_vmax;
@@ -333,7 +464,9 @@ fn paint(
                 let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
                 let a = opacity * (1.0 - d / radius).max(0.0);
                 for k in 0..3 {
-                    out[k] = out[k] * (1.0 - a) + c[k] * a;
+                    // Normal: the light over the field. Multiply: the field times the light.
+                    let source = if field.multiply { out[k] * c[k] } else { c[k] };
+                    out[k] = out[k] * (1.0 - a) + source * a;
                 }
             }
             rgba.extend_from_slice(&[
@@ -366,13 +499,22 @@ mod tests {
     use super::*;
     use rune::oklch;
 
+    fn canvas() -> Color {
+        oklch(0.12, 0.012, 265.0)
+    }
+
+    fn dark() -> Field {
+        Field::dark(canvas())
+    }
+
     #[test]
     fn the_field_matches_the_window_shape() {
         let (w, h, px) = paint(
-            oklch(0.12, 0.012, 265.0),
+            &dark(),
             &crate::theme::resting_aurora(),
             (1600.0, 1000.0),
             None,
+            false,
         );
         assert_eq!((w, h), (160, 100));
         assert_eq!(px.len(), 160 * 100 * 4);
@@ -381,7 +523,7 @@ mod tests {
     #[test]
     fn the_top_left_is_lit_and_the_middle_is_near_the_canvas() {
         let lights = crate::theme::resting_aurora();
-        let (w, _, px) = paint(oklch(0.12, 0.012, 265.0), &lights, (1600.0, 1000.0), None);
+        let (w, _, px) = paint(&dark(), &lights, (1600.0, 1000.0), None, false);
         let at = |x: usize, y: usize| {
             let i = (y * w as usize + x) * 4;
             px[i] as u32 + px[i + 1] as u32 + px[i + 2] as u32
@@ -394,7 +536,7 @@ mod tests {
 
     #[test]
     fn a_fade_runs_for_its_length_and_stops() {
-        let mut a = Aurora::new(oklch(0.12, 0.012, 265.0), crate::theme::resting_aurora());
+        let mut a = Aurora::new(canvas(), crate::theme::resting_aurora());
         assert_eq!(a.step(0.0, (1280.0, 820.0), Breath::Hold), (true, None));
         a.set([oklch(0.6, 0.2, 20.0); 4], 20.0, 1.0);
         assert_eq!(
@@ -411,7 +553,7 @@ mod tests {
 
     #[test]
     fn breathing_repaints_ten_times_a_second_and_rests_when_asked() {
-        let mut a = Aurora::new(oklch(0.12, 0.012, 265.0), crate::theme::resting_aurora());
+        let mut a = Aurora::new(canvas(), crate::theme::resting_aurora());
         let shape = (1280.0, 820.0);
         // The first picture, then one each tick.
         assert_eq!(a.step(10.0, shape, Breath::Run), (true, Some(BREATH_TICK)));
@@ -427,8 +569,21 @@ mod tests {
     }
 
     #[test]
+    fn flowing_repaints_twenty_times_a_second() {
+        let mut a = Aurora::new(canvas(), crate::theme::resting_aurora());
+        let shape = (1280.0, 820.0);
+        assert_eq!(a.step(10.0, shape, Breath::Flow), (true, Some(FLOW_TICK)));
+        assert_eq!(a.step(10.02, shape, Breath::Flow), (false, Some(FLOW_TICK)));
+        assert_eq!(a.step(10.05, shape, Breath::Flow), (true, Some(FLOW_TICK)));
+        // Going from breathing to flowing repaints at once: the cycles are other ones.
+        let mut b = Aurora::new(canvas(), crate::theme::resting_aurora());
+        b.step(5.0, shape, Breath::Run);
+        assert!(b.step(5.01, shape, Breath::Flow).0);
+    }
+
+    #[test]
     fn held_lights_stay_put_and_pick_up_where_they_stopped() {
-        let mut a = Aurora::new(oklch(0.12, 0.012, 265.0), crate::theme::resting_aurora());
+        let mut a = Aurora::new(canvas(), crate::theme::resting_aurora());
         let shape = (1280.0, 820.0);
         a.step(0.0, shape, Breath::Run);
         a.step(0.1, shape, Breath::Run);
@@ -444,15 +599,37 @@ mod tests {
     }
 
     #[test]
+    fn a_new_field_repaints_once() {
+        let mut a = Aurora::new(canvas(), crate::theme::resting_aurora());
+        let shape = (1280.0, 820.0);
+        assert_eq!(a.step(0.0, shape, Breath::Hold), (true, None));
+        assert_eq!(a.step(0.1, shape, Breath::Hold), (false, None));
+        a.set_field(Field::of(
+            Scheme::Paper,
+            AuroraLevel::Full,
+            oklch(0.955, 0.014, 80.0),
+        ));
+        assert_eq!(a.step(0.2, shape, Breath::Hold), (true, None));
+        assert_eq!(a.step(0.3, shape, Breath::Hold), (false, None));
+        // The same field again is no change.
+        a.set_field(Field::of(
+            Scheme::Paper,
+            AuroraLevel::Full,
+            oklch(0.955, 0.014, 80.0),
+        ));
+        assert_eq!(a.step(0.4, shape, Breath::Hold), (false, None));
+    }
+
+    #[test]
     fn a_breath_moves_no_pixel_by_more_than_a_level() {
         let lights = crate::theme::resting_aurora();
-        let canvas = oklch(0.12, 0.012, 265.0);
         let mut worst = 0u8;
         let mut t = 0.0;
-        let (_, _, mut last) = paint(canvas, &lights, (1440.0, 900.0), Some(t));
+        let field = dark();
+        let (_, _, mut last) = paint(&field, &lights, (1440.0, 900.0), Some(t), false);
         while t < 120.0 {
             t += BREATH_TICK;
-            let (_, _, next) = paint(canvas, &lights, (1440.0, 900.0), Some(t));
+            let (_, _, next) = paint(&field, &lights, (1440.0, 900.0), Some(t), false);
             for (a, b) in last.iter().zip(&next) {
                 worst = worst.max(a.abs_diff(*b));
             }
@@ -466,23 +643,119 @@ mod tests {
     }
 
     #[test]
+    fn a_flow_step_stays_within_a_couple_of_levels() {
+        let lights = crate::theme::resting_aurora();
+        let field = dark();
+        let mut worst = 0u8;
+        let mut t = 0.0;
+        let (_, _, mut last) = paint(&field, &lights, (1440.0, 900.0), Some(t), true);
+        while t < 90.0 {
+            t += FLOW_TICK;
+            let (_, _, next) = paint(&field, &lights, (1440.0, 900.0), Some(t), true);
+            for (a, b) in last.iter().zip(&next) {
+                worst = worst.max(a.abs_diff(*b));
+            }
+            last = next;
+        }
+        eprintln!("worst flow step: {worst}");
+        assert!(
+            worst <= 2,
+            "a step of {worst} levels would show as stepping"
+        );
+    }
+
+    #[test]
     fn the_lights_follow_the_webs_cycles() {
         let first = &LIGHTS[0].cycle;
         // At rest: in place, at full size.
-        assert_eq!(first.at(None), ((0.0, 0.0), 1.0));
+        assert_eq!(first.at(None, false), ((0.0, 0.0), 1.0));
         // At the start of its cycle the drift is at `from`; one period later at `to`; two
         // periods later back at `from` (alternate).
-        let ((x0, y0), s0) = first.at(Some(0.0));
+        let ((x0, y0), s0) = first.at(Some(0.0), false);
         assert!((x0 - DRIFT_FROM.0).abs() < 1e-4 && (y0 - DRIFT_FROM.1).abs() < 1e-4);
         assert!((s0 - SWELL.0).abs() < 1e-4);
-        let ((x1, y1), _) = first.at(Some(38.0));
+        let ((x1, y1), _) = first.at(Some(38.0), false);
         assert!((x1 - DRIFT_TO.0).abs() < 1e-3 && (y1 - DRIFT_TO.1).abs() < 1e-3);
-        let ((x2, _), _) = first.at(Some(76.0));
+        let ((x2, _), _) = first.at(Some(76.0), false);
         assert!((x2 - DRIFT_FROM.0).abs() < 1e-3);
         // The swell peaks at its own period (11 s), on its own clock.
-        let (_, s1) = first.at(Some(11.0));
+        let (_, s1) = first.at(Some(11.0), false);
         assert!((s1 - SWELL.1).abs() < 1e-3, "{s1}");
         // A negative delay starts a light part-way through its cycle.
-        assert_ne!(LIGHTS[1].cycle.at(Some(0.0)), LIGHTS[0].cycle.at(Some(0.0)));
+        assert_ne!(
+            LIGHTS[1].cycle.at(Some(0.0), false),
+            LIGHTS[0].cycle.at(Some(0.0), false)
+        );
+    }
+
+    #[test]
+    fn flowing_wanders_through_three_places_on_half_the_drift() {
+        let first = &LIGHTS[0].cycle;
+        // `aurora-wander` over half the drift (19 s): from the first place, through the
+        // second at the middle of a pass, to the third at its end.
+        let ((x0, y0), _) = first.at(Some(0.0), true);
+        assert!((x0 - WANDER[0].0).abs() < 1e-3 && (y0 - WANDER[0].1).abs() < 1e-3);
+        let ((x1, y1), _) = first.at(Some(9.5), true);
+        assert!((x1 - WANDER[1].0).abs() < 1e-3 && (y1 - WANDER[1].1).abs() < 1e-3);
+        let ((x2, y2), _) = first.at(Some(19.0), true);
+        assert!((x2 - WANDER[2].0).abs() < 1e-3 && (y2 - WANDER[2].1).abs() < 1e-3);
+        // And it swells in 60 % of the time: the peak is at 6.6 s, not 11.
+        let (_, s) = first.at(Some(6.6), true);
+        assert!((s - SWELL.1).abs() < 1e-3, "{s}");
+    }
+
+    #[test]
+    fn the_scheme_and_strength_set_how_strongly_each_light_shows() {
+        let c = canvas();
+        assert_eq!(
+            Field::of(Scheme::Dark, AuroraLevel::Full, c).opacity,
+            [0.5, 0.5, 0.34, 0.3]
+        );
+        let light = Field::of(Scheme::Light, AuroraLevel::Full, c);
+        assert_eq!(light.opacity, [0.34, 0.34, 0.22, 0.22]);
+        assert!(light.multiply);
+        assert_eq!(
+            Field::of(Scheme::Oled, AuroraLevel::Full, c).opacity,
+            [0.3, 0.3, 0.18, 0.18]
+        );
+        // "Nhẹ": 0.2 on every light, but the light tone's and OLED's own last two stand.
+        assert_eq!(
+            Field::of(Scheme::Dusk, AuroraLevel::Subtle, c).opacity,
+            [0.2; 4]
+        );
+        assert_eq!(
+            Field::of(Scheme::Paper, AuroraLevel::Subtle, c).opacity,
+            [0.2, 0.2, 0.22, 0.22]
+        );
+        assert_eq!(
+            Field::of(Scheme::Oled, AuroraLevel::Subtle, c).opacity,
+            [0.2, 0.2, 0.18, 0.18]
+        );
+        let off = Field::of(Scheme::Dark, AuroraLevel::Off, c);
+        assert!(off.off && off.grain() == 0.0);
+    }
+
+    #[test]
+    fn a_light_canvas_is_darkened_by_the_lights_and_an_off_field_is_flat() {
+        let lights = crate::theme::resting_aurora();
+        let paper = oklch(0.955, 0.014, 80.0);
+        let full = Field::of(Scheme::Paper, AuroraLevel::Full, paper);
+        let (w, _, lit) = paint(&full, &lights, (1600.0, 1000.0), None, false);
+        let (_, _, flat) = paint(
+            &Field::of(Scheme::Paper, AuroraLevel::Off, paper),
+            &lights,
+            (1600.0, 1000.0),
+            None,
+            false,
+        );
+        let sum = |px: &[u8], x: usize, y: usize| {
+            let i = (y * w as usize + x) * 4;
+            px[i] as u32 + px[i + 1] as u32 + px[i + 2] as u32
+        };
+        // Multiplied in, a light only ever darkens the paper.
+        assert!(sum(&lit, 25, 10) < sum(&flat, 25, 10));
+        assert!(lit.iter().zip(&flat).all(|(a, b)| a <= b));
+        // Nothing is drawn where the field is off: every pixel is the canvas.
+        assert!(flat.as_chunks::<4>().0.iter().all(|p| p == &flat[..4]));
     }
 }

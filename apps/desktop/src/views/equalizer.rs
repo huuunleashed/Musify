@@ -1,7 +1,7 @@
 //! Bộ chỉnh âm (`apps/web/src/player/EqualizerPanel.tsx`): the switch, the presets, the curve
-//! as it will be heard, ten faders and the preamp, in a glass dialog over the Now Playing
-//! sheet (the web's `Dialog wide`). It opens from the sheet's sliders button; the web's
-//! Settings page, which also opens it, is not built in the client yet.
+//! as it will be heard, ten faders and the preamp, in a glass dialog over the window (the web's
+//! `Dialog wide`). It opens from the Now Playing sheet's sliders button and from the settings
+//! page, as on the web.
 
 use rune::{
     Color, Cursor, Drag, El, LineCap, Phase, Shadow, Shape, TextStyle, Transition, Tx, canvas, col,
@@ -405,18 +405,26 @@ fn fader(s: &State, index: usize) -> El {
     let fill_h = travel * (position - 0.5).abs();
     let label = band_label(BANDS[index]);
     let black = |a: f32| rune::oklcha(0.0, 0.0, 0.0, a);
+    // The web's sunken track and clear knob are glass; on a light page the well is a faint
+    // shade and the knob nearly white.
+    let light = t.tone == crate::settings::scheme::Tone::Light;
+    let (well, well_rim, well_shade) = if light {
+        (rune::oklcha(0.2, 0.02, 265.0, 0.08), black(0.06), 0.12)
+    } else {
+        (black(0.28), Color::WHITE.alpha(0.06), 0.4)
+    };
     // `pin` is left, top, right, bottom; everything centres on the 36 pt column.
     let centred = |w: f32| (FADER_W - w) / 2.0;
     let track = el()
         .pin(Some(centred(10.0)), Some(INSET), None, Some(INSET))
         .w(10.0)
         .radius(5.0)
-        .fill(black(0.28))
-        .border(1.0, Color::WHITE.alpha(0.06))
+        .fill(well)
+        .border(1.0, well_rim)
         .box_shadow(Shadow {
             y: 1.0,
             blur: 3.0,
-            color: black(0.4),
+            color: black(well_shade),
             inset: true,
             ..Default::default()
         });
@@ -435,12 +443,16 @@ fn fader(s: &State, index: usize) -> El {
         )
         .size(KNOB, KNOB)
         .radius(KNOB / 2.0)
-        .fill(Color::WHITE.alpha(0.16))
-        .border_gradient(1.0, Color::WHITE.alpha(0.55), Color::WHITE.alpha(0.12))
+        .fill(Color::WHITE.alpha(if light { 0.7 } else { 0.16 }))
+        .border_gradient(
+            1.0,
+            Color::WHITE.alpha(if light { 1.0 } else { 0.55 }),
+            Color::WHITE.alpha(if light { 0.4 } else { 0.12 }),
+        )
         .box_shadow(Shadow {
             y: 2.0,
             blur: 6.0,
-            color: black(0.45),
+            color: black(if light { 0.22 } else { 0.45 }),
             ..Default::default()
         });
     let set = move |s: &mut State, db: f64| s.playback.equalize(|eq| eq.set_gain(index, db));

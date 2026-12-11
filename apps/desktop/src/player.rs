@@ -8,6 +8,7 @@ use rune::Waker;
 use crate::api::{Api, Track};
 use crate::audio::{Engine, Failure, Mix};
 use crate::equalizer::Equalizer;
+use crate::settings::player_prefs::PlayerPrefs;
 
 /// The server is asked to fetch the next track once this much of the current one has played,
 /// as the web player does, so yt-dlp has minutes to get it ready.
@@ -307,6 +308,25 @@ impl Playback {
 
     pub fn toggle_muted(&mut self) {
         self.muted = !self.muted;
+        self.apply_mix();
+    }
+
+    /// What is kept between launches (`PREFS_KEY` on the web).
+    pub fn prefs(&self) -> PlayerPrefs {
+        PlayerPrefs {
+            volume: self.volume,
+            muted: self.muted,
+            shuffle: self.shuffle,
+            repeat: self.repeat,
+        }
+    }
+
+    /// Takes what was kept: the first queue is shuffled, or repeats, as the listener left it.
+    pub fn adopt_prefs(&mut self, prefs: PlayerPrefs) {
+        self.volume = prefs.volume;
+        self.muted = prefs.muted;
+        self.shuffle = prefs.shuffle;
+        self.repeat = prefs.repeat;
         self.apply_mix();
     }
 

@@ -956,12 +956,12 @@ fn figures_row(t: &Theme, width: f32, items: &[(&str, usize)]) -> El {
     out
 }
 
-/// Where the library lives now that there is an account (`SyncLine`). Only the library syncs
-/// here: the client keeps no settings yet.
+/// Where the library and the settings live now that there is an account (`SyncLine`).
+/// The status is the library's: the settings' round runs beside it.
 fn sync_line(s: &State) -> El {
     let t = &s.theme;
     let (line, failed) = match s.sync.status() {
-        Status::Syncing => ("Đang đồng bộ thư viện…".to_owned(), false),
+        Status::Syncing => ("Đang đồng bộ thư viện và cài đặt…".to_owned(), false),
         Status::Offline => (
             "Ngoại tuyến: thư viện sẽ đồng bộ khi có mạng.".to_owned(),
             false,
@@ -972,12 +972,15 @@ fn sync_line(s: &State) -> El {
         Status::Error(_) => ("Chưa đồng bộ được.".to_owned(), true),
         Status::Synced(Some(at)) => (
             format!(
-                "Thư viện đồng bộ với tài khoản · lúc {}",
+                "Thư viện và cài đặt đồng bộ với tài khoản · lúc {}",
                 model::format_clock(at as i64)
             ),
             false,
         ),
-        Status::Synced(None) | Status::Off => ("Thư viện đồng bộ với tài khoản.".to_owned(), false),
+        Status::Synced(None) | Status::Off => (
+            "Thư viện và cài đặt đồng bộ với tài khoản.".to_owned(),
+            false,
+        ),
     };
     text(line)
         .key("account-sync")

@@ -82,10 +82,9 @@ pub fn now_playing(s: &State, size: (f32, f32)) -> El {
                 .window_drag(),
         )
         .child(content);
-    match super::equalizer::dialog(s, size) {
-        Some(dialog) => sheet.child(dialog),
-        None => sheet,
-    }
+    // The equalizer's dialog is drawn over the whole window (`views::view`): settings opens it
+    // too.
+    sheet
 }
 
 /// The artwork's colours, and the grain over them (`PlayerBackdrop`).
@@ -129,6 +128,7 @@ fn controls(s: &State, track: &Track, window_w: f32) -> El {
         .child(
             row()
                 .center_y()
+                .child(super::backdrop_menu::backdrop_button(s))
                 .child(super::equalizer::button(s))
                 .child(sleep_button(s))
                 .child(crate::ui::more_button(s, "np-more", track, None)),
@@ -998,13 +998,28 @@ fn panel(s: &State, window_h: f32) -> El {
         .h_full()
         .min_h(0.0)
         .py(24.0)
-        .child(row().w_full().pr(12.0).child(tabs))
+        .child(
+            row()
+                .w_full()
+                .pr(12.0)
+                .gap(8.0)
+                .center_y()
+                .justify_between()
+                .child(tabs)
+                // The lyric typeface, beside the tabs while the lyrics show.
+                .child(match current {
+                    Panel::Lyrics => super::backdrop_menu::font_button(s),
+                    Panel::Queue => el().key("np-font-none"),
+                }),
+        )
         .child(scroller)
 }
 
 fn lyrics(s: &State, window_h: f32) -> El {
     let t = &s.theme;
     let np = &s.now_playing;
+    // The listener's lyric typeface.
+    let face = super::backdrop_menu::face(s);
     let quiet_text = |msg: &str| {
         text(msg)
             .font(TextStyle::new(16.0, 400.0).lh(24.0))
@@ -1065,7 +1080,7 @@ fn lyrics(s: &State, window_h: f32) -> El {
         Shown::Missing => quiet_text("Chưa có lời cho bài này.").key("np-lyrics-none"),
         Shown::Plain(words) => text(words.clone())
             .key("np-lyrics-plain")
-            .font(TextStyle::new(18.0, 400.0).lh(29.25))
+            .font(face.plain())
             .color(t.text2)
             .wrap()
             .py(24.0),
@@ -1095,7 +1110,7 @@ fn lyrics(s: &State, window_h: f32) -> El {
                 list = list.child(
                     it.child(
                         text(words)
-                            .font(font::display_face(30.0, 700.0).lh(41.25))
+                            .font(face.line())
                             .color(if on { t.text } else { t.text3 })
                             .group_color(if on { t.text } else { t.text2 })
                             .wrap()
