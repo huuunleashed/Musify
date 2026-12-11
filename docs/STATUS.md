@@ -235,12 +235,11 @@ pages are ported; where they still differ:
   the web. "Làm mới" keeps its count when the listener leaves the page and comes back (the
   web starts again at its first mix, from its query cache), and a failed "Làm mới" leaves the
   shelf as it was.
-- **The mix page** has no "Lưu vào thư viện" (see below); "Phát" and "Trộn bài" switch the
-  player's shuffle off and on as the web's do.
+- **The mix page:** "Phát" and "Trộn bài" switch the player's shuffle off and on as the web's
+  do.
 - **The track menu** holds the library's entries (favourite, add to a playlist, leave this
   playlist) and "Đến nghệ sĩ" (the web's `leadArtist`, `catalog::lead_artist`); its queue,
   download and room entries are not ported.
-- **"Lưu vào thư viện"** on playlist and album pages is not built yet.
 - **"Trộn bài"** plays a shuffled copy of the list: the player has no shuffle mode to switch on
   as the web's collection page does.
 - **Glass:** the mood and genre tiles on the search page are dark panes with a top-lit rim,
@@ -1086,3 +1085,8 @@ Newest last. One entry per milestone or owner request.
   167 desktop tests (two new); a menu favourite rendered mid-entrance and settled. The track
   menu gained "Đến nghệ sĩ" (lead artist as the web reads a credit; it closes the sheet and
   opens the artist by name): one more test, and Wham!'s page opened from a library row.
+- 2026-12-11 — **Windows client: "Lưu vào thư viện"** on playlist, album and mix pages, as the
+  web's `CollectionView` (a new playlist under the page's title with its tracks, each once:
+  `model::add_all_to_playlist`, and the toast). Their titles take the display face too (the
+  last two headings the type pass missed). 169 desktop tests (one new); a YouTube chart
+  playlist saved from its page, toast shown.

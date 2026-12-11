@@ -11,6 +11,7 @@ use crate::app::State;
 use crate::art::Size;
 use crate::catalog::{collection_eyebrow, kind_label, total_length};
 use crate::glass::{Optics, Variant, mark};
+use crate::library::model::Saved;
 use crate::theme::{Theme, font, motion};
 use crate::ui::{Icon, collection_card, cover, error_notice, icon, row_skeletons, track_row};
 
@@ -125,11 +126,32 @@ pub(super) fn shuffle_all(
     enabled: bool,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
+    quiet_action(
+        s,
+        key,
+        (Icon::Shuffle, "Trộn bài"),
+        (height, icon_size),
+        enabled,
+        on_press,
+    )
+}
+
+/// `rounded-full bg-wash px-5 font-semibold`: a button beside "Phát" (`which` is its icon and
+/// label, `size` its height and the icon's).
+fn quiet_action(
+    s: &State,
+    key: &str,
+    which: (Icon, &str),
+    size: (f32, f32),
+    enabled: bool,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
     let t = &s.theme;
+    let ((glyph, label), (height, icon_size)) = (which, size);
     let mut button = row()
         .key(key.to_owned())
         .role("button")
-        .label("Trộn bài")
+        .label(label.to_owned())
         .disabled(!enabled)
         .focusable(enabled)
         .press_on_return()
@@ -139,9 +161,9 @@ pub(super) fn shuffle_all(
         .center_y()
         .radius(height / 2.0)
         .fill(t.hover)
-        .child(icon(Icon::Shuffle, icon_size, t.text))
+        .child(icon(glyph, icon_size, t.text))
         .child(
-            text("Trộn bài")
+            text(label.to_owned())
                 .font(TextStyle::new(16.0, 600.0))
                 .color(t.text),
         );
@@ -225,6 +247,28 @@ fn mosaic(s: &State, tracks: &[Track], size: f32) -> El {
     grid
 }
 
+/// "Lưu vào thư viện": the page's tracks as a new playlist under its title.
+pub(super) fn save_to_library(s: &State, key: &str, title: &str, tracks: &[Track]) -> El {
+    let (title, saved) = (
+        title.to_owned(),
+        tracks.iter().map(Saved::from_track).collect::<Vec<_>>(),
+    );
+    quiet_action(
+        s,
+        key,
+        (Icon::ListPlus, "Lưu vào thư viện"),
+        (48.0, 20.0),
+        !tracks.is_empty(),
+        move |s: &mut State| {
+            let Some(id) = s.library.create_playlist(&title, None) else {
+                return;
+            };
+            s.library.add_all_to_playlist(&id, &saved);
+            s.toast.show(format!("Đã lưu \"{title}\" vào thư viện"));
+        },
+    )
+}
+
 fn opened(s: &State, kind: CollectionKind, page: &CollectionPage, window_w: f32) -> El {
     let t = &s.theme;
     let card = &page.card;
@@ -240,12 +284,12 @@ fn opened(s: &State, kind: CollectionKind, page: &CollectionPage, window_w: f32)
         .min_w(0.0)
         .child(eyebrow(&collection_eyebrow(kind, card.year), t))
         .child(
+            // `font-display text-5xl xl:text-6xl font-bold leading-tight`.
             text(card.name.clone())
-                .font(
-                    TextStyle::new(if window_w >= 1280.0 { 60.0 } else { 48.0 }, 700.0)
-                        .lh(if window_w >= 1280.0 { 72.0 } else { 58.0 })
-                        .tracking(-1.0),
-                )
+                .font({
+                    let size = if window_w >= 1280.0 { 60.0 } else { 48.0 };
+                    font::display_face(size, 700.0).lh(size * 1.25)
+                })
                 .color(t.text)
                 .wrap()
                 .mt(4.0)
@@ -302,6 +346,12 @@ fn opened(s: &State, kind: CollectionKind, page: &CollectionPage, window_w: f32)
                 20.0,
                 has_tracks,
                 |s: &mut State| s.play_from("collection-shuffled", 0),
+            ))
+            .child(save_to_library(
+                s,
+                "collection-save",
+                &card.name,
+                &page.tracks,
             )),
     );
     let header = row()

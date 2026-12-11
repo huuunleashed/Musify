@@ -38,6 +38,7 @@ pub enum Icon {
     Back,
     /// lucide `list-music`.
     ListMusic,
+    ListPlus,
     /// lucide `arrow-up-right`.
     ArrowUpRight,
     /// Lucide's `library-big`, the web nav's Thư viện.
@@ -84,6 +85,7 @@ pub fn icon(which: Icon, size: f32, color: Color) -> El {
             .stroke_svg("M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6", 1.9, LineCap::Round, color),
         Icon::Back => s.stroke_svg("M12 19l-7-7l7-7M19 12H5", 2.0, LineCap::Round, color),
         Icon::ListMusic => s.stroke_svg("M21 15V6M18.5 18a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5M12 12H3M16 6H3M12 18H3", 2.0, LineCap::Round, color),
+        Icon::ListPlus => s.stroke_svg("M11 12H3M16 6H3M16 18H3M18 9v6M21 12h-6", 2.0, LineCap::Round, color),
         Icon::ArrowUpRight => s.stroke_svg("M7 7h10v10M7 17L17 7", 2.0, LineCap::Round, color),
         Icon::Library => s.stroke_svg("M4 3h6a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM7 3v18M20.4 18.9c.2.5-.1 1.1-.6 1.3l-1.9.7c-.5.2-1.1-.1-1.3-.6L11.1 5.1c-.2-.5.1-1.1.6-1.3l1.9-.7c.5-.2 1.1.1 1.3.6Z", 1.8, LineCap::Round, color),
         Icon::Heart => s.stroke_svg(HEART, 1.8, LineCap::Round, color),

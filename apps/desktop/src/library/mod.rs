@@ -343,6 +343,12 @@ impl Library {
         self.commit();
     }
 
+    pub fn add_all_to_playlist(&mut self, id: &str, tracks: &[Saved]) {
+        self.data.synced.playlists =
+            model::add_all_to_playlist(&self.data.synced.playlists, id, tracks);
+        self.commit();
+    }
+
     pub fn remove_from_playlist(&mut self, id: &str, track_id: &str) {
         self.data.synced.playlists =
             model::remove_from_playlist(&self.data.synced.playlists, id, track_id);

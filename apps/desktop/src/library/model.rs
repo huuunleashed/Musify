@@ -154,6 +154,29 @@ pub fn add_to_playlist(playlists: &[Playlist], playlist_id: &str, track: &Saved)
         .collect()
 }
 
+/// `addAllToPlaylist`: appends the tracks the playlist lacks, each once, in their order.
+pub fn add_all_to_playlist(
+    playlists: &[Playlist],
+    playlist_id: &str,
+    tracks: &[Saved],
+) -> Vec<Playlist> {
+    playlists
+        .iter()
+        .map(|p| {
+            if p.id != playlist_id {
+                return p.clone();
+            }
+            let mut p = p.clone();
+            for t in tracks {
+                if !p.tracks.iter().any(|kept| kept.id == t.id) {
+                    p.tracks.push(t.clone());
+                }
+            }
+            p
+        })
+        .collect()
+}
+
 pub fn remove_from_playlist(
     playlists: &[Playlist],
     playlist_id: &str,
@@ -297,6 +320,31 @@ mod tests {
 
     fn ids(tracks: &[Saved]) -> Vec<&str> {
         tracks.iter().map(|t| t.id.as_str()).collect()
+    }
+
+    #[test]
+    fn adding_a_list_appends_what_the_playlist_lacks_once_each() {
+        let lists = vec![
+            Playlist {
+                id: "p".into(),
+                name: "Mới".into(),
+                created_at: 0.0,
+                tracks: vec![track("b")],
+            },
+            Playlist {
+                id: "q".into(),
+                name: "Khác".into(),
+                created_at: 0.0,
+                tracks: vec![],
+            },
+        ];
+        let added = add_all_to_playlist(
+            &lists,
+            "p",
+            &[track("a"), track("b"), track("c"), track("a")],
+        );
+        assert_eq!(ids(&added[0].tracks), ["b", "a", "c"]);
+        assert!(added[1].tracks.is_empty(), "other playlists are left alone");
     }
 
     #[test]

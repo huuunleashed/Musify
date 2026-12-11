@@ -5,7 +5,7 @@
 
 use rune::{El, TextStyle, col, el, row, text};
 
-use super::collection::{eyebrow, play_all, shuffle_all};
+use super::collection::{eyebrow, play_all, save_to_library, shuffle_all};
 use crate::api::Track;
 use crate::app::{Load, State};
 use crate::art::Size;
@@ -75,12 +75,12 @@ fn opened(s: &State, card: &MixCard, tracks: &[Track], window_w: f32) -> El {
         .min_w(0.0)
         .child(eyebrow("Mix dành cho bạn", t))
         .child(
+            // `font-display text-5xl xl:text-6xl font-bold leading-tight`.
             text(card.title.clone())
-                .font(
-                    TextStyle::new(if window_w >= 1280.0 { 60.0 } else { 48.0 }, 700.0)
-                        .lh(if window_w >= 1280.0 { 72.0 } else { 58.0 })
-                        .tracking(-1.0),
-                )
+                .font({
+                    let size = if window_w >= 1280.0 { 60.0 } else { 48.0 };
+                    font::display_face(size, 700.0).lh(size * 1.25)
+                })
                 .color(t.text)
                 .wrap()
                 .mt(4.0)
@@ -100,7 +100,6 @@ fn opened(s: &State, card: &MixCard, tracks: &[Track], window_w: f32) -> El {
                 .mt(4.0),
         )
         .child(
-            // "Lưu vào thư viện" is not built on any collection page of this client yet.
             row()
                 .mt(20.0)
                 .gap(8.0)
@@ -122,7 +121,8 @@ fn opened(s: &State, card: &MixCard, tracks: &[Track], window_w: f32) -> El {
                     20.0,
                     has_tracks,
                     |s: &mut State| browse::play_mix(s, true),
-                )),
+                ))
+                .child(save_to_library(s, "mix-save", &card.title, tracks)),
         );
     let header = row()
         .key("mix-header")
