@@ -356,9 +356,9 @@ Features:
 
 ## Next up
 
-1. Audio on the live server: the lookup fixes of 2026-12-11 are deployed (log); store
-   the signed-in cookie export on Railway, then confirm, signed in, that whole songs
-   play to the end, and read `issued_apart` on the CDN's refusals.
+1. Audio on the live server: the lookup fixes and signed-in cookies of 2026-12-11 are
+   live (log); confirm, signed in, that whole songs play to the end, and read
+   `issued_apart` on the CDN's refusals after a few days of use.
 2. Make yt-dlp's time limit a setting and give the quick start more room on slow
    hosts (at 0.1 CPU yt-dlp needs about 60 s against a fixed 25 s), so a free
    0.1-CPU host becomes an option again.
@@ -981,10 +981,14 @@ Newest last. One entry per milestone or owner request.
   unit-tested). Pushed with the Windows client's 23 unpushed commits (`5544aae..5816a5e`) and
   deployed on Railway as `cece1b4d` (03:57 UTC; the push itself deployed nothing, see the
   watch paths in DEPLOY.md): health 200, and the start log leaves the cookie way out
-  (`ways=visionos; web_music`) because the live cookies are still signed out. A signed-in
-  export is ready on the owner's machine; storing it on Railway is the owner's step. The
-  player-side half (moving on to the next song when one cannot play, rather than stopping)
-  is not done.
+  (`ways=visionos; web_music`) because the live cookies were still signed out. The owner
+  then stored a fresh signed-in export (youtube.com only, 26 cookies, `SID`,
+  `__Secure-1PSID` and `LOGIN_INFO` present; checked by name, values never read) and the
+  local copy was deleted; Railway redeployed as `b0321721` (04:07 UTC), whose start log says
+  "YouTube cookies: in use" with all three ways. Not verified: a whole song played on the live
+  server since (needs a signed-in listener; the cookie way is only asked when the other two
+  fail). The player-side half (moving on to the next song when one cannot play, rather than
+  stopping) is not done.
 
 - 2026-12-11 — **Windows client: the owner's first feedback on the installed app.** Four
   reports: the timer did not move while music played, popups showed something wrong before
