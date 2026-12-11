@@ -69,6 +69,7 @@ no sound and Rune's player time does not run there; play audio in a real window
 | `src/library/` | The library (favourites, history, playlists, play counts, the timed play log, list views) in the web's shapes, kept in `%APPDATA%\Musify`, and the listener's taste made from it (`taste.rs`). |
 | `src/browse.rs` | Home, mix and charts data: the loads, the home page's parts made from the library, the mix page. |
 | `src/sync.rs` | Keeps the library in step with the account (`/me/sync/library`), with the web's three-way merge. |
+| `src/account.rs`, `src/account/` | The account page: its forms, the account's picture, name, password and devices, the toasts its actions leave; the checks and formats (`model.rs`), "Thói quen nghe" (`listening.rs`), a picture made ready to send (`avatar.rs`). |
 | `src/views/` | The shell (`mod.rs`), nav capsule, dock, pages, dialogs. One file per surface. |
 
 Rune in one paragraph: a view is a plain function `fn(&State, &mut Cx) -> El` that builds an

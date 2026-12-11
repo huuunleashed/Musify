@@ -39,6 +39,18 @@ starts from its web source, not from a blank page. Read `README.md` here first.
   role and a Vietnamese label.
 - Pure logic (parsing, merging, formatting) lives in plain functions with `#[cfg(test)]`
   tests next to them.
+- A new `Route` also needs an arm in `catalog.rs`'s three `match`es on the route (`arrive`,
+  `want_page_art`, `retry_page`); the compiler lists them.
+- Focus: when a focused form goes away (signed in, signed out), call `tx.blur()`, or Rune
+  moves focus to the next focusable element and draws its ring there. To focus a field on a
+  page a press opens, `tx.focus_when_shown(key, false)` in that handler (`.autofocus()` did
+  not take there). A field whose state is an `Option` (a dialog, an in-place editor) binds
+  with `on_edit_opt`, so an edit arriving as it closes does not bring it back.
+- Toasts: the account page has the web's (`AccountPage::toast`, shown window-wide by
+  `views::account::toast`). Lift them into a module of their own when another feature needs
+  them, rather than calling into the account page.
+- Files: Rune's `native-file-dialog` feature is on (Windows' own Open dialog):
+  `tx.open_file(FileDialogOptions { … }.filter(…), |s, result, tx| …)`.
 
 ## Rules
 
@@ -74,6 +86,22 @@ signs in through the dialog (`type` sends a character every 35 ms: leave room be
 event, or give it `"wait_s"`). The server takes 15 sign-ins per 15 minutes per address, shared
 by everyone testing here: sign in once per run, and render signed-out pages where you can.
 `RUNE_DIRS_ROOT=<folder>` keeps a run's library and sync files off the real `%APPDATA%\Musify`.
+
+Scripted runs, learnt on the account page:
+
+- One sign-in, many pictures: `--out DIR --start 1 --fps 10 --every 10 --frames N` writes one
+  PNG a second for the whole run. At `--fps 1` the tree only changes once a second, so a tap
+  between two frames finds nothing; give taps `"wait_s": 3`. An element outside the window
+  cannot be tapped: make `--size` taller (`1280x2200`) rather than scrolling.
+- `{"type":"key","name":"a","ctrl":true}` does not select inside a secure field (Rune turns
+  selection off there): typing again appends to the password.
+- A file dialog is answered by the script: `{"type":"file-dialog","path":"…"}`.
+- Seed the library a page reads (play counts: `<RUNE_DIRS_ROOT>/data/Musify/plays.json`) for a
+  page that shows listening data.
+- Destructive account checks (password, devices, deleting) go on a throwaway account, never
+  on the shared QA ones: `POST /api/admin/users` with the QA admin's token makes one already
+  approved, signing in to it through the API gives it other devices, and the page deletes it
+  at the end. A script that holds a password is deleted when the run ends.
 
 In a separate worktree, seed its `apps/desktop/target/debug` with a copy of the main
 checkout's before the first build, so Rune is not rebuilt (a few minutes); its own target

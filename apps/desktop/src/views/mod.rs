@@ -3,6 +3,7 @@
 //! to bend. The nav capsule floats at the top, inside the titlebar the app draws itself; the
 //! dock floats at the bottom; dialogs go over everything.
 
+mod account;
 mod artist;
 mod back;
 mod charts;
@@ -62,6 +63,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(form) = &s.sign_in {
         root = root.child(sign_in::sign_in(s, form));
     }
+    if let Some(dialog) = account::delete_dialog(s) {
+        root = root.child(dialog);
+    }
+    if let Some(toast) = account::toast(s) {
+        root = root.child(toast);
+    }
     root
 }
 
@@ -108,6 +115,7 @@ fn page(s: &State, width: f32) -> El {
         Route::Genre(id) => collection::genre(s, id, width),
         Route::Library => library::library(s, width),
         Route::Mix(id) => mix::mix(s, id, width),
+        Route::Account => account::account(s, width),
     };
     // A page of its own per address, so each opens at the top as the web's `ScrollToTop` does.
     let key = match &s.route {
@@ -120,6 +128,7 @@ fn page(s: &State, width: f32) -> El {
         Route::Genre(id) => format!("page-genre-{id}"),
         Route::Library => "page-library".to_owned(),
         Route::Mix(id) => format!("page-mix-{id}"),
+        Route::Account => "page-account".to_owned(),
     };
     col()
         .key(key)

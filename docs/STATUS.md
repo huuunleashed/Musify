@@ -34,7 +34,7 @@ The owner's brief for the rewrite, still the yardstick for every change:
 | Relax mode (widget grid) | Done | `design/relax.ts`, `features/relax` |
 | Liquid Glass | Refraction in Chromium, frost elsewhere | `glass` |
 | Deployment | Live: web app on GitHub Pages, server on Railway | `.github/workflows/pages.yml`, `Dockerfile`, `deploy/`, `docs/DEPLOY.md` |
-| Windows client (native, Rune) | Prototype: shell, glass, home (with its library-fed sections) and mix pages, charts, search, artist, playlist, album and genre pages, back navigation, library and its sync, the Now Playing sheet, sign-in, playback, dock | `apps/desktop` |
+| Windows client (native, Rune) | Prototype: shell, glass, home (with its library-fed sections) and mix pages, charts, search, artist, playlist, album and genre pages, back navigation, library and its sync, the Now Playing sheet, the account page, sign-in, playback, dock | `apps/desktop` |
 | Android shell | Removed; to be rebuilt on `apps/web` | — |
 
 Tests: 351 in the web app, 234 in Rust, 5 in Express. The smoke test checks 39
@@ -207,9 +207,29 @@ Each of these was made on purpose. Change one only with a reason, and record it 
 
 ## Missing in the Windows client compared with the web app
 
-To port, with the web app as the reference: Listen Together, account pages, settings and
+To port, with the web app as the reference: Listen Together, settings and
 appearance (schemes, accents, wallpapers, glass clarity), Conclude, relax mode, notices,
 downloads, the equalizer (Rune exposes no audio path to filter), import and export.
+
+The account page ("Tài khoản", built 2026-12-11, `src/account.rs`, `src/views/account.rs`) is
+ported; where it differs from the web:
+- **Left out with what is not built:** the "Đã tải" count (downloads), "Xem Musify Conclude"
+  (Conclude), and the offline note's "nhạc đã tải về vẫn phát được". The sync line names the
+  library only ("Thư viện đồng bộ với tài khoản"), since the client syncs no settings yet.
+- **Reached from the nav's account button:** signed out it opens the page (the web reaches it
+  from the settings popover's "Đăng nhập hoặc đăng ký"); signed in its menu leads there, and
+  the button shows the account's picture, which the web's nav does not.
+- **Profile pictures** are read as JPEG, PNG or WebP (the web takes whatever the browser
+  decodes, GIF, AVIF and BMP too) and sent as JPEG, or PNG when the picture has see-through
+  parts (the web sends WebP). The Open dialog is Windows' own (`native-file-dialog`).
+- **Toasts** exist for the account page's actions only (`account.rs`, shown by
+  `views::account::toast`); other features still have none. Lift it into its own module when
+  another needs one.
+- **Placeholders** (restoring, devices loading) do not pulse; a picture being sent dims
+  instead of pulsing. The display font is Inter.
+- **Not seen in a real window:** the native Open dialog (headless runs answer it from the
+  script) and the "Đang ngoại tuyến" state (a headless run keeps no session to find
+  unreachable).
 
 Home (with its library-fed sections), mix, charts, search, artist, playlist, album and genre
 pages are ported; where they still differ:
@@ -240,9 +260,9 @@ pages are ported; where they still differ:
 The library is ported, without what depends on parts not built yet: the "Đã tải" tab, "Tải
 tất cả" and the "Đã tải về" filter (downloads), "Gửi vào phòng" (rooms), "Nhập playlist"
 (import), the track menu's queue, download, room and artist entries, toasts after an action,
-the settings document of the sync (no appearance settings yet), the account page's sync
-status, the page art following the first favourite and the rows' entrance stagger. The
-display font is Inter, not Bricolage Grotesque.
+the settings document of the sync (no appearance settings yet), the page art following the
+first favourite and the rows' entrance stagger. The display font is Inter, not Bricolage
+Grotesque.
 A playlist open in the library closes with the titlebar's back, as the browser's back does on
 the web.
 
@@ -270,8 +290,8 @@ Desktop work: a tray icon and auto-update checks (the installer already replaces
 The library is ported, without what depends on parts not built yet: the "Đã tải" tab, "Tải
 tất cả" and the "Đã tải về" filter (downloads), "Gửi vào phòng" (rooms), "Nhập playlist"
 (import), the track menu's queue, download, room and artist entries, toasts after an action,
-the settings document of the sync (no appearance settings yet), the account page's sync
-status, the page art following the first favourite, the rows' entrance stagger and the
+the settings document of the sync (no appearance settings yet), the page art following the
+first favourite, the rows' entrance stagger and the
 moving equaliser bars (a still speaker icon
 marks the playing row, as elsewhere in the client). "Phát tất cả" is the accent, not tinted
 glass: the Windows glass has no tinted variant yet. The display font is Inter, not Bricolage
@@ -1008,3 +1028,26 @@ Newest last. One entry per milestone or owner request.
     runs while Rune says Playing; `duration()` takes the catalogue's in that case. Open: if the
     owner sees it again, what the bar shows (0:00 or a fixed time, and the total).
   Verified: 145 desktop tests (two new), fmt and clippy clean, headless and real-window renders.
+
+- 2026-12-11 — **Windows client: the account page** (sub-agent, own branch), for the owner's
+  "Không có trang cá nhân". `src/account.rs` (state, workers, toasts), `account/model.rs`
+  (names, initials, the forms' checks, device labels, `vi-VN` times and counts),
+  `account/listening.rs` ("Thói quen nghe"), `account/avatar.rs` (crop, scale, encode a
+  picture), `views/account.rs`; following `features/account/*` and `account/*` on the web.
+  Signed out: "Đăng nhập" / "Đăng ký" (a request for an admin to approve) and "Quên mật
+  khẩu?" when the server sends codes. Signed in: picture (set, change, remove, through
+  Windows' Open dialog: Rune's `native-file-dialog` feature, no new crate on Windows), name
+  edited in place, e-mail, counts, the sync line (`sync::Status`), "Đăng xuất", password,
+  devices and signing them out, "Xóa tài khoản" for everyone but the owner. Beside it what
+  the device has heard, with "Xóa số liệu trên thiết bị này" (`Library::clear_stats`,
+  `PlayLog::clear`). The nav's account button opens the page signed out and its menu leads
+  there signed in; the picture shows in the button. A saved session the server cannot be
+  asked about at launch shows "Đang ngoại tuyến" and is tried again each minute. Differences
+  are under "Missing in the Windows client". Verified by headless runs against the local
+  server: signed out (sign-in, register with its three checks and a real request,
+  "Quên mật khẩu?" through both steps with the log mailer), signed in as the QA listener
+  (counts, sync line, devices, seeded stats, name editor, password check, picture uploaded
+  and removed again, the nav menu), and on two throwaway accounts made for it and deleted
+  through the page at the end (password changed, signed out and back in with the new one,
+  wrong password on delete, rename saved, one device and then all others signed out, stats
+  cleared). 162 desktop tests (17 new), fmt and clippy clean.

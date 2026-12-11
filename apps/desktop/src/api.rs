@@ -729,6 +729,211 @@ impl Api {
     }
 }
 
+// ---------------------------------------------------------------- the account page
+
+/// What `GET /me` says about the signed-in person beyond who they are.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    #[serde(default)]
+    pub is_owner: bool,
+    /// The owner's password comes from the server's settings and is changed there.
+    #[serde(default)]
+    pub password_fixed: bool,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+}
+
+/// `GET /me` and `PATCH /me`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Me {
+    #[serde(default)]
+    pub user: Option<User>,
+    #[serde(default)]
+    pub profile: Option<Profile>,
+}
+
+/// A device signed in to the account, as `GET /me/sessions` lists it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionRow {
+    pub id: String,
+    #[serde(default)]
+    pub user_agent: Option<String>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub last_used_at: Option<String>,
+    #[serde(default)]
+    pub current: bool,
+}
+
+#[derive(Deserialize)]
+struct Sessions {
+    #[serde(default)]
+    sessions: Vec<SessionRow>,
+}
+
+/// The server's note, where an answer carries one.
+#[derive(Deserialize)]
+struct Note {
+    message: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Picture {
+    avatar_url: Option<String>,
+}
+
+impl Api {
+    fn with_session(
+        &self,
+        req: ureq::RequestBuilder<ureq::typestate::WithBody>,
+    ) -> ureq::RequestBuilder<ureq::typestate::WithBody> {
+        let req = req.header("X-Requested-With", "XMLHttpRequest");
+        match self.bearer() {
+            Some(b) => req.header("Authorization", b),
+            None => req,
+        }
+    }
+
+    fn patch<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T, ApiError> {
+        let req = self.with_session(self.agent.patch(self.url(path)));
+        read(req.send_json(body).map_err(ApiError::network)?)
+    }
+
+    /// `DELETE`, with a JSON body when the route reads one (`DELETE /me` takes the password).
+    fn delete(
+        &self,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<serde_json::Value, ApiError> {
+        let req = self.with_session(self.agent.delete(self.url(path)).force_send_body());
+        let resp = match body {
+            Some(b) => req.send_json(b),
+            None => req.send_empty(),
+        };
+        read(resp.map_err(ApiError::network)?)
+    }
+
+    pub fn me(&self) -> Result<Me, ApiError> {
+        self.get("/me", &[])
+    }
+
+    /// Saves a new display name (2–120 characters); the answer carries the renamed user.
+    pub fn rename(&self, full_name: &str) -> Result<Me, ApiError> {
+        self.patch("/me", &serde_json::json!({ "fullName": full_name }))
+    }
+
+    /// How many other devices were signed out.
+    pub fn change_password(&self, current: &str, next: &str) -> Result<u64, ApiError> {
+        let (answer, _): (serde_json::Value, _) = self.post(
+            "/me/password",
+            &serde_json::json!({ "currentPassword": current, "newPassword": next }),
+            None,
+        )?;
+        Ok(answer
+            .get("endedSessions")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0))
+    }
+
+    /// Deletes the account and everything the server keeps for it.
+    pub fn delete_account(&self, password: &str) -> Result<(), ApiError> {
+        self.delete("/me", Some(&serde_json::json!({ "password": password })))?;
+        Ok(())
+    }
+
+    pub fn sessions(&self) -> Result<Vec<SessionRow>, ApiError> {
+        Ok(self.get::<Sessions>("/me/sessions", &[])?.sessions)
+    }
+
+    pub fn end_session(&self, id: &str) -> Result<(), ApiError> {
+        self.delete(&format!("/me/sessions/{}", encode(id)), None)?;
+        Ok(())
+    }
+
+    /// Ends every session but this one; how many ended.
+    pub fn end_other_sessions(&self) -> Result<u64, ApiError> {
+        let answer = self.delete("/me/sessions", None)?;
+        Ok(answer
+            .get("ended")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0))
+    }
+
+    /// The path of an account's picture (`/api/avatars/<id>?v=…`), or `None` without one.
+    pub fn avatar_path(&self, user_id: &str) -> Result<Option<String>, ApiError> {
+        let meta: Picture = self.get(&format!("/avatars/{}/meta", encode(user_id)), &[])?;
+        Ok(meta.avatar_url)
+    }
+
+    /// Stores a picture given as a `data:image/…;base64,…` URL; the answer is its new path.
+    pub fn put_avatar(&self, data_url: &str) -> Result<Option<String>, ApiError> {
+        let answer: Picture = self.put(
+            "/profile/avatar",
+            &serde_json::json!({ "dataUrl": data_url }),
+        )?;
+        Ok(answer.avatar_url)
+    }
+
+    pub fn delete_avatar(&self) -> Result<(), ApiError> {
+        self.delete("/profile/avatar", None)?;
+        Ok(())
+    }
+
+    /// Sends a registration request for an admin to approve; the answer is the server's note.
+    pub fn register_request(
+        &self,
+        email: &str,
+        full_name: &str,
+        password: &str,
+        note: &str,
+    ) -> Result<Option<String>, ApiError> {
+        let (answer, _): (Note, _) = self.post(
+            "/auth/register-request",
+            &serde_json::json!({
+                "email": email,
+                "fullName": full_name,
+                "password": password,
+                "note": note,
+            }),
+            None,
+        )?;
+        Ok(answer.message)
+    }
+
+    /// Asks for a reset code by e-mail. The server answers the same whether or not the address
+    /// has an account.
+    pub fn forgot_password(&self, email: &str) -> Result<Option<String>, ApiError> {
+        let (answer, _): (Note, _) = self.post(
+            "/auth/forgot-password",
+            &serde_json::json!({ "email": email }),
+            None,
+        )?;
+        Ok(answer.message)
+    }
+
+    pub fn reset_password(
+        &self,
+        email: &str,
+        code: &str,
+        new_password: &str,
+    ) -> Result<Option<String>, ApiError> {
+        let (answer, _): (Note, _) = self.post(
+            "/auth/reset-password",
+            &serde_json::json!({ "email": email, "code": code, "newPassword": new_password }),
+            None,
+        )?;
+        Ok(answer.message)
+    }
+}
+
 fn read<T: DeserializeOwned>(mut resp: Response<ureq::Body>) -> Result<T, ApiError> {
     let status = resp.status().as_u16();
     let text = resp

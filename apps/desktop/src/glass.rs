@@ -208,6 +208,10 @@ pub mod mark {
     pub const NP_CLOSE: u32 = 50;
     pub const NP_PLAY: u32 = 51;
     pub const NP_POPOVER: u32 = 52;
+    /// The account page's one primary button (one signed-out form shows at a time).
+    pub const ACCOUNT_PRIMARY: u32 = 60;
+    /// "Xóa tài khoản?".
+    pub const ACCOUNT_DIALOG: u32 = 61;
 }
 
 // ---------------------------------------------------------------- the profile
