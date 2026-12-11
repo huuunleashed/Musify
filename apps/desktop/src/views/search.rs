@@ -14,6 +14,7 @@ use crate::api::{ArtistCard, Collection, GenreChip, Track};
 use crate::app::{Load, State};
 use crate::catalog::{Filter, Shown, columns};
 use crate::glass::{Variant, mark};
+use crate::settings::scheme::Tone;
 use crate::theme::{font, motion};
 use crate::ui::{
     Icon, collection_card, empty_state, error_notice, icon, row_skeletons, section_title,
@@ -357,6 +358,21 @@ fn genre_tile(s: &State, g: &GenreChip, w: f32, key: String) -> El {
     const RADIUS: f32 = 22.0;
     let hue = rune::color::hex(&g.color).unwrap_or(t.accent);
     let id = g.id.clone();
+    // A light scheme's glass is white where a dark one's is ink.
+    let (pane, tint, rim_top, rim_bottom) = match t.tone {
+        Tone::Dark => (
+            oklcha(0.13, 0.015, 265.0, 0.62),
+            oklcha(0.18, 0.02, 265.0, 0.18),
+            Color::WHITE.alpha(0.34),
+            Color::WHITE.alpha(0.08),
+        ),
+        Tone::Light => (
+            Color::WHITE.alpha(0.5),
+            Color::WHITE.alpha(0.12),
+            Color::WHITE.alpha(0.9),
+            Color::WHITE.alpha(0.3),
+        ),
+    };
     // `.genre-light`: `inset: -18% -4% 34% 44%`, a radial glow out to its closest sides. The
     // web's lens blurs it; the extra stops give the same soft edge without one.
     let (lw, lh) = (w * 0.60, H * 0.84);
@@ -390,7 +406,7 @@ fn genre_tile(s: &State, g: &GenreChip, w: f32, key: String) -> El {
         .size(w, H)
         .radius(RADIUS)
         .clip_rounded(RADIUS)
-        .fill(oklcha(0.13, 0.015, 265.0, 0.62))
+        .fill(pane)
         .hover_group()
         .press_scale(0.97)
         .press_motion(motion::snappy(), motion::snappy())
@@ -400,8 +416,8 @@ fn genre_tile(s: &State, g: &GenreChip, w: f32, key: String) -> El {
             row()
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .radius(RADIUS)
-                .fill(oklcha(0.18, 0.02, 265.0, 0.18))
-                .border_gradient(1.0, Color::WHITE.alpha(0.34), Color::WHITE.alpha(0.08))
+                .fill(tint)
+                .border_gradient(1.0, rim_top, rim_bottom)
                 .px(16.0)
                 .pb(12.0)
                 .gap(8.0)

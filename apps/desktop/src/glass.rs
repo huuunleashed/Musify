@@ -28,6 +28,8 @@ use rune::compose::{Compositor, DeviceKey, Frame};
 use rune::render::{EffectPhase, EffectSite};
 use rune::wgpu;
 
+use crate::settings::scheme::{Scheme, Tone};
+
 /// The lens: how wide the bevel is, how far its rim moves the backdrop, and how much red and
 /// blue part at the rim. Points, as the web's `GlassOptics`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,8 +61,57 @@ const IOR: f32 = 1.5;
 const SPECULAR: f32 = 0.65;
 /// Degrees: 0 = light from the top.
 const LIGHT_ANGLE: f32 = 0.0;
-/// `--lg-clarity`: 1 is nearly clear.
-const CLARITY: f32 = 0.95;
+
+/// Which tier of the material is in effect (`GlassMode` in `mode.ts`). The lens works on every
+/// Windows machine, so the web's "this browser cannot refract" does not arise: the listener's
+/// settings decide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// The backdrop bent through the lens, with frost, tint and rim.
+    Refract,
+    /// Frost, tint and rim, without the lens ("Kính mờ").
+    Frost,
+    /// Opaque surfaces, with the rim ("Độ trong suốt: Tắt").
+    Solid,
+}
+
+/// What the compositor needs of the page's look, which the app sets as the listener changes it:
+/// the scheme (its tone and ink), the clarity (`--lg-clarity`, 1 is nearly clear), the tier and
+/// the accent the tinted variant carries.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub scheme: Scheme,
+    pub clarity: f32,
+    pub mode: Mode,
+    pub accent: rune::Color,
+}
+
+impl Default for Look {
+    /// The owner's defaults (2026-11-28): clarity 0.95, the lens on, the dark scheme.
+    fn default() -> Self {
+        Self {
+            scheme: Scheme::Dark,
+            clarity: 0.95,
+            mode: Mode::Refract,
+            accent: crate::theme::accent(crate::theme::RESTING_HUE),
+        }
+    }
+}
+
+/// The compositor's copy of the look. It fills a pane's slot away from the state, so the poll
+/// that changes the look hands it here; the resting look until then.
+static LOOK: std::sync::Mutex<Option<Look>> = std::sync::Mutex::new(None);
+
+/// The look glass is drawn in from the next frame.
+pub fn set_look(look: Look) {
+    if let Ok(mut l) = LOOK.lock() {
+        *l = Some(look);
+    }
+}
+
+pub fn current() -> Look {
+    LOOK.lock().ok().and_then(|l| *l).unwrap_or_default()
+}
 
 /// The web's glass variants (`data-lg-variant` in `glass.css`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,26 +126,6 @@ pub enum Variant {
     Tinted,
     /// A well inside another glass surface (segmented control tracks, fields).
     Sunken,
-}
-
-/// The accent the tinted variant is (`--accent`), which follows the artwork. The compositor
-/// fills a pane's slot away from the state, so the poll that moves the accent hands it here;
-/// `None` until then, the resting accent.
-static ACCENT: std::sync::Mutex<Option<rune::Color>> = std::sync::Mutex::new(None);
-
-/// Tints the tinted panes with `accent` from the next frame drawn.
-pub fn set_accent(accent: rune::Color) {
-    if let Ok(mut a) = ACCENT.lock() {
-        *a = Some(accent);
-    }
-}
-
-fn accent() -> rune::Color {
-    ACCENT
-        .lock()
-        .ok()
-        .and_then(|a| *a)
-        .unwrap_or_else(|| crate::theme::theme().accent)
 }
 
 /// What `glass.css` gives a variant: the tint over the filtered backdrop and the filter chain.
@@ -128,45 +159,140 @@ impl Variant {
             .unwrap_or(Variant::Regular)
     }
 
-    fn material(self) -> Material {
-        // `.lg`: `--lg-ink` oklch(0.22 0.02 265) between `--lg-dense` and `--lg-thin` by clarity.
-        let ink = |thin: f32| {
-            let [r, g, b] = encode(rune::oklch(0.22, 0.02, 265.0));
-            [r, g, b, 0.8 - (0.8 - thin) * CLARITY]
+    /// `glass.css` and the scheme rules of `themes.css`, for this variant in `look`: the tint
+    /// is the scheme's ink between its dense and thin strengths by the clarity, the frost and
+    /// the backdrop's brightness follow the clarity, and a scheme of the light tone lifts the
+    /// backdrop where a dark one dims it.
+    fn material(self, look: &Look) -> Material {
+        let c = look.clarity.clamp(0.0, 1.0);
+        let scheme = look.scheme;
+        let light = scheme.tone() == Tone::Light;
+        let lens = look.mode == Mode::Refract;
+        // The tint's ink and its two strengths (`--lg-ink`, `--lg-dense`, `--lg-thin`).
+        let (ink, dense, thin) = match scheme {
+            Scheme::Dark => (rune::oklch(0.22, 0.02, 265.0), 0.8, 0.04),
+            Scheme::Light => (rune::oklch(1.0, 0.0, 0.0), 0.82, 0.1),
+            Scheme::Oled => (rune::oklch(0.16, 0.01, 265.0), 0.84, 0.05),
+            Scheme::Paper => (rune::oklch(0.99, 0.012, 85.0), 0.82, 0.1),
+            Scheme::Espresso => (rune::oklch(0.22, 0.02, 55.0), 0.8, 0.04),
+            Scheme::Dusk => (rune::oklch(0.24, 0.035, 258.0), 0.8, 0.04),
         };
+        // A panel holds text, so it keeps more tint (`--lg-thin` of the panel variant).
+        let panel_thin = match scheme {
+            Scheme::Light | Scheme::Paper => 0.56,
+            Scheme::Oled => 0.46,
+            _ => 0.5,
+        };
+        let ink_at = |thin: f32| {
+            let [r, g, b] = encode(ink);
+            [r, g, b, dense - (dense - thin) * c]
+        };
+        // Blur: `--lg-frost` with the lens, `--lg-frost-solo` without it.
+        let frost = |lens_frost: f32, solo: f32| if lens { lens_frost } else { solo };
         let base = Material {
-            tint: ink(0.04),
-            frost: 14.0 - 13.5 * CLARITY,
-            saturate: 1.65,
-            brightness: 1.1 - 0.3 * CLARITY,
+            tint: ink_at(thin),
+            frost: frost(14.0 - 13.5 * c, 30.0 - 29.0 * c),
+            saturate: if light { 1.5 } else { 1.65 },
+            brightness: if light { 1.0 + 0.14 * c } else { 1.1 - 0.3 * c },
         };
-        match self {
+        let tinted = || {
+            let [r, g, b] = encode(look.accent);
+            // Light schemes and OLED let more of the accent through.
+            let strength = if light || scheme == Scheme::Oled {
+                0.94 - 0.36 * c
+            } else {
+                0.84 - 0.4 * c
+            };
+            Material {
+                tint: [r, g, b, strength],
+                frost: frost(9.0 - 8.0 * c, 30.0 - 29.0 * c),
+                // The light tone's own saturation outranks the variant's.
+                saturate: if light { 1.5 } else { 1.9 },
+                brightness: 1.05,
+            }
+        };
+        let m = match self {
             Variant::Regular => base,
             Variant::Panel => Material {
-                tint: ink(0.5),
-                frost: 22.0 - 20.0 * CLARITY,
+                tint: ink_at(panel_thin),
+                frost: frost(22.0 - 20.0 * c, 32.0 - 28.0 * c),
                 ..base
             },
             Variant::Clear => Material {
-                tint: [1.0, 1.0, 1.0, 0.07],
-                frost: 3.0 - 2.5 * CLARITY,
+                tint: [1.0, 1.0, 1.0, if light { 0.28 } else { 0.07 }],
+                frost: frost(3.0 - 2.5 * c, 18.0 - 17.0 * c),
                 saturate: 1.5,
                 ..base
             },
-            Variant::Tinted => {
-                let [r, g, b] = encode(accent());
-                Material {
-                    tint: [r, g, b, 0.84 - 0.4 * CLARITY],
-                    frost: 9.0 - 8.0 * CLARITY,
-                    saturate: 1.9,
-                    brightness: 1.05,
-                }
-            }
+            Variant::Tinted => tinted(),
             Variant::Sunken => Material {
-                tint: [0.0, 0.0, 0.0, 0.28],
+                tint: if light {
+                    let [r, g, b] = encode(rune::oklch(0.2, 0.02, 265.0));
+                    [r, g, b, 0.08]
+                } else {
+                    [0.0, 0.0, 0.0, 0.28]
+                },
                 ..base
             },
+        };
+        if look.mode != Mode::Solid {
+            return m;
         }
+        // No transparency: the scheme's own surface (the accent, for the primary action), with
+        // nothing filtered behind it.
+        let [r, g, b] = if self == Variant::Tinted {
+            encode(look.accent)
+        } else {
+            encode(crate::settings::scheme::theme_for(scheme, look.accent).surface)
+        };
+        Material {
+            tint: [r, g, b, 1.0],
+            frost: 0.0,
+            saturate: 1.0,
+            brightness: 1.0,
+        }
+    }
+}
+
+/// The two shadows a glass surface casts (`--lg-shadow`): lighter on a light scheme, and warm on
+/// paper.
+pub fn shadows(scheme: Scheme) -> [rune::Shadow; 2] {
+    let shadow = |y: f32, blur: f32, spread: f32, color: rune::Color| rune::Shadow {
+        y,
+        blur,
+        spread,
+        color,
+        ..Default::default()
+    };
+    match scheme {
+        Scheme::Paper => [
+            shadow(1.0, 1.0, 0.0, rune::oklcha(0.3, 0.04, 60.0, 0.08)),
+            shadow(14.0, 40.0, -16.0, rune::oklcha(0.3, 0.05, 60.0, 0.3)),
+        ],
+        Scheme::Light => [
+            shadow(1.0, 1.0, 0.0, rune::oklcha(0.0, 0.0, 0.0, 0.06)),
+            shadow(14.0, 40.0, -16.0, rune::oklcha(0.2, 0.03, 265.0, 0.3)),
+        ],
+        _ => [
+            shadow(1.0, 1.0, 0.0, rune::oklcha(0.0, 0.0, 0.0, 0.25)),
+            shadow(14.0, 44.0, -14.0, rune::oklcha(0.0, 0.0, 0.0, 0.6)),
+        ],
+    }
+}
+
+/// A sunken well's inner shade (`--lg-shadow: inset 0 1px 3px …`).
+pub fn sunken_shade(scheme: Scheme) -> rune::Shadow {
+    let (blur, alpha) = if scheme.tone() == Tone::Light {
+        (2.0, 0.12)
+    } else {
+        (3.0, 0.4)
+    };
+    rune::Shadow {
+        y: 1.0,
+        blur,
+        color: rune::oklcha(0.0, 0.0, 0.0, alpha),
+        inset: true,
+        ..Default::default()
     }
 }
 
@@ -234,6 +360,11 @@ pub mod mark {
     pub const ACCOUNT_PRIMARY: u32 = 60;
     /// "Xóa tài khoản?".
     pub const ACCOUNT_DIALOG: u32 = 61;
+    /// The settings button's popover in the nav capsule.
+    pub const SETTINGS_MENU: u32 = 70;
+    /// The Now Playing sheet's "Hiệu ứng nền" and lyric typeface popovers.
+    pub const BACKDROP_MENU: u32 = 71;
+    pub const LYRIC_FONT_MENU: u32 = 72;
 }
 
 // ---------------------------------------------------------------- the profile
@@ -337,19 +468,33 @@ fn tap(px: vec2f) -> vec3f {
     return select(c, to_srgb(c), u.flags.x > 0.5);
 }
 
-// `blur(sigma)`: a 3 × 3 Gaussian at one sigma, which is what a sub-3 px CSS blur is.
+// `blur(sigma)`: a 3 × 3 Gaussian at one sigma, which is what a sub-3 px CSS blur is; wider
+// blurs (the listener's clarity turned down, or the lens off) take a 5 × 5 grid at 0.8 sigma,
+// which spans two sigma either way.
 fn frosted(px: vec2f, sigma: f32) -> vec3f {
     if (sigma < 0.35) {
         return tap(px);
     }
     var acc = vec3f(0.0);
     var total = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            let o = vec2f(f32(x), f32(y)) * sigma;
-            let w = exp(-0.5 * f32(x * x + y * y));
-            acc += tap(px + o) * w;
-            total += w;
+    if (sigma < 3.0) {
+        for (var y = -1; y <= 1; y++) {
+            for (var x = -1; x <= 1; x++) {
+                let o = vec2f(f32(x), f32(y)) * sigma;
+                let w = exp(-0.5 * f32(x * x + y * y));
+                acc += tap(px + o) * w;
+                total += w;
+            }
+        }
+    } else {
+        let step = sigma * 0.8;
+        for (var y = -2; y <= 2; y++) {
+            for (var x = -2; x <= 2; x++) {
+                let o = vec2f(f32(x), f32(y)) * step;
+                let w = exp(-0.32 * f32(x * x + y * y));
+                acc += tap(px + o) * w;
+                total += w;
+            }
         }
     }
     return acc / total;
@@ -382,11 +527,17 @@ fn fs(in: V) -> @location(0) vec4f {
     }
     let sigma = u.optics.y * k;
     let d = u.optics.x;
-    var col = vec3f(
-        frosted(in.px + shift * (1.0 - d), sigma).r,
-        frosted(in.px + shift, sigma).g,
-        frosted(in.px + shift * (1.0 + d), sigma).b,
-    );
+    var col: vec3f;
+    if (sigma < 3.0) {
+        col = vec3f(
+            frosted(in.px + shift * (1.0 - d), sigma).r,
+            frosted(in.px + shift, sigma).g,
+            frosted(in.px + shift * (1.0 + d), sigma).b,
+        );
+    } else {
+        // A wide blur hides the colour split: one pass of taps serves all three.
+        col = frosted(in.px + shift, sigma);
+    }
 
     // saturate(), then brightness(), as CSS defines them.
     let sat = u.optics.z;
@@ -555,6 +706,7 @@ impl<S: 'static> Compositor<S> for Glass {
         let angle = LIGHT_ANGLE.to_radians();
         let light = [angle.sin(), -angle.cos()];
         let clear = f.rt.clear_color();
+        let look = current();
         f.prepare_ui();
         let mut next = 0u64;
         f.ui.draw_with_backdrop(
@@ -572,7 +724,13 @@ impl<S: 'static> Compositor<S> for Glass {
                 let i = s.instance;
                 let k = s.scale.max(1e-3);
                 let d = s.data;
-                let m = Variant::from_index(d[0]).material();
+                let m = Variant::from_index(d[0]).material(&look);
+                // Without the lens the rim does not bend the backdrop; the rim light stays.
+                let refraction = if look.mode == Mode::Refract {
+                    d[2]
+                } else {
+                    0.0
+                };
                 let radius = i.radii.iter().fold(0.0f32, |a, v| a.max(v.abs())) / k;
                 let origin = s.origin;
                 let rect = [
@@ -588,7 +746,7 @@ impl<S: 'static> Compositor<S> for Glass {
                 let slot: [[f32; 4]; 8] = [
                     rect,
                     target,
-                    [radius, d[1], d[2], k],
+                    [radius, d[1], refraction, k],
                     [d[3], m.frost, m.saturate, m.brightness],
                     m.tint,
                     [light[0], light[1], SPECULAR, peak],
@@ -666,20 +824,119 @@ mod tests {
         assert_eq!(Variant::from_index(99.0), Variant::Regular);
     }
 
+    fn look(scheme: Scheme, clarity: f32, mode: Mode) -> Look {
+        Look {
+            scheme,
+            clarity,
+            mode,
+            ..Look::default()
+        }
+    }
+
     #[test]
     fn materials_follow_glass_css_at_clarity_095() {
         let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
-        let regular = Variant::Regular.material();
+        let look = Look::default();
+        let regular = Variant::Regular.material(&look);
         assert!(close(regular.tint[3], 0.078), "8 % ink");
         assert!(close(regular.frost, 1.175));
         assert!(close(regular.brightness, 0.815));
-        let panel = Variant::Panel.material();
+        let panel = Variant::Panel.material(&look);
         assert!(close(panel.tint[3], 0.515));
         assert!(close(panel.frost, 3.0));
-        assert!(close(Variant::Clear.material().saturate, 1.5));
-        let tinted = Variant::Tinted.material();
+        assert!(close(Variant::Clear.material(&look).saturate, 1.5));
+        let tinted = Variant::Tinted.material(&look);
         assert!(close(tinted.tint[3], 0.46));
         assert!(close(tinted.saturate, 1.9) && close(tinted.brightness, 1.05));
-        assert!(close(Variant::Sunken.material().tint[3], 0.28));
+        assert!(close(Variant::Sunken.material(&look).tint[3], 0.28));
+    }
+
+    #[test]
+    fn clarity_runs_from_dense_and_blurred_to_clear() {
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        // The ends of `glass.css`'s table: 0.8 tint and 14 px of blur, 0.04 and 0.5 px.
+        let dense = Variant::Regular.material(&look(Scheme::Dark, 0.0, Mode::Refract));
+        assert!(close(dense.tint[3], 0.8) && close(dense.frost, 14.0));
+        assert!(close(dense.brightness, 1.1));
+        let clear = Variant::Regular.material(&look(Scheme::Dark, 1.0, Mode::Refract));
+        assert!(close(clear.tint[3], 0.04) && close(clear.frost, 0.5));
+        assert!(close(clear.brightness, 0.8));
+    }
+
+    #[test]
+    fn a_light_scheme_lifts_the_backdrop_where_a_dark_one_dims_it() {
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        let day = look(Scheme::Light, 1.0, Mode::Refract);
+        let regular = Variant::Regular.material(&day);
+        // White ink, `--lg-thin` 0.1 at full clarity, brightness 1 + 0.14.
+        assert!(close(regular.tint[3], 0.1) && close(regular.brightness, 1.14));
+        assert!(close(regular.saturate, 1.5));
+        assert!(
+            regular.tint[0] > 0.99 && regular.tint[2] > 0.99,
+            "white ink"
+        );
+        // A panel keeps more tint, a clear one more white, a sunken one a faint shade.
+        assert!(close(Variant::Panel.material(&day).tint[3], 0.56));
+        assert!(close(Variant::Clear.material(&day).tint[3], 0.28));
+        assert!(close(Variant::Sunken.material(&day).tint[3], 0.08));
+        // The accent's strength at full clarity is 94 − 36 = 58 %, and the light tone's
+        // saturation outranks the variant's.
+        let tinted = Variant::Tinted.material(&day);
+        assert!(close(tinted.tint[3], 0.58) && close(tinted.saturate, 1.5));
+        // OLED: its own ink and strengths, and the light tone's accent.
+        let oled = look(Scheme::Oled, 0.0, Mode::Refract);
+        assert!(close(Variant::Regular.material(&oled).tint[3], 0.84));
+        assert!(close(
+            Variant::Panel
+                .material(&look(Scheme::Oled, 1.0, Mode::Refract))
+                .tint[3],
+            0.46
+        ));
+        assert!(close(
+            Variant::Tinted
+                .material(&look(Scheme::Oled, 1.0, Mode::Refract))
+                .tint[3],
+            0.58
+        ));
+    }
+
+    #[test]
+    fn without_the_lens_the_frost_is_wider() {
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        let frost = look(Scheme::Dark, 0.95, Mode::Frost);
+        // 30 − 29 × 0.95, `--lg-frost-solo`; a panel 32 − 28 × 0.95.
+        assert!(close(Variant::Regular.material(&frost).frost, 2.45));
+        assert!(close(Variant::Panel.material(&frost).frost, 5.4));
+        assert!(close(Variant::Clear.material(&frost).frost, 1.85));
+        // The tint does not change with the lens.
+        assert!(close(Variant::Regular.material(&frost).tint[3], 0.078));
+    }
+
+    #[test]
+    fn without_transparency_a_surface_is_opaque_and_unfiltered() {
+        let solid = look(Scheme::Paper, 0.95, Mode::Solid);
+        for v in Variant::ALL {
+            let m = v.material(&solid);
+            assert_eq!(m.tint[3], 1.0, "{v:?}");
+            assert_eq!(
+                (m.frost, m.saturate, m.brightness),
+                (0.0, 1.0, 1.0),
+                "{v:?}"
+            );
+        }
+        // The primary action is the accent itself; the rest the scheme's surface.
+        let accent = encode(solid.accent);
+        let tinted = Variant::Tinted.material(&solid).tint;
+        assert!((tinted[0] - accent[0]).abs() < 1e-4);
+        assert_ne!(Variant::Regular.material(&solid).tint[..3], tinted[..3]);
+    }
+
+    #[test]
+    fn a_light_scheme_casts_lighter_shadows() {
+        let [_, dark] = shadows(Scheme::Dark);
+        let [_, light] = shadows(Scheme::Light);
+        assert!(light.color.a < dark.color.a);
+        assert_eq!(shadows(Scheme::Espresso)[1].color.a, dark.color.a);
+        assert!(sunken_shade(Scheme::Light).color.a < sunken_shade(Scheme::Dark).color.a);
     }
 }

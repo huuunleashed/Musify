@@ -2,6 +2,7 @@
 //! panel shows beside the controls, the lyrics and the line being sung, the sleep timer, a drag
 //! in the queue, and the backdrop lit by the artwork's colours (`PlayerBackdrop.tsx`).
 
+use std::f32::consts::TAU;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -10,6 +11,8 @@ use rune::{Color, Pixels, Tx, Waker};
 use crate::app::State;
 use crate::art::Size;
 use crate::lyrics::{self, LyricsState};
+use crate::settings::motion::{MotionSettings, PlayerBackdrop};
+use crate::settings::scheme::Tone;
 use crate::sleep::{self, Sleep};
 use crate::theme::{palette_from_rgba, resting_aurora};
 
@@ -59,6 +62,9 @@ pub struct NowPlaying {
     pub sleep_index: usize,
     /// The equalizer's dialog (`views::equalizer`).
     pub equalizer_open: bool,
+    /// The backdrop's settings ("Hiệu ứng nền") and the lyric typeface's, each a popover.
+    pub backdrop_open: bool,
+    pub font_open: bool,
     /// The countdown's second last drawn.
     sleep_shown: u64,
     pub drag: Option<QueueDrag>,
@@ -79,7 +85,10 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     };
     s.now_playing.open = true;
     s.now_playing.sleep_open = false;
+    s.now_playing.backdrop_open = false;
+    s.now_playing.font_open = false;
     s.account_menu = false;
+    s.appearance.menu = false;
     let api = s.api.clone();
     s.now_playing.lyrics.want(&api, &track);
     let panel = s.now_playing.panel;
@@ -90,8 +99,12 @@ pub fn open(s: &mut State, tx: &mut Tx) {
 pub fn close(s: &mut State) {
     s.now_playing.open = false;
     s.now_playing.sleep_open = false;
+    s.now_playing.backdrop_open = false;
+    s.now_playing.font_open = false;
     s.now_playing.equalizer_open = false;
     s.now_playing.drag = None;
+    // The lights stop where they are while the sheet is down.
+    s.now_playing.backdrop.pause();
 }
 
 /// Switches the panel beside the controls and lands it where the web does: the lit lyric in
@@ -243,8 +256,10 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         np.backdrop.set(lights, now);
         np.backdrop.cover = cover;
     }
-    np.backdrop.step(now, s.theme.bg);
-    tx.wake_after(BACKDROP_TICK);
+    let look = Look::of(&s.settings.motion, s.appearance.reduced, s.theme.tone);
+    if np.backdrop.step(now, s.theme.bg, look) {
+        tx.wake_after(BACKDROP_TICK);
+    }
     changed
 }
 
@@ -254,12 +269,61 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 const WIDTH: usize = 200;
 /// A palette change cross-fades as the web's registered colour properties do.
 const FADE: f64 = 1.4;
-/// `--np-strength` at the web's default.
-const STRENGTH: f32 = 0.8;
+/// What the listener's choice makes of the backdrop (`PlayerBackdrop.tsx`, the `np-*` rules in
+/// `tokens.css`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub kind: Kind,
+    /// `--np-speed`: the periods are divided by it.
+    pub speed: f32,
+    /// `--np-strength`.
+    pub strength: f32,
+    /// The swirl is fainter on a light page.
+    pub light: bool,
+}
 
-/// The artwork's colours behind the sheet: five soft blobs that drift and swell (the web's
-/// default "Hào quang" style), drawn on the CPU into a small picture the GPU stretches over the
-/// sheet, as the aurora is.
+/// The styles this client draws. "Theo nhịp" needs the music's spectrum, which the client does
+/// not analyse; a choice synced from the web that asks for it is drawn as "Hào quang".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// The colours of the cover, not moving.
+    Still,
+    /// Blobs that drift and swell.
+    Aurora,
+    /// A slow swirl of the four colours under blobs that only drift.
+    Flow,
+}
+
+impl Default for Look {
+    /// The web's defaults: "Hào quang" at tempo 1 and strength 0.8.
+    fn default() -> Self {
+        Self {
+            kind: Kind::Aurora,
+            speed: 1.0,
+            strength: 0.8,
+            light: false,
+        }
+    }
+}
+
+impl Look {
+    pub fn of(motion: &MotionSettings, reduced: bool, tone: Tone) -> Self {
+        Self {
+            kind: match motion.player_backdrop(reduced) {
+                PlayerBackdrop::Still => Kind::Still,
+                PlayerBackdrop::Flow => Kind::Flow,
+                PlayerBackdrop::Aurora | PlayerBackdrop::Pulse => Kind::Aurora,
+            },
+            speed: motion.speed,
+            strength: motion.strength,
+            light: tone == Tone::Light,
+        }
+    }
+}
+
+/// The artwork's colours behind the sheet, in the listener's style (default: five soft blobs
+/// that drift and swell, "Hào quang"), drawn on the CPU into a small picture the GPU stretches
+/// over the sheet, as the aurora is.
 pub struct Backdrop {
     pub pixels: Pixels,
     cover: Option<String>,
@@ -270,6 +334,12 @@ pub struct Backdrop {
     /// The window's shape in points; the picture is drawn for it.
     pub size: (f32, f32),
     painted: f64,
+    look: Look,
+    /// Seconds the lights have moved, at the listener's tempo: their place in their cycles. It
+    /// does not run while the sheet is down, nor jump when the tempo changes.
+    clock: f64,
+    last: Option<f64>,
+    painted_size: (f32, f32),
 }
 
 impl Default for Backdrop {
@@ -284,6 +354,10 @@ impl Default for Backdrop {
             shown: lights,
             size: (1280.0, 820.0),
             painted: f64::NEG_INFINITY,
+            look: Look::default(),
+            clock: 0.0,
+            last: None,
+            painted_size: (0.0, 0.0),
         }
     }
 }
@@ -298,11 +372,29 @@ impl Backdrop {
         self.started = Some(now);
     }
 
-    /// Repaints for `now`, at most every `BACKDROP_TICK`: each new picture wakes a frame.
-    fn step(&mut self, now: f64, canvas: Color) {
-        if now - self.painted < BACKDROP_TICK.as_secs_f64() * 0.9 && self.pixels.size() != (0, 0) {
-            return;
+    /// The sheet went down: the lights stop where they are.
+    fn pause(&mut self) {
+        self.last = None;
+    }
+
+    /// Repaints for `now`, at most every `BACKDROP_TICK`: each new picture wakes a frame. Returns
+    /// whether it needs stepping again: the lights move, or a fade is running. A still backdrop
+    /// is painted when something changes and not otherwise.
+    fn step(&mut self, now: f64, canvas: Color, look: Look) -> bool {
+        let moving = look.kind != Kind::Still;
+        let dt = self.last.map_or(0.0, |at| (now - at).clamp(0.0, 0.25));
+        self.last = Some(now);
+        if moving {
+            self.clock += dt * f64::from(look.speed);
         }
+        let restyled = look != self.look || self.size != self.painted_size;
+        let animating = moving || self.started.is_some();
+        let due = now - self.painted >= BACKDROP_TICK.as_secs_f64() * 0.9;
+        if !restyled && self.pixels.size() != (0, 0) && (!due || !animating) {
+            return animating;
+        }
+        self.look = look;
+        self.painted_size = self.size;
         self.painted = now;
         if let Some(t0) = self.started {
             let k = ((now - t0) / FADE).clamp(0.0, 1.0) as f32;
@@ -316,8 +408,9 @@ impl Backdrop {
                 }
             }
         }
-        let (w, h, rgba) = paint(canvas, &self.shown, now, self.size);
+        let (w, h, rgba) = paint(canvas, &self.shown, self.clock, self.size, &look);
         self.pixels.set(w, h, rgba);
+        moving || self.started.is_some()
     }
 }
 
@@ -426,9 +519,82 @@ fn to_srgb(c: f32) -> f32 {
     }
 }
 
+/// `.np-swirl`: a conic gradient through the four colours and back, turning once in 48 s (at the
+/// listener's tempo), blurred by 80 px and a little more saturated, under the blobs. The blur
+/// softens its point; it is drawn as a blend into the average colour near the middle.
+struct Swirl {
+    /// The four colours and the first again, sRGB-encoded.
+    stops: [[f32; 3]; 5],
+    average: [f32; 3],
+    /// How far the clockwise turn has gone, radians.
+    turn: f32,
+    centre: (f32, f32),
+    /// How far from the middle the blur reaches, in vmax.
+    soft: f32,
+    alpha: f32,
+}
+
+impl Swirl {
+    fn new(colors: &[Color; 4], t: f64, (w, h): (f32, f32), vmax: f32, look: &Look) -> Self {
+        // `saturate(1.25)`.
+        let boost = |c: [f32; 3]| {
+            let s = 1.25;
+            [
+                ((0.213 + 0.787 * s) * c[0]
+                    + (0.715 - 0.715 * s) * c[1]
+                    + (0.072 - 0.072 * s) * c[2])
+                    .clamp(0.0, 1.0),
+                ((0.213 - 0.213 * s) * c[0]
+                    + (0.715 + 0.285 * s) * c[1]
+                    + (0.072 - 0.072 * s) * c[2])
+                    .clamp(0.0, 1.0),
+                ((0.213 - 0.213 * s) * c[0]
+                    + (0.715 - 0.715 * s) * c[1]
+                    + (0.072 + 0.928 * s) * c[2])
+                    .clamp(0.0, 1.0),
+            ]
+        };
+        let lit = colors.map(|c| boost([to_srgb(c.r), to_srgb(c.g), to_srgb(c.b)]));
+        let average = [0, 1, 2].map(|k| lit.iter().map(|c| c[k]).sum::<f32>() / 4.0);
+        Self {
+            stops: [lit[0], lit[1], lit[2], lit[3], lit[0]],
+            average,
+            turn: (t / 48.0 * f64::from(TAU)) as f32,
+            centre: (w / 2.0, h / 2.0),
+            soft: 160.0 / vmax.max(0.01),
+            alpha: look.strength * if look.light { 0.42 } else { 0.55 },
+        }
+    }
+
+    /// The swirl over `out` at (`x`, `y`) in vmax.
+    fn over(&self, out: &mut [f32; 3], x: f32, y: f32) {
+        let (dx, dy) = (x - self.centre.0, y - self.centre.1);
+        // Clockwise from twelve o'clock, less the turn the swirl has made.
+        let angle = (dx.atan2(-dy) - self.turn).rem_euclid(TAU) / TAU;
+        let at = angle * 4.0;
+        let (i, k) = ((at.floor() as usize).min(3), at - at.floor());
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let near = (dx * dx + dy * dy).sqrt() / self.soft;
+        let sharp = near.clamp(0.0, 1.0);
+        let sharp = sharp * sharp * (3.0 - 2.0 * sharp);
+        for c in 0..3 {
+            let swirl = mix(self.stops[i][c], self.stops[i + 1][c], k);
+            let colour = mix(self.average[c], swirl, sharp);
+            out[c] = out[c] * (1.0 - self.alpha) + colour * self.alpha;
+        }
+    }
+}
+
 /// The backdrop at `t` seconds for a window of `size` points, as RGBA8. Browsers composite in
 /// gamma (sRGB-encoded) space, so this does too, to land on the same colours.
-pub fn paint(canvas: Color, colors: &[Color; 4], t: f64, size: (f32, f32)) -> (u32, u32, Vec<u8>) {
+/// `t` is the lights' own clock, in seconds at the listener's tempo.
+pub fn paint(
+    canvas: Color,
+    colors: &[Color; 4],
+    t: f64,
+    size: (f32, f32),
+    look: &Look,
+) -> (u32, u32, Vec<u8>) {
     let size = if size.0 > 0.0 && size.1 > 0.0 {
         size
     } else {
@@ -446,27 +612,46 @@ pub fn paint(canvas: Color, colors: &[Color; 4], t: f64, size: (f32, f32)) -> (u
         .iter()
         .map(|b| {
             let (left, top) = (b.place)(w, h, b.size);
-            let d = alternate(t, b.drift, b.drift_delay);
-            // `np-drift`: translate from (-6, -4) to (10, 8) vmax.
-            let (dx, dy) = (-6.0 + 16.0 * d, -4.0 + 12.0 * d);
+            // Still: `animation: none`, so no drift and no swell. Flow: drift only.
+            let (dx, dy) = if look.kind == Kind::Still {
+                (0.0, 0.0)
+            } else {
+                // `np-drift`: translate from (-6, -4) to (10, 8) vmax.
+                let d = alternate(t, b.drift, b.drift_delay);
+                (-6.0 + 16.0 * d, -4.0 + 12.0 * d)
+            };
             // `np-swell`: scale from 0.85 to 1.35, about the blob's centre.
-            let scale = 0.85 + 0.5 * alternate(t, b.swell, b.swell_delay);
+            let scale = if look.kind == Kind::Aurora {
+                0.85 + 0.5 * alternate(t, b.swell, b.swell_delay)
+            } else {
+                1.0
+            };
+            // The swirl does the lighting in "Lưu chuyển": its blobs are fainter.
+            let weight = if look.kind == Kind::Flow {
+                0.35
+            } else {
+                b.weight
+            };
             let r = b.size / 2.0;
             (
                 enc(colors[b.color]),
                 left + r + dx,
                 top + r + dy,
                 r * scale,
-                STRENGTH * b.weight,
+                look.strength * weight,
             )
         })
         .collect();
+    let swirl = (look.kind == Kind::Flow).then(|| Swirl::new(colors, t, (w, h), vmax, look));
     let mut rgba = Vec::with_capacity(WIDTH * height * 4);
     for py in 0..height {
         let y = (py as f32 + 0.5) / height as f32 * h;
         for px in 0..WIDTH {
             let x = (px as f32 + 0.5) / WIDTH as f32 * w;
             let mut out = base;
+            if let Some(swirl) = &swirl {
+                swirl.over(&mut out, x, y);
+            }
             for (c, cx, cy, r, opacity) in &blobs {
                 let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
                 // `radial-gradient(closest-side, colour, transparent)`, then the layer's opacity.
@@ -513,7 +698,13 @@ mod tests {
     #[test]
     fn the_backdrop_is_lit_in_the_corners_and_matches_the_window() {
         let red = [oklch(0.62, 0.2, 25.0); 4];
-        let (w, h, px) = paint(oklch(0.12, 0.012, 265.0), &red, 0.0, (1600.0, 1000.0));
+        let (w, h, px) = paint(
+            oklch(0.12, 0.012, 265.0),
+            &red,
+            0.0,
+            (1600.0, 1000.0),
+            &Look::default(),
+        );
         assert_eq!((w, h), (200, 125));
         assert_eq!(px.len(), 200 * 125 * 4);
         let at = |x: usize, y: usize| {
@@ -522,5 +713,134 @@ mod tests {
         };
         let (r, g, b) = at(10, 10);
         assert!(r > g && r > b, "the top left glows red: {r} {g} {b}");
+    }
+
+    fn painted(kind: Kind, t: f64, strength: f32) -> Vec<u8> {
+        let colours = [
+            oklch(0.62, 0.2, 25.0),
+            oklch(0.62, 0.2, 145.0),
+            oklch(0.62, 0.2, 265.0),
+            oklch(0.62, 0.2, 85.0),
+        ];
+        let look = Look {
+            kind,
+            strength,
+            ..Look::default()
+        };
+        paint(
+            oklch(0.12, 0.012, 265.0),
+            &colours,
+            t,
+            (1600.0, 1000.0),
+            &look,
+        )
+        .2
+    }
+
+    #[test]
+    fn a_still_backdrop_does_not_change_with_time_and_a_moving_one_does() {
+        assert_eq!(
+            painted(Kind::Still, 0.0, 0.8),
+            painted(Kind::Still, 37.0, 0.8)
+        );
+        assert_ne!(
+            painted(Kind::Aurora, 0.0, 0.8),
+            painted(Kind::Aurora, 5.0, 0.8)
+        );
+        assert_ne!(painted(Kind::Flow, 0.0, 0.8), painted(Kind::Flow, 5.0, 0.8));
+        // The styles are different pictures.
+        assert_ne!(
+            painted(Kind::Aurora, 3.0, 0.8),
+            painted(Kind::Flow, 3.0, 0.8)
+        );
+    }
+
+    #[test]
+    fn a_stronger_backdrop_is_brighter_and_a_weaker_one_is_nearer_the_canvas() {
+        let sum = |px: &[u8]| {
+            px.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2]))
+                .sum::<u64>()
+        };
+        for kind in [Kind::Still, Kind::Aurora, Kind::Flow] {
+            assert!(
+                sum(&painted(kind, 2.0, 1.0)) > sum(&painted(kind, 2.0, 0.3)),
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_swirl_turns_and_lights_the_middle_less_sharply() {
+        let colours = [
+            oklch(0.62, 0.2, 25.0),
+            oklch(0.62, 0.2, 145.0),
+            oklch(0.62, 0.2, 265.0),
+            oklch(0.62, 0.2, 85.0),
+        ];
+        let look = Look {
+            kind: Kind::Flow,
+            ..Look::default()
+        };
+        let a = Swirl::new(&colours, 0.0, (100.0, 62.5), 16.0, &look);
+        let b = Swirl::new(&colours, 12.0, (100.0, 62.5), 16.0, &look);
+        // A quarter turn (12 of 48 s): what was at twelve o'clock is now at three.
+        let (mut top, mut right) = ([0.1; 3], [0.1; 3]);
+        a.over(&mut top, 50.0, 5.0);
+        b.over(&mut right, 90.0, 31.25);
+        for k in 0..3 {
+            assert!((top[k] - right[k]).abs() < 0.02, "{top:?} {right:?}");
+        }
+        // At the centre the blur has mixed every colour: the same whichever way it turns.
+        let (mut c0, mut c1) = ([0.1; 3], [0.1; 3]);
+        a.over(&mut c0, 50.0, 31.25);
+        b.over(&mut c1, 50.0, 31.25);
+        for k in 0..3 {
+            assert!((c0[k] - c1[k]).abs() < 0.02);
+        }
+    }
+
+    #[test]
+    fn the_listeners_choice_makes_the_look() {
+        let mut motion = MotionSettings::default();
+        assert_eq!(Look::of(&motion, false, Tone::Dark), Look::default());
+        motion.player = PlayerBackdrop::Flow;
+        motion.speed = 1.5;
+        let look = Look::of(&motion, false, Tone::Light);
+        assert_eq!((look.kind, look.speed, look.light), (Kind::Flow, 1.5, true));
+        // Reduced motion holds it still; "Theo nhịp", not drawn here, is drawn as the default.
+        assert_eq!(Look::of(&motion, true, Tone::Dark).kind, Kind::Still);
+        motion.player = PlayerBackdrop::Pulse;
+        assert_eq!(Look::of(&motion, false, Tone::Dark).kind, Kind::Aurora);
+    }
+
+    #[test]
+    fn the_clock_runs_at_the_tempo_and_stops_with_the_sheet() {
+        let mut b = Backdrop::default();
+        let canvas = oklch(0.12, 0.012, 265.0);
+        let fast = Look {
+            speed: 2.0,
+            ..Look::default()
+        };
+        for tick in 0..=10 {
+            b.step(10.0 + f64::from(tick) * 0.1, canvas, fast);
+        }
+        // A second at twice the tempo: two seconds of the cycle.
+        assert!((b.clock - 2.0).abs() < 1e-9, "{}", b.clock);
+        // The sheet goes down for a minute and comes back: the lights go on from there.
+        b.pause();
+        b.step(71.0, canvas, fast);
+        assert!((b.clock - 2.0).abs() < 1e-9, "{}", b.clock);
+        // A still backdrop is painted once and then left alone.
+        let still = Look {
+            kind: Kind::Still,
+            ..Look::default()
+        };
+        assert!(!b.step(72.0, canvas, still));
+        let before = b.painted;
+        assert!(!b.step(73.0, canvas, still));
+        assert_eq!(b.painted, before);
     }
 }

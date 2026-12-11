@@ -1,11 +1,19 @@
-//! Colours, type and motion, taken from the web app's dark tone (`apps/web/src/design/
-//! themes.css`, `aurora.css`) so the two read as one product. The aurora's lights follow the
-//! artwork that plays, as the web app's do.
+//! Colours, type and motion, taken from the web app (`apps/web/src/design/themes.css`,
+//! `aurora.css`) so the two read as one product. The tokens of each colour scheme are in
+//! `settings::scheme`; this is the set a view reads. The aurora's lights follow the artwork
+//! that plays, as the web app's do.
 
-use rune::{Color, Spring, TextStyle, oklch, oklcha};
+use rune::{Color, Spring, TextStyle, oklch};
+
+use crate::settings::scheme::{self, Scheme, Tone};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
+    /// Which way the text goes: a view that must differ between a dark and a light page asks
+    /// this, never which scheme it is.
+    pub tone: Tone,
+    /// `--surface`: opaque, for glass when transparency is off.
+    pub surface: Color,
     /// `--canvas`
     pub bg: Color,
     /// `--ink`, `--ink-2`, `--ink-3`
@@ -27,35 +35,27 @@ pub struct Theme {
     pub shadow: Color,
 }
 
+/// The dark scheme, with the web app's accent before any artwork has played (it follows the
+/// artwork after).
 pub fn theme() -> Theme {
-    Theme {
-        bg: oklch(0.12, 0.012, 265.0),
-        text: oklch(0.97, 0.004, 265.0),
-        text2: oklcha(0.97, 0.004, 265.0, 0.68),
-        text3: oklcha(0.97, 0.004, 265.0, 0.52),
-        line: oklcha(1.0, 0.0, 0.0, 0.10),
-        hover: oklcha(1.0, 0.0, 0.0, 0.06),
-        press: oklcha(1.0, 0.0, 0.0, 0.12),
-        field: oklcha(1.0, 0.0, 0.0, 0.06),
-        // The web app's accent before any artwork has played; it follows the artwork after.
-        accent: accent(RESTING_HUE),
-        on_accent: oklch(0.16, 0.01, 265.0),
-        warn: oklch(0.86, 0.14, 85.0),
-        danger: oklch(0.80, 0.13, 20.0),
-        shadow: oklcha(0.0, 0.0, 0.0, 0.45),
-    }
+    scheme::theme_for(Scheme::Dark, accent(RESTING_HUE))
 }
 
 /// The fonts the app carries, the web's own (`--font-sans`, `--font-display` in `tokens.css`):
 /// Be Vietnam Pro for text, Bricolage Grotesque (variable: weight, width, optical size) for
-/// display. Subset to Latin and Vietnamese; other scripts fall back to the system's fonts.
-/// Both are under the SIL Open Font License (`assets/fonts/OFL-*.txt`).
+/// display; and the three faces the listener can set lyrics in (`settings::lyric_font`): Lora,
+/// Nunito and Dancing Script (variable: weight). Subset to Latin and Vietnamese; other scripts
+/// fall back to the system's fonts. All are under the SIL Open Font License
+/// (`assets/fonts/OFL-*.txt`).
 pub const FONTS: &[&[u8]] = &[
     include_bytes!("../assets/fonts/BeVietnamPro-Regular.ttf"),
     include_bytes!("../assets/fonts/BeVietnamPro-Medium.ttf"),
     include_bytes!("../assets/fonts/BeVietnamPro-SemiBold.ttf"),
     include_bytes!("../assets/fonts/BeVietnamPro-Bold.ttf"),
     include_bytes!("../assets/fonts/BricolageGrotesque.ttf"),
+    include_bytes!("../assets/fonts/Lora.ttf"),
+    include_bytes!("../assets/fonts/Nunito.ttf"),
+    include_bytes!("../assets/fonts/DancingScript.ttf"),
 ];
 /// The sans family (every `TextStyle` that names none) and the mono one, for `AppSpec`.
 pub const FAMILIES: (&str, &str) = ("Be Vietnam Pro", "ui-monospace");

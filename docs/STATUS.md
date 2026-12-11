@@ -207,12 +207,30 @@ Each of these was made on purpose. Change one only with a reason, and record it 
 
 ## Missing in the Windows client compared with the web app
 
-To port, with the web app as the reference: Listen Together, settings and
-appearance (schemes, accents, wallpapers, glass clarity), Conclude, relax mode, notices,
-downloads, import and export. The web's glass lab is a tool, not ported.
+To port, with the web app as the reference: Listen Together, Conclude, relax mode, notices,
+downloads, import and export.
+
+Settings and appearance (built 2026-12-11, `src/settings/`, `src/appearance.rs`,
+`src/backdrop.rs`, `src/views/settings.rs`, `settings_menu.rs`, `backdrop_menu.rs`,
+`mini_app.rs`): the Settings page, the nav's settings popover, schemes (light ones too),
+accents, wallpapers (four shipped, or the listener's own picture), glass transparency, clarity
+and lens, motion, the sheet's "Hiệu ứng nền" and lyric typeface, kept in
+`%APPDATA%\Musify\settings.json` and `player.json` (volume, mute, shuffle, repeat) and synced
+as the web's `settings` document. Where it differs:
+- "Theo nhịp" is not offered (no spectrum analyser); a value synced from the web is kept and
+  drawn as "Hào quang".
+- Left off the page until their parts exist: the sleep timer's row, "Khi hết hàng chờ"
+  (no autoplay), the library's export and import, install, the glass lab, relax mode.
+- A scheme change lands at once, without the web's circular reveal; the "Hệ thống" card splits
+  dark and light straight down, not on a slant; text on glass does not flip with what is
+  behind it (`contrast.ts`); blurs wider than 3 px use a 5×5 tap grid.
+- The listener's own wallpaper reads JPG, PNG and WebP (the web also GIF and AVIF); with the
+  lens off the note says "Kính hiển thị dạng mờ, không khúc xạ." (the web's blames the
+  browser). The lyric font button sits beside the tabs, clear of the caption buttons.
+- Exe +3.1 MB: three more fonts (0.37 MB) and the four wallpapers (0.74 MB). The web's glass lab is a tool, not ported.
 
 The admin page ("Quản trị", built 2026-12-11, `src/admin.rs`, `src/admin/`, `src/views/admin/`,
-reached from the account menu by admins only) has all six of the web's sections; where it
+reached from the settings popover's "Quản trị" by admins only, as on the web) has all six of the web's sections; where it
 differs:
 - "Xem trước" on the Conclude tab and its third paragraph are left out until the Conclude
   page exists in the client.
@@ -262,28 +280,19 @@ pages are ported; where they still differ:
 - **Shelves** scroll sideways with Shift and the wheel or a trackpad, without snapping.
 - **Type:** the two web fonts are subset to Latin and Vietnamese; text in another script (a
   Korean or Japanese title) falls back to Windows' fonts, as a browser without them would.
-- **Accent:** always the artwork's; the web's pinned accents and graphite come with the
-  appearance settings.
 
 The library is ported, without what depends on parts not built yet: the "Đã tải" tab, "Tải
 tất cả" and the "Đã tải về" filter (downloads), "Gửi vào phòng" (rooms), "Nhập playlist"
-(import), the track menu's download and room entries, and the settings document of the sync
-(no appearance settings yet). "Phát tất cả" is tinted
+(import), and the track menu's download and room entries. "Phát tất cả" is tinted
 glass in the artwork's accent, as the web's. A playlist open in the library closes with the
 titlebar's back, as the browser's back does on the web; a playlist page has a back button the
 web leaves to the browser.
 
 In the Now Playing sheet (built 2026-12-10, `src/views/now_playing.rs`), still missing:
-- The lyric typeface choice (`LyricFontButton`): lines and the title are in Bricolage
-  Grotesque, the web's default face; Be Vietnam Pro is built in too, but Lora, Nunito and
-  Dancing Script are not, nor is the choice.
-- The backdrop's settings (`BackdropButton`, "Hiệu ứng nền"): styles, tempo and strength. The
-  backdrop is the web's default ("Hào quang", strength 0.8, tempo 1). "Theo nhịp" needs the
-  audio's spectrum: the client now has the samples (`src/audio/`), the analyser is not built.
+- The backdrop's "Theo nhịp" style (see Settings above).
 - The room's shared queue (Listen Together).
 - **The equalizer** (built 2026-12-11, `src/equalizer.rs`, `src/views/equalizer.rs`) opens
-  from the sheet only: the web's Settings page, its other door, is not built in the client.
-  Where it differs from the web: the faders' tracks and knobs are drawn (a dark well, a
+  from the sheet and from Settings ("Mở bộ chỉnh âm"). Where it differs from the web: the faders' tracks and knobs are drawn (a dark well, a
   light knob with a lit rim), not glass, since each pane of glass copies the frame and twenty
   would be too many at once; the dialog itself is glass. The curve's fill fades in twelve
   steps rather than a smooth gradient. A curve can never clip: when the bands (with the
@@ -295,9 +304,8 @@ In the Now Playing sheet (built 2026-12-10, `src/views/now_playing.rs`), still m
   serves for `?fmt=m4a` whenever YouTube has it (itag 140); a track whose only MP4 stream is
   HE-AAC says "Không tải được bài này" (the web plays it). A file without a `sidx` seeks by
   reading fragment headers forward, slower than the web over a slow line.
-- Volume, mute, shuffle and repeat are not kept between launches; the queue does not extend
-  itself with similar tracks at its end (autoplay), so an empty queue says only "Hết hàng
-  chờ."
+- The queue does not extend itself with similar tracks at its end (autoplay), so an empty
+  queue says only "Hết hàng chờ."
 - The phone layout (one scrolling column) and the drag handle that pulls the sheet down: the
   window always uses the web's wide layout and closes with the button or Escape.
 
@@ -1230,3 +1238,13 @@ Newest last. One entry per milestone or owner request.
   removed them and put the sign-in rule back; reviewed here from its frames. Gotcha: two
   agents testing at once hit the local server's 15 sign-ins per 15 minutes. Also found and
   deleted: six of yesterday's scratch scripts still holding a QA password.
+- 2026-12-11 — **Windows client: Settings and appearance merged** (sub-agent, Sonnet 5.5
+  xHigh, wave 1; commits `1e275bf`, `f5c874e`). What it built and where it differs is under
+  "Missing in the Windows client". Merge: both branches added a route (`Admin`, `Settings`);
+  kept both. The admin link moved from the account menu to the settings popover, under the
+  account row, where the web's `GlassSettings` has it. 333 desktop tests (about 87 new), fmt
+  and clippy clean. The agent checked the settings document's sync both ways against the
+  local server (revision 1 sent; espresso, amber and clarity 0.4 set through the API arrived
+  on the next sign-in) and `player.json` / `settings.json` on disk; the native Open dialog
+  and a real window were not checked. Reviewed here from its frames (settings page, popover,
+  light library, the sheet in "Giấy" with "Lưu chuyển").

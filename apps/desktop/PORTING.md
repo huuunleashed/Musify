@@ -56,6 +56,38 @@ starts from its web source, not from a blank page. Read `README.md` here first.
   Rune's audio thread: hold locks briefly, allocate nothing, and let changes glide
   (`audio::filter`). The player's state for the views stays in `Playback`.
 
+## Settings, colour and the look
+
+- A view takes every colour from `s.theme` (`bg`, `text`, `text2`, `text3`, `hover`, `press`,
+  `line`, `accent`, `on_accent`, `surface`...). The theme is made again when the listener
+  changes the scheme, so a literal colour breaks one tone: write `t.text`, not
+  `Color::WHITE`. Where a view must differ between a dark and a light page (a pane that is
+  ink on dark and white on light), match on `t.tone`; the search page's genre tiles and the
+  equalizer's faders do. Check every new page in a light scheme as well as the dark one:
+  seed `settings.json` in the scratch app data (`{"theme":{"mode":"paper"}}`) and render.
+- Glass takes the scheme, clarity and tier from `glass::Look`, so a glass surface needs
+  nothing of its own. `views::glass_panel` reads the scheme for its shadow.
+- A setting is a field of `settings::Settings` with a setter that counts as an edit, a line
+  in `to_json`/`load`, and, if the web syncs it, a key in `to_doc`/`apply_doc`. The pure rule
+  (parse, clamp, resolve) goes in the matching `settings/*.rs` with a test. A view changes a
+  setting from a handler (`s.settings.set_clarity(v)`); `appearance::poll` does the rest. Sliders
+  change a setting every frame, so keep per-change work out of the setter.
+- The controls are in `views/controls.rs` (`segmented`, `range`, `pill_button`, `group`); a
+  preview is `views/mini_app.rs`. Keys carry a prefix when the same control is in two places
+  (`menu-glass-clarity`, `settings-glass-clarity`): two elements with one key make scripts and
+  focus find the wrong one (the Now Playing backdrop and its settings button were both
+  `np-backdrop`).
+- The OS's caption buttons cover the top right 140 x 72 pt of the window: put nothing
+  pressable there, even inside the Now Playing sheet.
+- Loops that only move something (a wallpaper's drift) are a `Sequence` of `Beat`s with
+  `.repeating().fps(5.0)`, not a repaint in `poll`: no view rebuild, a few frames a second.
+  A scale about a chosen `origin` is a scale and a shift together.
+- A `Latest` with `.debounce` is for work that follows a drag or a resize (the wallpaper at
+  the window's size); a worker that decodes a picture hands the decoded copy back so the next
+  request starts from it.
+- A picture on the screen is made for the window's own shape on a worker; an `El::pixels_fit`
+  with `SurfaceFit::Fill` covers its box, and `pixels_wrap` places a picture at any rectangle.
+
 ## Rules
 
 - Interface Vietnamese, exactly as the web app words it; code, comments, docs in English.

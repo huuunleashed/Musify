@@ -53,8 +53,8 @@ fn tab_glyph(tab: Tab) -> Glyph {
     }
 }
 
-/// The nav's account menu entry that opens this page: the web's "Quản trị" link in its settings
-/// popover, for admins only.
+/// The settings popover's row that opens this page (`GlassSettings`'s "Quản trị"), for admins
+/// only.
 pub(super) fn menu_link(s: &State) -> Option<El> {
     if !admin::is_admin(s) {
         return None;
@@ -62,7 +62,7 @@ pub(super) fn menu_link(s: &State) -> Option<El> {
     let t = &s.theme;
     Some(
         row()
-            .key("account-menu-admin")
+            .key("settings-menu-admin")
             .role("link")
             .label("Quản trị")
             .focusable(true)
@@ -77,7 +77,7 @@ pub(super) fn menu_link(s: &State) -> Option<El> {
             .fill(t.hover)
             .hover_fill(t.press)
             .on_press(|s: &mut State, tx: &mut Tx| {
-                s.account_menu = false;
+                s.appearance.menu = false;
                 s.go(Route::Admin(Tab::Overview), tx);
             })
             .child(glyph(Glyph::ShieldCheck, 16.0, t.text2))

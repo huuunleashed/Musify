@@ -684,7 +684,8 @@ pub fn arrive(s: &mut State) {
         | Route::Library
         | Route::Mix(_)
         | Route::Account
-        | Route::Admin(_) => {}
+        | Route::Admin(_)
+        | Route::Settings => {}
     }
     want_page_art(s);
 }
@@ -758,7 +759,8 @@ fn want_page_art(s: &mut State) {
         | Route::Mix(_)
         | Route::ArtistNamed(_)
         | Route::Account
-        | Route::Admin(_) => {}
+        | Route::Admin(_)
+        | Route::Settings => {}
     }
 }
 
@@ -964,7 +966,8 @@ impl State {
             | Route::Library
             | Route::Mix(_)
             | Route::Account
-            | Route::Admin(_) => {}
+            | Route::Admin(_)
+            | Route::Settings => {}
         }
     }
 

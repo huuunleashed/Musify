@@ -44,6 +44,7 @@ pub fn nav(s: &State) -> El {
                         .a11y_hidden(),
                 )
                 .child(items)
+                .child(super::settings_menu::button(s))
                 .child(account_button(s)),
         );
     if s.account_menu && s.account.user.is_some() {
@@ -194,8 +195,6 @@ fn account_menu(s: &State) -> El {
                         )
                         .child(glyph(Glyph::ChevronRight, 16.0, t.text3)),
                 )
-                // The web's "Quản trị" link, for admins only.
-                .children(super::admin::menu_link(s))
                 .child(text_button("sign-out", "Đăng xuất", false, t).on_press(
                     |s: &mut State, tx: &mut Tx| {
                         s.account_menu = false;
