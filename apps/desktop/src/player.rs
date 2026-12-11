@@ -11,6 +11,9 @@ use crate::downloads::Local;
 use crate::equalizer::Equalizer;
 use crate::settings::player_prefs::PlayerPrefs;
 
+mod shared;
+pub use shared::{Action, Change, FollowStep, Hold, Note, Sharing, Snapshot};
+
 /// The server is asked to fetch the next track once this much of the current one has played,
 /// as the web player does, so yt-dlp has minutes to get it ready.
 const AHEAD_AFTER: f64 = 10.0;
@@ -70,6 +73,10 @@ pub struct Playback {
 
     pub error: Option<String>,
     waker: Option<Waker>,
+    /// A listening room's hold on the player, and what it is to be told (`shared.rs`).
+    link: shared::Link,
+    /// The generation whose first audible moment has been seen.
+    started: u64,
     ahead_for: Option<String>,
     /// While the listener drags the position, what the bar shows.
     pub scrub: Option<f64>,
@@ -96,6 +103,8 @@ impl Default for Playback {
             local: Local::default(),
             error: None,
             waker: None,
+            link: shared::Link::default(),
+            started: 0,
             ahead_for: None,
             scrub: None,
             last_seen: (0.0, false, 0),
@@ -144,7 +153,7 @@ impl Playback {
     /// Replaces the queue and plays `index` of it. With shuffle on, what follows it is shuffled
     /// and the given order kept for switching shuffle off.
     pub fn start(&mut self, api: &Api, tracks: Vec<Track>, index: usize) {
-        if tracks.is_empty() {
+        if tracks.is_empty() || self.intercepted(Action::Play) {
             return;
         }
         let index = index.min(tracks.len() - 1);
@@ -159,6 +168,7 @@ impl Playback {
         }
         self.index = Some(index);
         self.open(api);
+        self.notify(Change::Track);
     }
 
     /// Counts the tracks opened, so a track started again is a new play (the library records
@@ -169,9 +179,10 @@ impl Playback {
 
     /// Plays the queue's `index`, leaving the queue as it is (a row in "Hàng chờ").
     pub fn play_at(&mut self, api: &Api, index: usize) {
-        if index < self.queue.len() {
+        if index < self.queue.len() && !self.intercepted(Action::Play) {
             self.index = Some(index);
             self.open(api);
+            self.notify(Change::Track);
         }
     }
 
@@ -183,6 +194,11 @@ impl Playback {
     /// Opens the current track at `at` seconds; the engine's worker asks the server for the
     /// file and starts it once the first fragment is in.
     fn open_at(&mut self, api: &Api, at: f64) {
+        self.open_with(api, at, true);
+    }
+
+    /// [`Self::open_at`], paused when `playing` is false (a room that is not playing).
+    fn open_with(&mut self, api: &Api, at: f64, playing: bool) {
         self.error = None;
         self.scrub = None;
         self.ahead_for = None;
@@ -206,7 +222,7 @@ impl Playback {
             input,
             at,
             self.mix(),
-            true,
+            playing,
             self.waker.clone(),
         ));
     }
@@ -232,59 +248,207 @@ impl Playback {
     }
 
     pub fn toggle(&mut self, api: &Api) {
+        if self.intercepted(Action::Toggle) {
+            return;
+        }
         match &self.engine {
             // "Thử lại" picks up where it broke off.
             Some(e) if e.failure().is_some() => {
                 let at = e.time();
                 self.open_at(api, if at < 1.0 { 0.0 } else { at });
+                self.notify(Change::Track);
+                return;
             }
             // Pressing play on a finished track plays it again, as an audio element does.
             Some(e) if e.ended() => self.restart(),
             Some(e) if e.is_playing() => e.pause(),
             Some(e) => e.play(),
             None if self.current().is_some() => self.open(api),
-            None => {}
+            None => return,
         }
+        self.notify(Change::State);
     }
 
     pub fn pause(&mut self) {
         if let Some(e) = &self.engine {
             e.pause();
+            self.notify(Change::State);
         }
     }
 
     /// The next track, wrapping to the first while the whole queue repeats.
     pub fn next(&mut self, api: &Api) {
-        if let Some(i) = self
+        if !self.intercepted(Action::Skip) {
+            self.advance(api);
+        }
+    }
+
+    /// Moves on to the track that follows: the head of a room's queue first, for whoever leads
+    /// the room, else the next one of the listener's own. False when there is none.
+    fn advance(&mut self, api: &Api) -> bool {
+        if let Some(head) = self.shared_next() {
+            self.queue = queue::insert_next(&self.queue, self.current_id().as_deref(), &head);
+            self.index = self.queue.iter().position(|t| t.id == head.id);
+            self.open(api);
+            self.notify(Change::Track);
+            return true;
+        }
+        let Some(i) = self
             .index
             .and_then(|i| queue::index_after(self.queue.len(), i, self.repeat))
-        {
-            self.index = Some(i);
-            self.open(api);
-        }
+        else {
+            return false;
+        };
+        self.index = Some(i);
+        self.open(api);
+        self.notify(Change::Track);
+        true
     }
 
     /// Whether `next` would move on (repeat counts): the media overlay's Next button.
     pub fn has_next(&self) -> bool {
-        self.index
-            .and_then(|i| queue::index_after(self.queue.len(), i, self.repeat))
-            .is_some()
+        self.shared_next().is_some()
+            || self
+                .index
+                .and_then(|i| queue::index_after(self.queue.len(), i, self.repeat))
+                .is_some()
     }
 
     pub fn previous(&mut self, api: &Api) {
+        if self.intercepted(Action::Skip) {
+            return;
+        }
         if self.time() > RESTART_AFTER || self.index == Some(0) {
             self.seek(0.0);
         } else if let Some(i) = self.index.filter(|i| *i > 0) {
             self.index = Some(i - 1);
             self.open(api);
+            self.notify(Change::Track);
         }
     }
 
     pub fn seek(&mut self, seconds: f64) {
+        if self.current().is_none() || self.intercepted(Action::Seek) {
+            return;
+        }
+        self.jump(seconds);
+        self.notify(Change::Seek);
+    }
+
+    /// Moves to `seconds` without asking anyone: what a seek is once it is allowed.
+    fn jump(&mut self, seconds: f64) {
         let to = seconds.clamp(0.0, self.duration().max(0.0));
         if let Some(e) = &self.engine {
             e.seek(to);
             self.ended = false;
+        }
+    }
+
+    // ------------------------------------------------------------ a room's hold
+
+    /// The head of the room's queue, when this listener is the one who moves the room on.
+    fn shared_next(&self) -> Option<Track> {
+        self.link
+            .hold
+            .as_ref()
+            .filter(|h| h.leads)
+            .and_then(|h| h.next.clone())
+    }
+
+    /// The room's say in an action (see `Link::intercept`).
+    fn intercepted(&mut self, action: Action) -> bool {
+        let playing = self.is_playing();
+        self.link.intercept(action, playing)
+    }
+
+    /// Writes down for the room that playback changed, when a room holds the player.
+    fn notify(&mut self, change: Change) {
+        if self.link.hold.is_some() {
+            let snapshot = self.snapshot();
+            self.link.notes.push(Note::Changed(change, snapshot));
+        }
+    }
+
+    /// Playback as it is this instant.
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            track: self.current().cloned(),
+            playing: self.is_playing() && self.error.is_none(),
+            position: self.time(),
+        }
+    }
+
+    /// Whether a room holds the player, and whether this listener steers it.
+    pub fn sharing(&self) -> Sharing {
+        self.link.sharing()
+    }
+
+    /// What the room last told the player about this listener's place in it.
+    pub fn held(&self) -> Option<&Hold> {
+        self.link.hold.as_ref()
+    }
+
+    /// A room takes hold of the player, or lets go with `None`.
+    pub fn hold(&mut self, hold: Option<Hold>) {
+        if self.link.hold == hold {
+            return;
+        }
+        if hold.is_none() {
+            // Left the room while waiting on it: nothing is coming.
+            self.link.waiting = false;
+            self.link.notes.clear();
+        }
+        self.link.hold = hold;
+    }
+
+    /// What the player wrote down since the room last looked.
+    pub fn take_notes(&mut self) -> Vec<Note> {
+        std::mem::take(&mut self.link.notes)
+    }
+
+    /// Moves on from a track that ended while the room was expected to choose the next one: for
+    /// a listener who has just become the one who chooses.
+    pub fn carry_on(&mut self, api: &Api) {
+        if !std::mem::take(&mut self.link.waiting) {
+            return;
+        }
+        if !self.advance(api) {
+            self.notify(Change::State);
+        }
+    }
+
+    /// Carries out the room's instruction. Never written down for the room: it is the room's own.
+    pub fn follow(&mut self, api: &Api, step: FollowStep) {
+        let Some(track) = step.track else {
+            if let Some(e) = &self.engine {
+                e.pause();
+            }
+            return;
+        };
+        let same = self.current().is_some_and(|c| c.id == track.id);
+        let broken = self
+            .engine
+            .as_ref()
+            .is_none_or(|e| e.failure().is_some() || e.ended())
+            || self.error.is_some();
+        if !same {
+            self.queue = queue::insert_next(&self.queue, self.current_id().as_deref(), &track);
+            self.index = self.queue.iter().position(|t| t.id == track.id);
+        }
+        if !same || broken {
+            // Another track, or one never loaded, failed or played to its end: load it at the
+            // room's place.
+            self.link.waiting = false;
+            self.open_with(api, step.position.unwrap_or(0.0), step.playing);
+            return;
+        }
+        if let Some(at) = step.position {
+            self.jump(at);
+        }
+        match (&self.engine, step.playing) {
+            (Some(e), true) if !e.is_playing() => e.play(),
+            (Some(e), false) if e.is_playing() => e.pause(),
+            _ => {}
         }
     }
 
@@ -497,16 +661,19 @@ impl Playback {
             } else if self.stop_at_end {
                 self.stop_at_end = false;
                 self.slept = true;
+                self.notify(Change::State);
+            } else if self.link.hold.as_ref().is_some_and(|h| !h.host) {
+                // The room, not this player, says what comes next.
+                self.link.waiting = true;
             } else if self.repeat == Repeat::One {
                 self.restart();
+                self.notify(Change::Track);
                 return (true, true);
-            } else if let Some(i) = self
-                .index
-                .and_then(|i| queue::index_after(self.queue.len(), i, self.repeat))
-            {
-                self.index = Some(i);
-                self.open(api);
+            } else if self.advance(api) {
                 return (true, true);
+            } else {
+                // Nothing left: a room is told the music has stopped.
+                self.notify(Change::State);
             }
         }
         if let Some(failure) = failure
@@ -537,6 +704,11 @@ impl Playback {
             let _ = rune::task::spawn("musify-ahead", move || api.resolve_ahead(&id));
         }
         let phase = self.phase();
+        if phase == Phase::Playing && self.started != self.generation {
+            // The first moment this track is heard: a room is told exactly where it is.
+            self.started = self.generation;
+            self.notify(Change::Started);
+        }
         let seen = ((time * 4.0).floor() / 4.0, self.is_playing(), phase as u8);
         if cfg!(debug_assertions)
             && (seen.2 != self.last_seen.2 || (seen.0 as i64 / 3 != self.last_seen.0 as i64 / 3))
@@ -982,5 +1154,162 @@ mod tests {
         assert_eq!((p.mix().gains, p.mix().preamp_db), (FLAT, 0.0));
         p.toggle_muted();
         assert!(p.mix().muted);
+    }
+
+    fn api() -> Api {
+        Api::new("http://localhost:9".into())
+    }
+
+    fn hold(leads: bool, host: bool, next: Option<&str>) -> Hold {
+        Hold {
+            leads,
+            host,
+            room_plays: true,
+            next: next.map(|id| Track {
+                id: id.into(),
+                title: id.into(),
+                ..Track::default()
+            }),
+        }
+    }
+
+    fn playing_abc() -> Playback {
+        Playback {
+            queue: tracks("abc"),
+            index: Some(0),
+            ..Playback::default()
+        }
+    }
+
+    #[test]
+    fn a_follower_is_refused_what_only_the_room_may_decide() {
+        let mut p = playing_abc();
+        p.hold(Some(hold(false, false, None)));
+        assert_eq!(p.sharing(), Sharing::Following);
+        p.start(&api(), tracks("xyz"), 1);
+        p.play_at(&api(), 2);
+        p.seek(30.0);
+        p.next(&api());
+        p.previous(&api());
+        // Nothing moved, and each refusal was written down for the room to answer.
+        assert_eq!(
+            (p.queue.len(), p.current().map(|t| t.id.as_str())),
+            (3, Some("a"))
+        );
+        assert_eq!(
+            p.take_notes(),
+            vec![
+                Note::Refused(Action::Play),
+                Note::Refused(Action::Play),
+                Note::Refused(Action::Seek),
+                Note::Refused(Action::Skip),
+                Note::Refused(Action::Skip),
+            ]
+        );
+        assert!(p.take_notes().is_empty());
+    }
+
+    #[test]
+    fn what_a_leader_does_is_written_down_for_the_room() {
+        let mut p = playing_abc();
+        // A room that is paused: its host starts it again with play.
+        p.hold(Some(Hold {
+            room_plays: false,
+            ..hold(true, true, None)
+        }));
+        p.seek(12.0);
+        let notes = p.take_notes();
+        assert!(matches!(notes.as_slice(), [Note::Changed(Change::Seek, _)]));
+        p.toggle(&api());
+        p.pause();
+        let kinds: Vec<Change> = p
+            .take_notes()
+            .into_iter()
+            .filter_map(|n| match n {
+                Note::Changed(c, _) => Some(c),
+                _ => None,
+            })
+            .collect();
+        // A restored track is loaded by "play" (the audio itself is not under test), then paused.
+        assert_eq!(kinds, vec![Change::State, Change::State]);
+    }
+
+    #[test]
+    fn a_leader_moves_on_to_the_head_of_the_rooms_queue_before_their_own() {
+        let mut p = playing_abc();
+        p.hold(Some(hold(true, true, Some("q"))));
+        assert!(p.has_next());
+        p.next(&api());
+        assert_eq!(p.current().map(|t| t.id.as_str()), Some("q"));
+        let order: String = p.queue.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(order, "aqbc");
+        let notes = p.take_notes();
+        assert!(matches!(
+            notes.as_slice(),
+            [Note::Changed(Change::Track, Snapshot { track: Some(t), .. })] if t.id == "q"
+        ));
+    }
+
+    #[test]
+    fn the_room_drives_the_player_without_it_writing_anything_down() {
+        let mut p = playing_abc();
+        p.hold(Some(hold(false, false, None)));
+        p.follow(
+            &api(),
+            FollowStep {
+                track: Some(Track {
+                    id: "r".into(),
+                    title: "r".into(),
+                    ..Track::default()
+                }),
+                position: Some(12.0),
+                playing: false,
+            },
+        );
+        assert_eq!(p.current().map(|t| t.id.as_str()), Some("r"));
+        // Next to what was playing, as `insertNext` puts it.
+        let order: String = p.queue.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(order, "arbc");
+        assert!(p.take_notes().is_empty());
+        // A silent room silences the player and leaves the queue alone.
+        p.follow(
+            &api(),
+            FollowStep {
+                track: None,
+                position: None,
+                playing: false,
+            },
+        );
+        assert_eq!(p.queue.len(), 4);
+        assert!(!p.is_playing());
+    }
+
+    #[test]
+    fn a_new_host_carries_on_from_a_track_that_ended_while_it_waited_for_the_old_one() {
+        let mut p = playing_abc();
+        p.hold(Some(hold(false, false, None)));
+        p.link.waiting = true;
+        // Becoming the host (the room says so by handing over a new hold): carry on once.
+        p.hold(Some(hold(true, true, None)));
+        p.carry_on(&api());
+        assert_eq!(p.current().map(|t| t.id.as_str()), Some("b"));
+        assert!(!p.link.waiting);
+        // Nothing was waiting any more.
+        p.carry_on(&api());
+        assert_eq!(p.current().map(|t| t.id.as_str()), Some("b"));
+    }
+
+    #[test]
+    fn leaving_the_room_lets_go_of_the_player_and_what_it_was_told() {
+        let mut p = playing_abc();
+        p.hold(Some(hold(false, false, None)));
+        p.next(&api());
+        p.link.waiting = true;
+        p.hold(None);
+        assert_eq!(p.sharing(), Sharing::Off);
+        assert!(p.take_notes().is_empty() && !p.link.waiting);
+        // The player is the listener's own again.
+        p.seek(5.0);
+        assert!(p.take_notes().is_empty());
     }
 }

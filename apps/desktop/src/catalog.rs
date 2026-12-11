@@ -687,7 +687,9 @@ pub fn arrive(s: &mut State) {
         | Route::Admin(_)
         | Route::Settings
         | Route::Conclude(_)
-        | Route::Notices => {}
+        | Route::Notices
+        | Route::Rooms
+        | Route::Room(_) => {}
     }
     want_page_art(s);
 }
@@ -764,7 +766,9 @@ fn want_page_art(s: &mut State) {
         | Route::Admin(_)
         | Route::Settings
         | Route::Conclude(_)
-        | Route::Notices => {}
+        | Route::Notices
+        | Route::Rooms
+        | Route::Room(_) => {}
     }
 }
 
@@ -973,7 +977,9 @@ impl State {
             | Route::Admin(_)
             | Route::Settings
             | Route::Conclude(_)
-            | Route::Notices => {}
+            | Route::Notices
+            | Route::Rooms
+            | Route::Room(_) => {}
         }
     }
 

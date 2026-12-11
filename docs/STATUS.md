@@ -207,7 +207,27 @@ Each of these was made on purpose. Change one only with a reason, and record it 
 
 ## Missing in the Windows client compared with the web app
 
-To port, with the web app as the reference: Listen Together, relax mode.
+To port, with the web app as the reference: relax mode.
+
+Listen Together ("Nghe chung", built 2026-12-11, `src/rooms.rs`, `src/rooms/`,
+`src/player/shared.rs`, `src/views/rooms/`): the lobby (public rooms every 15 s, a new room,
+join by code or invite link), the invite page, the room (now playing, Hàng chờ, Đề xuất, Trò
+chuyện with "@" mentions, Mọi người, Cài đặt, history), the shared queue in the sheet, the track
+menu's "Thêm vào hàng chờ phòng" / "Đề xuất cho phòng" and the library's send-a-list, the
+nav's "Nghe chung" with its dot. A `tungstenite` socket over `rustls` on a worker (reconnecting
+1.5 s to 10 s, six tries; ping 25 s; host heartbeat 10 s); the player takes a `Hold` from the
+room, asks before acting and leaves notes the room reports. Where it differs:
+- Not on a desktop: re-entering a room after a reload, the system share sheet, the PWA's
+  update-after-leaving note. "Mời bạn bè" copies `{server}/rooms/CODE`.
+- The socket sends the session as a Bearer header, not in the address (which closes one of
+  `api-contract.md`'s known weaknesses for this client); the client tells the room its picture
+  as a server path and shows only the server's own pictures.
+- A track the room asked for is checked once when first heard (0.4 s), and a follower is looked
+  at every 2 s and when the window comes back to the front, beyond the web's checks.
+- A failed lobby refresh keeps the list; a wrapped centred chat line is left-aligned (Rune has
+  no text alignment); the narrow chat tab centres the chat rather than scrolling to it.
+- Not checked: audio by ear and a real window, avatar pictures, the room page in a light
+  scheme, 1920 wide.
 
 Downloads, playlist import and the library's export and import (built 2026-12-11,
 `src/downloads.rs`, `src/downloads/`, `src/audio/local.rs`, `src/importing.rs`,
@@ -305,7 +325,7 @@ pages are ported; where they still differ:
   shelf as it was.
 - **The mix page:** "Phát" and "Trộn bài" switch the player's shuffle off and on as the web's
   do.
-- **The track menu** has the web's entries but its room one (Listen Together is not built).
+- **The track menu** has the web's entries.
 - **"Trộn bài"** plays a shuffled copy of the list: the player has no shuffle mode to switch on
   as the web's collection page does.
 - **Glass:** the mood and genre tiles on the search page are dark panes with a top-lit rim,
@@ -316,15 +336,13 @@ pages are ported; where they still differ:
 - **Type:** the two web fonts are subset to Latin and Vietnamese; text in another script (a
   Korean or Japanese title) falls back to Windows' fonts, as a browser without them would.
 
-The library is ported, without what depends on parts not built yet: "Gửi vào phòng" and the
-track menu's room entry (rooms). "Phát tất cả" is tinted
+The library is ported. "Phát tất cả" is tinted
 glass in the artwork's accent, as the web's. A playlist open in the library closes with the
 titlebar's back, as the browser's back does on the web; a playlist page has a back button the
 web leaves to the browser.
 
 In the Now Playing sheet (built 2026-12-10, `src/views/now_playing.rs`), still missing:
 - The backdrop's "Theo nhịp" style (see Settings above).
-- The room's shared queue (Listen Together).
 - **The equalizer** (built 2026-12-11, `src/equalizer.rs`, `src/views/equalizer.rs`) opens
   from the sheet and from Settings ("Mở bộ chỉnh âm"). Where it differs from the web: the faders' tracks and knobs are drawn (a dark well, a
   light knob with a lit rim), not glass, since each pane of glass copies the frame and twenty
@@ -1321,3 +1339,18 @@ Newest last. One entry per milestone or owner request.
   first frame (it climbed from 72 to 245 over 0.3 s before), the popover and the equalizer
   still fade and scale in. The headless renderer draws glass without a backdrop, so the black
   itself shows only on the GPU: not yet seen in a real window. The rule is in `PORTING.md`.
+- 2026-12-11 — **Windows client: Listen Together merged** (sub-agent, Sonnet 5.5 xHigh;
+  commits `87eb95c`, `9e36429`; the machine rebooted mid-run, the agent resumed from its
+  worktree). What it is and where it differs is under "Missing in the Windows client". New
+  dependencies: `tungstenite` 0.29 with `rustls` and `webpki-roots` (already in through
+  `ureq`); exe +1.5 MB. Merge: only the README clashed. 558 desktop tests, fmt and clippy clean.
+  The agent ran a second member (`room-peer.mjs`) against the local server and Express: the
+  client hosting (peer joins and follows pause, seek, next; chat and mentions both ways; ending
+  the room), following (the room's track and position, pause, seek, track change, detaching
+  and coming back, refusals over the sheet), a guest leading, suggestions and handing over the
+  host, a cut connection (reconnect, then give up after six tries), the invite page signed out
+  in "Giấy"; it deleted every peer account, including one a reboot left behind.
+  `room-peer.mjs` read the admin account from `backend/.env`, which the Rust server no longer
+  uses: it now reads `apps/server/.env` like the other scripts. Checked here: the lobby on the
+  merged build; at 920 wide the nav, now with "Nghe chung", runs into the back button and the
+  caption buttons (next).

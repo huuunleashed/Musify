@@ -85,7 +85,10 @@ share it, and signing out (or in as someone else) in one signs the other out too
 | `src/admin.rs`, `src/admin/` | Quản trị, for admin accounts: what the page has fetched (`Query`, kept five minutes and asked again after a change, as TanStack Query does on the web) and typed, what its forms do, the inbox its workers answer through; the answers read and the figures formatted (`model.rs`), the admin endpoints (`api.rs`). |
 | `src/conclude.rs`, `src/conclude/` | Musify Conclude: the page's state (`conclude.rs`: which period, where the plays come from, the card in front, the poster to save or copy), the report made from plays (`report.rs`, with the persona), the server's plays and the admin preview's summary (`data.rs`), the periods (`periods.rs`), the motion as functions of time (`motion.rs`), the poster's layout and PNG (`poster.rs`). |
 | `src/notices.rs` | Announcements: the unread ones for the signed-in account (asked for once a minute while the window is in front and when it comes back), the maintenance notice for everyone (every five minutes), what was read, put off or hidden. |
+| `src/rooms.rs`, `src/rooms/` | Nghe chung, Listen Together: the room this listener is in and what keeps the player in step with it (`rooms.rs`: the connection and its reconnecting, the timers, who leads whom, what the page's forms do, the lobby and the invite), the wire format and everything read from the socket before it is trusted (`protocol.rs`), the room's state and how each event changes it (`state.rs`), the sync arithmetic (`sync.rs`), the chat's "@" (`mentions.rs`), which member pictures are shown (`avatar.rs`), the HTTP routes (`api.rs`) and the socket's worker thread (`socket.rs`). See "Listen Together" below. |
+| `src/player/shared.rs` | A room's hold on the player: what the room tells it (`Hold`), what it asks before acting (`Action`) and what it leaves for the room to read (`Note`). |
 | `src/views/` | The shell (`mod.rs`), nav capsule, dock, pages, dialogs. One file per surface. |
+| `src/views/rooms/` | Nghe chung's pages, a file per web file: the lobby (`lobby.rs`), an invite and the page's frame (`mod.rs`), the room (`room.rs`), its chat (`chat.rs`), its search for tracks to send (`add_tracks.rs`), the shared queue and the ways to send music to a room (`queue.rs`), small pieces and icons (`ui.rs`). |
 | `src/views/conclude/` | Conclude's deck (`mod.rs`: the lights, the cards, the arrows, the dots), its pages (`slides.rs`), the choice of month or year (`picker.rs`) and the poster as an element tree that Rune reads back (`poster.rs`). |
 | `src/views/notices/`, `src/views/lucide.rs` | The bell, the list under it, the dialog, the page and the maintenance banner; the few Lucide icons these two use that the other pages' icon sets lack. |
 | `src/views/downloads.rs`, `src/views/import.rs` | The "Đã tải" tab (the downloads on their way, the summary, "Xóa tất cả"), "Tải tất cả" on a list and the track menu's download entry; and the "Nhập playlist" panel with its phases. |
@@ -197,6 +200,38 @@ is kept holds a clone of `downloads::Local`, so the player (play it from disk, n
 look-ahead request), the lyrics panel (the saved lyrics, no request) and the library (the "Đã
 tải" list, the "Đã tải về" filter) never reach into the queue.
 
+### Listen Together
+
+Nghe chung is the web's rooms (`apps/web/src/rooms/`, `features/rooms/`) in this client; the wire
+format is `docs/api-contract.md`'s "Listen Together".
+
+- **The socket** (`rooms/socket.rs`) is one worker thread per connection: `tungstenite` for the
+  framing and handshake, `rustls` with the roots `ureq` uses for `wss://` (so a local `ws://`
+  and the live `wss://` are the same code), the session as a `Bearer` header (the web has to put
+  the token in the address). It waits on the socket for 40 ms, then sends what the window
+  queued. What it reads goes into an inbox that `rooms::poll` takes at the start of a frame;
+  an event from a connection that has been replaced is dropped. Reconnecting (1.5 s growing to
+  10 s, six tries), the 25 s ping that measures the server's clock and the host's 10 s heartbeat
+  are `rooms.rs`'s timers, as `store.ts`'s are.
+- **The player** knows nothing of rooms but a `Hold` the room hands it (`player/shared.rs`): who
+  leads, who is the host, whether the room is playing, the head of its queue. Before it acts on
+  the listener's behalf it asks (`Link::intercept`: a follower's play, skip and seek are
+  refused, pressing play on a paused player while the room plays means "back to the room"), and
+  after it acts it writes a `Note` (a track started, played or paused, moved, first heard) that
+  `rooms::poll` reads and reports if this listener leads. The room drives the player with
+  `Playback::follow`, which is never written down. The end of a track is the host's to act on:
+  a follower waits for the room.
+- **Staying in step** is `rooms/sync.rs`: the room's position is a reading (`position_sec` at
+  server time `updated_at`), every member extrapolates it with their own estimate of the
+  server's clock, and a follower is pulled back when more than 1.5 s away or when the room says
+  so (`force_seek`). Two things beyond the web: the player here opens a track at a position it
+  is given and does not ask again once the audio has loaded, so a track the room asked for is
+  checked once when it is first heard (0.4 s), and a follower is looked at every 2 s in case the
+  music stalled between the room's own messages.
+- **Debugging**: debug builds print `musify: room …` lines (the socket opening and closing, the
+  room joined, every step a follower takes with where the room and this player were, every
+  report a leader makes). `musify: player …` lines say what the audio did.
+
 ## Windows integration and packaging
 
 `src/os/` holds what only a desktop app has. Nothing there changes how a page looks.
@@ -301,6 +336,11 @@ to the first sound on a track the server has cached: about 0.1 s (stream 2 ms, h
 the device 51 ms, from the debug log), where both builds took about 2.2 s before the IPv4 fix
 above. `measure.ps1 -Play` presses play on the media session, and on a fresh launch nothing
 is queued, so that sample stays at rest.
+
+Listen Together (2026-12-11): the release exe (thin LTO) is 45,446,144 B (43.3 MiB), 1,590,272 B
+(1.52 MiB) more than the same build of `bbe8c54` before it (43,855,872 B). That is the rooms' own
+code and `tungstenite` with the crates it needs (`rand`, `sha1`, `data-encoding`; the split was
+not measured). Memory at rest was not measured again.
 
 Settings and appearance (2026-12-11): the release exe is 42,679,296 B (40.7 MiB), 3.1 MB more
 than the 39,586,304 B above. The embedded files are 0.37 MB of fonts (Lora, Nunito, Dancing

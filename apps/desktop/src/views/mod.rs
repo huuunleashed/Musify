@@ -24,6 +24,7 @@ mod mix;
 mod nav;
 mod notices;
 mod now_playing;
+mod rooms;
 mod search;
 mod settings;
 mod settings_menu;
@@ -56,7 +57,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             // The deck takes the whole window, not the padded column the other pages scroll in.
             conclude::stage(s, (w, h))
         } else {
-            page(s, w)
+            page(s, w, h)
         })
         .child(titlebar(s))
         .child(dock::dock(s, w))
@@ -99,7 +100,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     for layer in notices::overlays(s, (w, h)) {
         root = root.child(layer);
     }
-    if let Some(toast) = toast::toast(s) {
+    // Over the Now Playing sheet the toast is the sheet's own: a sheet paints above the rest of the
+    // window, so a toast drawn with the window would not be seen.
+    if !(s.now_playing.open && s.playback.current().is_some())
+        && let Some(toast) = toast::toast(s)
+    {
         root = root.child(toast);
     }
     root
@@ -181,7 +186,7 @@ fn titlebar(s: &State) -> El {
         .child(nav::nav(s))
 }
 
-fn page(s: &State, width: f32) -> El {
+fn page(s: &State, width: f32, height: f32) -> El {
     let body = match &s.route {
         Route::Home => home::home(s, width),
         Route::Search => search::search(s, width),
@@ -196,6 +201,7 @@ fn page(s: &State, width: f32) -> El {
         Route::Admin(tab) => admin::admin(s, *tab, width),
         Route::Settings => settings::settings(s, width),
         Route::Notices => notices::page(s, width),
+        Route::Rooms | Route::Room(_) => rooms::page(s, width, height),
         // Drawn over the whole window by `view`.
         Route::Conclude(_) => el(),
     };
@@ -214,6 +220,8 @@ fn page(s: &State, width: f32) -> El {
         Route::Admin(tab) => format!("page-admin-{}", tab.key()),
         Route::Settings => "page-settings".to_owned(),
         Route::Notices => "page-notices".to_owned(),
+        Route::Rooms => "page-rooms".to_owned(),
+        Route::Room(code) => format!("page-room-{code}"),
         Route::Conclude(_) => "page-conclude".to_owned(),
     };
     // Lands whole: a page that faded in hid its glass behind black (`glass::host_whole`).

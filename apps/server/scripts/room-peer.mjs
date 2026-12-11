@@ -13,7 +13,7 @@
 //   curl -s -XPOST localhost:4599/leave
 //   curl -s -XPOST localhost:4599/quit                 deletes the account and exits
 //
-// Local only: it uses the admin account from backend/.env and prints no secrets.
+// Local only: it uses the admin account from apps/server/.env and prints no secrets.
 
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -29,7 +29,7 @@ const controlPort = Number(process.env.PEER_PORT ?? 4599);
 const WebSocket = createRequire(join(repo, 'backend', 'package.json'))('ws');
 
 const env = Object.fromEntries(
-  readFileSync(join(repo, 'backend', '.env'), 'utf8')
+  readFileSync(join(repo, 'apps', 'server', '.env'), 'utf8')
     .split(/\r?\n/)
     .filter((line) => line && !line.startsWith('#') && line.includes('='))
     .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),

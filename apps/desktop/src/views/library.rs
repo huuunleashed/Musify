@@ -344,6 +344,15 @@ fn toolbar(s: &State, list: List, shown: &[Saved], choice: ViewChoice) -> El {
         .center_y();
     if !shown.is_empty() {
         bar = bar.child(play_all(s, &format!("{name}-play-all"), list.play_key()));
+        // In a room, the whole list can go to its queue (`SendListToRoom`).
+        if list == List::Favorites {
+            bar = bar.children(super::rooms::send_list(
+                s,
+                "favorites-send-room",
+                list.play_key(),
+                "Yêu thích".to_owned(),
+            ));
+        }
     }
     if list == List::Favorites
         && let Some(button) = super::downloads::download_all(
@@ -1138,6 +1147,12 @@ fn playlist_page(s: &State, id: &str, width: f32) -> El {
     let mut actions = row().flex_wrap().gaps(12.0, 12.0).center_y();
     if !p.tracks.is_empty() {
         actions = actions.child(play_all(s, "playlist-play-all", "lib:playlist-all"));
+        actions = actions.children(super::rooms::send_list(
+            s,
+            "playlist-send-room",
+            "lib:playlist-all",
+            p.name.clone(),
+        ));
     }
     if let Some(button) = super::downloads::download_all(
         s,
@@ -1429,37 +1444,43 @@ pub fn track_menu(s: &State) -> Option<El> {
         let favorite = s.library.is_favorite(&track.id);
         let faved = track.clone();
         let (next, last) = (track.to_track(), track.to_track());
+        // In a room: send it there (or suggest it); while following one, the listener's own queue
+        // is not what plays next, so its entries are not offered.
+        items = items.children(super::rooms::track_menu_item(s, &track.to_track()));
+        if s.playback.sharing() != crate::player::Sharing::Following {
+            items = items
+                .child(
+                    menu_item(
+                        t,
+                        "track-menu-next",
+                        Glyph::ListStart,
+                        "Phát tiếp theo",
+                        false,
+                    )
+                    .on_press(move |s: &mut State| {
+                        let api = s.api.clone();
+                        s.playback.play_next(&api, next.clone());
+                        s.library.menu = None;
+                        s.toast.show("Sẽ phát tiếp theo");
+                    }),
+                )
+                .child(
+                    menu_item(
+                        t,
+                        "track-menu-queue",
+                        Glyph::ListEnd,
+                        "Thêm vào hàng chờ",
+                        false,
+                    )
+                    .on_press(move |s: &mut State| {
+                        let api = s.api.clone();
+                        s.playback.enqueue(&api, last.clone());
+                        s.library.menu = None;
+                        s.toast.show("Đã thêm vào hàng chờ");
+                    }),
+                );
+        }
         items = items
-            .child(
-                menu_item(
-                    t,
-                    "track-menu-next",
-                    Glyph::ListStart,
-                    "Phát tiếp theo",
-                    false,
-                )
-                .on_press(move |s: &mut State| {
-                    let api = s.api.clone();
-                    s.playback.play_next(&api, next.clone());
-                    s.library.menu = None;
-                    s.toast.show("Sẽ phát tiếp theo");
-                }),
-            )
-            .child(
-                menu_item(
-                    t,
-                    "track-menu-queue",
-                    Glyph::ListEnd,
-                    "Thêm vào hàng chờ",
-                    false,
-                )
-                .on_press(move |s: &mut State| {
-                    let api = s.api.clone();
-                    s.playback.enqueue(&api, last.clone());
-                    s.library.menu = None;
-                    s.toast.show("Đã thêm vào hàng chờ");
-                }),
-            )
             .child(
                 menu_item(
                     t,

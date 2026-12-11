@@ -28,10 +28,26 @@ pub fn dock(s: &State, window_w: f32) -> El {
             .color(t.warn)
             .truncate()
             .role("alert"),
-        None => text(track.artist.clone())
-            .font(font::small())
-            .color(t.text2)
-            .truncate(),
+        None => {
+            let artist = text(track.artist.clone())
+                .font(font::small())
+                .color(t.text2)
+                .truncate();
+            if s.playback.sharing() == crate::player::Sharing::Off {
+                artist
+            } else {
+                // `Radio` before the artist while listening together.
+                row()
+                    .gap(6.0)
+                    .center_y()
+                    .child(
+                        el().role("img")
+                            .label("Đang nghe chung")
+                            .child(super::rooms::radio_icon(14.0, t.accent)),
+                    )
+                    .child(artist)
+            }
+        }
     };
     let info = row()
         .key("dock-info")
