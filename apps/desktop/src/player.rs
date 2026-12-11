@@ -361,6 +361,26 @@ impl Playback {
         self.index = id.and_then(|id| self.queue.iter().position(|t| t.id == id));
     }
 
+    /// "Phát tiếp theo": `track` right after the current one, or played now when nothing is.
+    pub fn play_next(&mut self, api: &Api, track: Track) {
+        if self.current().is_none() {
+            self.start(api, vec![track], 0);
+            return;
+        }
+        let q = queue::insert_next(&self.queue, self.current_id().as_deref(), &track);
+        self.replace_queue(q);
+    }
+
+    /// "Thêm vào hàng chờ": `track` at the end of the queue, or played now when nothing is.
+    pub fn enqueue(&mut self, api: &Api, track: Track) {
+        if self.current().is_none() {
+            self.start(api, vec![track], 0);
+            return;
+        }
+        let q = queue::append(&self.queue, &track);
+        self.replace_queue(q);
+    }
+
     /// Removes a waiting track; the current one is never removed.
     pub fn remove(&mut self, id: &str) {
         let q = queue::remove(&self.queue, self.current_id().as_deref(), id);
@@ -584,6 +604,27 @@ pub mod queue {
         }
     }
 
+    /// `insertNext`: `track` right after the current one, moved there if it was waiting
+    /// elsewhere. The current track stays where it is.
+    pub fn insert_next(queue: &[Track], current: Option<&str>, track: &Track) -> Vec<Track> {
+        if current == Some(track.id.as_str()) {
+            return queue.to_vec();
+        }
+        let mut out: Vec<Track> = queue.iter().filter(|t| t.id != track.id).cloned().collect();
+        let at = position(&out, current).map_or(0, |i| i + 1);
+        out.insert(at, track.clone());
+        out
+    }
+
+    /// `append`: `track` at the end, unless it is already in the queue.
+    pub fn append(queue: &[Track], track: &Track) -> Vec<Track> {
+        let mut out = queue.to_vec();
+        if !out.iter().any(|t| t.id == track.id) {
+            out.push(track.clone());
+        }
+        out
+    }
+
     /// Removes a waiting track. The current track is never removed.
     pub fn remove(queue: &[Track], current: Option<&str>, id: &str) -> Vec<Track> {
         if current == Some(id) {
@@ -694,6 +735,33 @@ pub mod queue {
         }
         fn names(s: &[&str]) -> Vec<String> {
             s.iter().map(|x| (*x).to_owned()).collect()
+        }
+
+        #[test]
+        fn play_next_lands_after_the_current_track_and_moves_it_if_waiting() {
+            assert_eq!(
+                ids(&insert_next(&q("abcd"), Some("b"), &track("x"))),
+                "abxcd"
+            );
+            assert_eq!(
+                ids(&insert_next(&q("abcd"), Some("b"), &track("d"))),
+                "abdc"
+            );
+            assert_eq!(
+                ids(&insert_next(&q("abcd"), Some("b"), &track("a"))),
+                "bacd"
+            );
+            // The current track is left alone.
+            assert_eq!(
+                ids(&insert_next(&q("abcd"), Some("b"), &track("b"))),
+                "abcd"
+            );
+        }
+
+        #[test]
+        fn adding_to_the_queue_appends_once() {
+            assert_eq!(ids(&append(&q("abc"), &track("x"))), "abcx");
+            assert_eq!(ids(&append(&q("abc"), &track("a"))), "abc");
         }
 
         #[test]

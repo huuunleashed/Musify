@@ -58,6 +58,8 @@ enum Glyph {
     Heart,
     HeartOff,
     UserRound,
+    ListStart,
+    ListEnd,
 }
 
 fn glyph(which: Glyph, size: f32, color: Color) -> El {
@@ -81,6 +83,8 @@ fn glyph(which: Glyph, size: f32, color: Color) -> El {
         Glyph::Chevron => "M6 9l6 6 6-6",
         Glyph::ListPlus => "M11 12H3M16 6H3M16 18H3M18 9v6M21 12h-6",
         Glyph::UserRound => "M12 13a5 5 0 1 0 0-10a5 5 0 1 0 0 10M20 21a8 8 0 0 0-16 0",
+        Glyph::ListStart => "M16 12H3M16 18H3M10 6H3M21 18V8a2 2 0 0 0-2-2h-5M16 8l-2-2 2-2",
+        Glyph::ListEnd => "M16 12H3M16 6H3M10 18H3M21 6v10a2 2 0 0 1-2 2h-5M16 16l-2 2 2 2",
         Glyph::Back => "M12 19l-7-7 7-7M19 12H5",
         Glyph::Heart => {
             "M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"
@@ -1352,7 +1356,38 @@ pub fn track_menu(s: &State) -> Option<El> {
     } else {
         let favorite = s.library.is_favorite(&track.id);
         let faved = track.clone();
+        let (next, last) = (track.to_track(), track.to_track());
         items = items
+            .child(
+                menu_item(
+                    t,
+                    "track-menu-next",
+                    Glyph::ListStart,
+                    "Phát tiếp theo",
+                    false,
+                )
+                .on_press(move |s: &mut State| {
+                    let api = s.api.clone();
+                    s.playback.play_next(&api, next.clone());
+                    s.library.menu = None;
+                    s.toast.show("Sẽ phát tiếp theo");
+                }),
+            )
+            .child(
+                menu_item(
+                    t,
+                    "track-menu-queue",
+                    Glyph::ListEnd,
+                    "Thêm vào hàng chờ",
+                    false,
+                )
+                .on_press(move |s: &mut State| {
+                    let api = s.api.clone();
+                    s.playback.enqueue(&api, last.clone());
+                    s.library.menu = None;
+                    s.toast.show("Đã thêm vào hàng chờ");
+                }),
+            )
             .child(
                 menu_item(
                     t,

@@ -237,9 +237,8 @@ pages are ported; where they still differ:
   shelf as it was.
 - **The mix page:** "Phát" and "Trộn bài" switch the player's shuffle off and on as the web's
   do.
-- **The track menu** holds the library's entries (favourite, add to a playlist, leave this
-  playlist) and "Đến nghệ sĩ" (the web's `leadArtist`, `catalog::lead_artist`); its queue,
-  download and room entries are not ported.
+- **The track menu** has the web's entries but its download and room ones (downloads and
+  Listen Together are not built).
 - **"Trộn bài"** plays a shuffled copy of the list: the player has no shuffle mode to switch on
   as the web's collection page does.
 - **Glass:** the mood and genre tiles on the search page are dark panes with a top-lit rim,
@@ -1171,3 +1170,11 @@ Newest last. One entry per milestone or owner request.
   lock is shared only with a track's set-up. The desktop asks for `?fmt=m4a` at best quality,
   which the server answers with AAC-LC (itag 140) whenever YouTube has it; HE-AAC (itag 139)
   comes only for low quality, which the desktop never asks for.
+- 2026-12-11 — **Windows client: the track menu's queue entries, and the local API over IPv4.**
+  "Phát tiếp theo" and "Thêm vào hàng chờ" head the track menu as on the web
+  (`queue::insert_next`, `queue::append`, the web's `insertNext` and `append`; with nothing
+  playing, the track plays), each with its toast. The equalizer dialog's title took the
+  display face (it came after the type pass). `Api::new` asks `localhost` over IPv4, as
+  `stream::open` already did, so a development build no longer waits 2 s on `::1` for each
+  new connection. 213 desktop tests (two new); headless, signed in: a library row played
+  next landed right after the playing track in the sheet's queue, and the toast showed.

@@ -228,16 +228,20 @@ pub struct AuthOptions {
 
 impl Api {
     pub fn new(origin: String) -> Self {
-        let agent = Agent::config_builder()
+        let mut config = Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(30)))
             .http_status_as_error(false)
             .user_agent(concat!(
                 "MusifyDesktop/",
                 env!("CARGO_PKG_VERSION"),
                 " (Windows)"
-            ))
-            .build()
-            .into();
+            ));
+        if origin.starts_with("http://localhost:") {
+            // As `stream::open`: the local server listens on IPv4 only, and Windows takes two
+            // seconds to give up on `localhost`'s first address, ::1, on every new connection.
+            config = config.ip_family(ureq::config::IpFamily::Ipv4Only);
+        }
+        let agent = config.build().into();
         let images = Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(10)))
             .http_status_as_error(false)

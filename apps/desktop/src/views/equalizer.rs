@@ -123,7 +123,7 @@ fn header(t: &Theme) -> El {
         .child(
             text("Bộ chỉnh âm")
                 .key("eq-title")
-                .font(TextStyle::new(24.0, 700.0).lh(32.0))
+                .font(font::title().lh(32.0))
                 .color(t.text)
                 .role("heading")
                 .level(2),
