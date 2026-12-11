@@ -312,6 +312,11 @@ the device 51 ms, from the debug log), where both builds took about 2.2 s before
 above. `measure.ps1 -Play` presses play on the media session, and on a fresh launch nothing
 is queued, so that sample stays at rest.
 
+Listen Together (2026-12-11): the release exe (thin LTO) is 45,446,144 B (43.3 MiB), 1,590,272 B
+(1.52 MiB) more than the same build of `bbe8c54` before it (43,855,872 B). That is the rooms' own
+code and `tungstenite` with the crates it needs (`rand`, `sha1`, `data-encoding`; the split was
+not measured). Memory at rest was not measured again.
+
 Settings and appearance (2026-12-11): the release exe is 42,679,296 B (40.7 MiB), 3.1 MB more
 than the 39,586,304 B above. The embedded files are 0.37 MB of fonts (Lora, Nunito, Dancing
 Script, subset to Latin and Vietnamese like the others) and 0.74 MB of wallpapers (four
