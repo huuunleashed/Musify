@@ -15,7 +15,7 @@ mod toolbar;
 
 use rune::{
     Color, Cursor, Drag, El, GridTrack, KeyEvent, LineCap, Phase, Shadow, Shape, SurfaceFit,
-    TextStyle, Tx, el, row, text,
+    TextStyle, Transition, Tx, el, row, text,
 };
 
 use super::glass_panel_with;
@@ -115,6 +115,11 @@ pub fn screen(s: &State, window: (f32, f32)) -> El {
         .w_full()
         .h_full()
         .fill(s.theme.bg)
+        // The screen lands whole, never fading as a group: an element that fades in is an
+        // isolated layer, and the glass inside it would see only that layer (black) until the
+        // fade ended. The glass surfaces carry their own entrances, and the widgets and
+        // backdrop mount whole below; the toolbar, which is glass itself, moves in.
+        .transition(Transition::none())
         .cursor(if r.idle {
             Cursor::Hidden
         } else {
@@ -135,12 +140,13 @@ fn backdrop(s: &State) -> El {
     if s.relax.store.backdrop == crate::relax::store::Backdrop::App {
         // The app's aurora or wallpaper shows through; the page is gone, so the wallpaper's
         // scrim is lighter (`html[data-relax] .wallpaper-scrim`).
-        return super::aurora(s, true).key("rx-field");
+        return super::aurora(s, true).key("rx-field").instant_entrances();
     }
     el().key("rx-backdrop")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(s.theme.bg)
         .a11y_hidden()
+        .instant_entrances()
         .child(
             el().w_full()
                 .h_full()
@@ -174,7 +180,8 @@ fn grid(s: &State, g: &Geometry) -> El {
         )
         .grid_columns(&cols)
         .grid_rows(&rows)
-        .gaps(GAP, GAP);
+        .gaps(GAP, GAP)
+        .instant_entrances();
     if r.editing {
         for y in 0..g.grid.rows {
             for x in 0..g.grid.cols {

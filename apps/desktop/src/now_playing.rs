@@ -350,6 +350,10 @@ pub struct Backdrop {
     painted_size: (f32, f32),
     /// Seconds between pictures while the lights move.
     pub tick: f64,
+    /// Paint once per `tick`-long cell of the clock (a new cell begins), rather than once a
+    /// `tick` after the last picture: a screen that draws several pictures puts them in the same
+    /// frames this way.
+    pub cells: bool,
     /// What the music is doing to the blobs ("Theo nhịp").
     pulse: Pulse,
 }
@@ -419,6 +423,7 @@ impl Default for Backdrop {
             last: None,
             painted_size: (0.0, 0.0),
             tick: BACKDROP_TICK.as_secs_f64(),
+            cells: false,
             pulse: Pulse::default(),
         }
     }
@@ -484,7 +489,11 @@ impl Backdrop {
         }
         let restyled = look != self.look || self.size != self.painted_size;
         let animating = moving || self.started.is_some();
-        let due = now - self.painted >= self.tick * 0.9;
+        let due = if self.cells {
+            (now / self.tick).floor() > (self.painted / self.tick).floor()
+        } else {
+            now - self.painted >= self.tick * 0.9
+        };
         if !restyled && self.pixels.size() != (0, 0) && (!due || !animating) {
             return animating;
         }

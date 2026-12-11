@@ -106,7 +106,10 @@ impl WaveWidget {
             return false;
         }
         let tick = if reduced { TICK_REDUCED } else { TICK };
-        self.last.is_none_or(|at| now - at >= tick * 0.9)
+        // Once per cell of the clock, not a tick after the last picture: the backdrop's cells begin
+        // on the same lines, so the two are drawn in one frame.
+        self.last
+            .is_none_or(|at| (now / tick).floor() > (at / tick).floor())
     }
 
     /// Makes the picture for `now`. `heard` is the spectrum while the music plays, and `colours`

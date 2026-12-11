@@ -50,11 +50,35 @@ use wave_widget::{Style, WaveWidget, srgb};
 pub const REVEAL_SECONDS: f64 = 0.62;
 /// How long the screen stays still before the toolbar slides away and the pointer hides.
 pub const IDLE_SECONDS: f64 = 3.5;
-/// Seconds between pictures of the backdrop while it only drifts; the player's own is 30 a
-/// second, and this is the screen to leave on.
-const DRIFT_TICK: f64 = 1.0 / 12.0;
+/// One grid for every picture this screen draws, 30 a second. Each frame costs the same however
+/// little changed in it (the glass is drawn again whole, some 7 ms of the process's time with a
+/// screen of widgets), and the window is polled far more often than it draws, so a picture is
+/// made once per cell of the clock and its cells begin on the grid lines: a slow picture lands
+/// in a frame a fast one is drawing anyway, instead of adding its own between them.
+const GRID: f64 = 1.0 / 30.0;
+/// A wake is asked for this far (of a cell) after the line, so one that fires a little early
+/// still finds the cell begun.
+const GRID_PHASE: f64 = 0.25;
+/// Seconds between pictures of the backdrop while it only drifts: six a second. Its lights take
+/// tens of seconds to cross the screen, so the steps are far below what the eye sees, and it is
+/// the screen to leave on.
+const DRIFT_EVERY: f64 = 5.0 * GRID;
 /// And while it follows the music.
-const PULSE_TICK: f64 = 1.0 / 30.0;
+const PULSE_EVERY: f64 = GRID;
+
+/// When to wake for something due `wait` seconds from `now`: the first frame of the grid after
+/// that, so a clock never ticks before its second turns.
+fn on_grid(now: f64, wait: f64) -> Duration {
+    let due = now + wait.max(0.0);
+    let line = (due / GRID - GRID_PHASE).ceil();
+    Duration::from_secs_f64(((line + GRID_PHASE) * GRID - now).max(0.001))
+}
+
+/// When to wake for the next cell of `every` seconds: just after it begins.
+fn next_cell(now: f64, every: f64) -> Duration {
+    let begins = ((now / every).floor() + 1.0) * every;
+    Duration::from_secs_f64((begins + GRID * GRID_PHASE - now).max(0.001))
+}
 
 /// What the toolbar has open under it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -190,6 +214,12 @@ impl Relax {
     /// The screen is up, or on its way up.
     pub fn is_on(&self) -> bool {
         self.on
+    }
+
+    /// The app's own field of lights is out of sight behind the screen's backdrop (the colours of
+    /// what plays), so it need not move: each of its pictures is a frame nobody sees.
+    pub fn covers_field(&self) -> bool {
+        self.on && self.store.backdrop == Backdrop::Player
     }
 
     pub fn shape(&self) -> Shape {
@@ -668,7 +698,7 @@ fn keep_idle(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 
 /// The seconds the clocks show: asked again each second, or each minute when nothing on the
 /// screen shows seconds.
-fn keep_time(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
+fn keep_time(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let wide = s.relax.layout.iter().any(needs_seconds);
     let unit = if wide { 1 } else { 60 };
     let utc = clock::unix_now();
@@ -678,7 +708,8 @@ fn keep_time(s: &mut State, _now: f64, tx: &mut Tx) -> bool {
     let into = utc.rem_euclid(unit) as f64;
     let sub = (clock::unix_millis() % 1000) as f64 / 1000.0;
     let next = (unit as f64 - into - sub).max(0.0) + 0.02;
-    tx.wake_after(Duration::from_secs_f64(next));
+    // On a frame the animations draw anyway, but never before the second turns.
+    tx.wake_after(on_grid(now, next));
     changed
 }
 
@@ -804,10 +835,12 @@ fn keep_backdrop(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         let heard = reading.as_ref().map(|r| (r.bytes, r.bin_hz));
         s.relax.painter.listen(now, heard, strength);
     }
-    s.relax.painter.tick = if pulse { PULSE_TICK } else { DRIFT_TICK };
+    let every = if pulse { PULSE_EVERY } else { DRIFT_EVERY };
+    s.relax.painter.tick = every;
+    s.relax.painter.cells = true;
     let canvas = s.theme.bg;
     if s.relax.painter.step(now, canvas, look) {
-        tx.wake_after(Duration::from_secs_f64(s.relax.painter.tick));
+        tx.wake_after(next_cell(now, every));
     }
     false
 }
@@ -888,7 +921,7 @@ fn keep_waves(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         } else {
             wave_widget::TICK
         };
-        tx.wake_after(Duration::from_secs_f64(tick));
+        tx.wake_after(next_cell(now, tick));
     }
     false
 }
@@ -1094,6 +1127,71 @@ mod tests {
         assert!(!needs_seconds(
             breathe.iter().find(|i| i.kind == Kind::Breathe).unwrap()
         ));
+    }
+
+    #[test]
+    fn a_clock_wakes_on_the_grid_and_never_before_its_time() {
+        for now in [0.0, 1.234, 3.1, 77.7, 1234.5678] {
+            for wait in [0.001, GRID, 0.05, 0.37, 1.0] {
+                let at = on_grid(now, wait).as_secs_f64();
+                assert!(at >= wait - 1e-9, "{now} {wait}: {at}");
+                assert!(at <= wait + GRID + 1e-3, "{now} {wait}: {at}");
+                let line = ((now + at) / GRID - GRID_PHASE).rem_euclid(1.0);
+                assert!(line < 1e-6 || line > 1.0 - 1e-6, "off the grid: {line}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_next_cell_is_woken_for_just_after_it_begins() {
+        for every in [GRID, DRIFT_EVERY, 0.125] {
+            for now in [0.0, 0.004, 1.234, 77.7, 1234.5678] {
+                let at = now + next_cell(now, every).as_secs_f64();
+                let cell = (at / every).floor();
+                assert_eq!(cell, (now / every).floor() + 1.0, "{every} {now}");
+                let into = at - cell * every;
+                assert!(
+                    (GRID * GRID_PHASE - 1e-6..GRID * GRID_PHASE + 1e-6).contains(&into),
+                    "{into}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_slow_picture_is_made_in_a_poll_a_fast_one_is_made_in() {
+        // The window is polled about every 8 ms, whatever is drawn. The wave takes a new cell of a
+        // 30th of a second and the backdrop one of a sixth, as each `due` decides: every new
+        // backdrop cell begins in a poll that begins a wave cell too, so the two share a frame.
+        let cell = |t: f64, every: f64| (t / every).floor();
+        let (mut wave_at, mut drift_at) = (0.0_f64, 0.0_f64);
+        let (mut shared, mut alone, mut waves) = (0, 0, 0);
+        let mut t = 20.0;
+        for step in 0..4000 {
+            t += 0.0083 + 0.0004 * f64::from(step % 3);
+            let wave = cell(t, GRID) > cell(wave_at, GRID);
+            let drift = cell(t, DRIFT_EVERY) > cell(drift_at, DRIFT_EVERY);
+            if wave {
+                wave_at = t;
+                waves += 1;
+            }
+            if drift {
+                drift_at = t;
+                if wave {
+                    shared += 1;
+                } else {
+                    alone += 1;
+                }
+            }
+        }
+        assert!(shared > 0);
+        assert_eq!(
+            alone, 0,
+            "{alone} backdrop pictures had no wave frame to share"
+        );
+        // A picture every cell: 30 a second over the 33 seconds simulated.
+        let seconds = t - 20.0;
+        assert!((f64::from(waves) / seconds - 30.0).abs() < 1.0, "{waves}");
     }
 
     #[test]

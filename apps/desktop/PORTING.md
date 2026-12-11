@@ -248,3 +248,42 @@ made of elements, a poll that keeps running):
 - Glass marks: the home page's mood tiles take `GENRE_TILE + i` (100–111), so what shows over
   every page (the bell's list, the notice dialog) uses 120 and 121; a page's own are only seen on
   that page (Conclude's are 100–102).
+
+Learnt on relax mode and the analyser:
+
+- A second whole screen is a `Scene` (`relax.rs`), not a page: `views::view` draws the page, the
+  screen, or both while a reveal runs. The round reveal is the upper scene wrapped in
+  `El::cutout_circle` (it draws that subtree in an isolated layer with a hole in it), so each
+  scene must carry its own backdrop: glass in an isolated layer sees only that layer.
+- Anything that fades as a group and holds glass shows black until the fade ends, for the same
+  reason. Let the glass surface carry its entrance (`.transition(Transition::offset(..)
+  .fade_last(0.01))`) and mount screens and popovers whole (`Transition::none()`,
+  `instant_entrances()` on a subtree that must land with its parent, but not on one that holds
+  a slide of its own).
+- What repaints is a decision. `Pixels::set` repaints without rebuilding the view, and
+  `Tx::wake_after` asks for the next picture: a painter that moves slowly (a drifting
+  backdrop) should be asked a few times a second, not every frame, and stop while the window is
+  not the one in front (`s.window_active`). Count the work per second per widget before adding a
+  `Sequence`; a `Sequence` runs for as long as the element is on the screen.
+- Pictures that do things Rune's shapes do not (a stroke with a gradient along it, additive
+  blending) are drawn on the CPU into a buffer and shown as `Pixels`; size the buffer to the
+  widget, not the window.
+- Sound-driven visuals read the analyser (`Playback::spectrum(now)`, see "The analyser" in the
+  README) once per frame and ask for a frame only while music plays: paused or silent, the levels
+  fall to zero and the visual stops asking.
+- Keys that must work "anywhere nothing takes them" (`T`, `Esc`) go through `views::on_key`, which
+  runs only when no text field has focus, so a script that types a `t` before anything is
+  focused opens relax mode: focus a field first, or sign in with the relax screen's own
+  "Phát Yêu thích".
+- An idle screen hides its toolbar and pointer: a scripted run must `move` the pointer before it
+  taps a toolbar key.
+- Real-window checks without a mouse: the window's elements are in the UI Automation tree with
+  their key as `AutomationId` (`rx-arrange`, `settings-button`, ...). A script finds one, takes
+  the centre of its `BoundingRectangle` and clicks there (`SetCursorPos` + `mouse_event`), after
+  making sure the window is in front: not every element offers the Invoke pattern, and the
+  tree is slow to appear on a fresh window, so look again for a few seconds. To measure a window
+  "behind another", open a maximised form from another process and kill it by its id.
+- `musify.exe` built with Rune's `frame-profile` feature (add it to the `rune` line of
+  `Cargo.toml` for a measuring build, in its own `CARGO_TARGET_DIR`, and do not commit it) writes
+  each frame's stages and the places that asked for it to the file named by `RUNE_FRAME_LOG`, and
+  switches on `--window-script` for a real window.
