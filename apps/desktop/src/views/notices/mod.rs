@@ -199,9 +199,11 @@ fn item(s: &State, notice: &Notice) -> El {
             "Xem Musify Conclude",
             Glyph::Gift,
             true,
-            move |s: &mut State, _: &mut Tx| {
+            move |s: &mut State, tx: &mut Tx| {
                 notices::mark_read(s, &id);
                 s.notices.popover = false;
+                // The page changes under the button: no ring left on the bell.
+                tx.blur();
                 crate::conclude::open(s, At::own(Some(period)));
             },
         ));
@@ -475,8 +477,9 @@ pub fn dialog(s: &State, window: (f32, f32)) -> Option<El> {
         Some(period) => {
             let id = id.clone();
             capsule_with_icon(t, "notice-go", "Xem Musify Conclude", Some(Glyph::Gift), {
-                move |s: &mut State, _: &mut Tx| {
+                move |s: &mut State, tx: &mut Tx| {
                     notices::mark_read(s, &id);
+                    tx.blur();
                     crate::conclude::open(s, At::own(Some(period)));
                 }
             })

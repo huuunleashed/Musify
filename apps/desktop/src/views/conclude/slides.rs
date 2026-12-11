@@ -5,11 +5,11 @@
 //! (`since`); a page not yet seen shows them empty, one seen shows them whole.
 
 use rune::{
-    Align, Color, Cursor, El, GridTrack, LineCap, PointerEvent, ScrollSpec, Shape, SurfaceFit,
-    TextStyle, Tx, canvas_with, col, el, row, text,
+    Align, Color, Cursor, El, GridTrack, LineCap, PointerEvent, ScrollSpec, Shape, TextStyle, Tx,
+    canvas_with, col, el, row, text,
 };
 
-use crate::api::{Track, format_time};
+use crate::api::Track;
 use crate::app::{Route, State};
 use crate::art::Size;
 use crate::browse::parse_hex_color;
@@ -1426,8 +1426,6 @@ fn share(c: &Ctx) -> El {
             link
         });
     }
-    let _ = format_time;
-    let _ = SurfaceFit::Fill;
     page(c, c.pad(), out)
 }
 
