@@ -21,8 +21,6 @@ use crate::app::{Load, Route, State};
 use crate::art::Size;
 use crate::session;
 
-/// How long a toast shows (`VISIBLE_MS` in `design/toast.tsx`).
-const TOAST_FOR: Duration = Duration::from_millis(2600);
 /// "Nhấn lần nữa để xóa số liệu" waits this long for the second press.
 const CONFIRM_FOR: Duration = Duration::from_secs(4);
 /// While the server cannot be reached, ask again this often (the web's `retryOffline`).
@@ -117,13 +115,6 @@ impl Device {
     }
 }
 
-/// One line of feedback at a time; a newer one replaces it.
-pub struct Toast {
-    pub text: String,
-    pub seq: u64,
-    until: Instant,
-}
-
 /// What a worker hands back. `user` is the account it was asked for.
 enum Outcome {
     SignedIn(Result<SignedIn, ApiError>),
@@ -166,7 +157,9 @@ pub struct AccountPage {
     pub delete: Option<DeleteDialog>,
     /// "Xóa số liệu" waiting for its second press, until then.
     pub clearing: Option<Instant>,
-    pub toast: Option<Toast>,
+    /// A toast an outcome left, for `poll` to hand to the window's (`State::toast`): the
+    /// outcomes have only the page in hand.
+    toast: Option<String>,
     /// The account the parts above belong to.
     user: Option<String>,
     /// Whether the page was open at the last poll, and showed the signed-in account.
@@ -175,7 +168,6 @@ pub struct AccountPage {
     /// When to check the saved session again while offline.
     retry_at: Option<Instant>,
     restoring: bool,
-    toasts: u64,
     inbox: Arc<Mutex<Vec<Outcome>>>,
     waker: Option<Waker>,
 }
@@ -199,14 +191,9 @@ impl AccountPage {
         });
     }
 
-    /// A short confirmation at the top of the window (`toast`).
+    /// A short confirmation at the top of the window, shown from the next poll.
     pub fn toast(&mut self, text: impl Into<String>) {
-        self.toasts += 1;
-        self.toast = Some(Toast {
-            text: text.into(),
-            seq: self.toasts,
-            until: Instant::now() + TOAST_FOR,
-        });
+        self.toast = Some(text.into());
     }
 
     /// Whether "Xóa số liệu" is waiting for its second press.
@@ -555,7 +542,8 @@ pub fn list(s: &State, key: &str) -> Option<Vec<Track>> {
 // ---------------------------------------------------------------- poll
 
 /// Runs at the start of a frame: follows the account, loads what the page shows when it
-/// opens, takes what workers finished, and lets toasts go. True when something shown changed.
+/// opens, takes what workers finished, and hands their toasts on. True when something shown
+/// changed.
 pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = false;
     let now = Instant::now();
@@ -608,15 +596,11 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
 
-    let page = &mut s.account_page;
-    if let Some(toast) = &page.toast {
-        if now >= toast.until {
-            page.toast = None;
-            changed = true;
-        } else {
-            tx.wake_after(toast.until - now);
-        }
+    if let Some(text) = s.account_page.toast.take() {
+        s.toast.show(text);
+        changed = true;
     }
+    let page = &mut s.account_page;
     if let Some(until) = page.clearing {
         if now >= until {
             page.clearing = None;

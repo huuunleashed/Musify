@@ -23,6 +23,7 @@ mod sleep;
 mod stream;
 mod sync;
 mod theme;
+mod toast;
 mod ui;
 mod views;
 

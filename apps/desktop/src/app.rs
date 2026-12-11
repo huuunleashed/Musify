@@ -119,6 +119,8 @@ pub struct State {
     pub now_playing: crate::now_playing::NowPlaying,
     /// Tài khoản: its forms, the account's parts, its toasts (`account.rs`).
     pub account_page: crate::account::AccountPage,
+    /// The line of feedback after an action (`views::toast`).
+    pub toast: crate::toast::Toasts,
     aurora_for: Option<String>,
     /// What to play once the listener has signed in.
     pending: Option<(Vec<Track>, usize)>,
@@ -152,6 +154,7 @@ impl Default for State {
             sync: Default::default(),
             now_playing: Default::default(),
             account_page: Default::default(),
+            toast: Default::default(),
             aurora_for: None,
             pending: None,
             charter: Latest::default(),
@@ -466,6 +469,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= crate::library::poll(s);
     changed |= crate::sync::poll(s, tx);
     changed |= crate::account::poll(s, tx);
+    changed |= s.toast.poll(tx);
 
     let api = s.api.clone();
     let before = s.playback.current().map(|t| t.id.clone());

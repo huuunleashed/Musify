@@ -222,9 +222,6 @@ ported; where it differs from the web:
 - **Profile pictures** are read as JPEG, PNG or WebP (the web takes whatever the browser
   decodes, GIF, AVIF and BMP too) and sent as JPEG, or PNG when the picture has see-through
   parts (the web sends WebP). The Open dialog is Windows' own (`native-file-dialog`).
-- **Toasts** exist for the account page's actions only (`account.rs`, shown by
-  `views::account::toast`); other features still have none. Lift it into its own module when
-  another needs one.
 - **Not seen in a real window:** the native Open dialog (headless runs answer it from the
   script) and the "Đang ngoại tuyến" state (a headless run keeps no session to find
   unreachable).
@@ -258,8 +255,8 @@ pages are ported; where they still differ:
 
 The library is ported, without what depends on parts not built yet: the "Đã tải" tab, "Tải
 tất cả" and the "Đã tải về" filter (downloads), "Gửi vào phòng" (rooms), "Nhập playlist"
-(import), the track menu's queue, download, room and artist entries, toasts after an action,
-and the settings document of the sync (no appearance settings yet). "Phát tất cả" is tinted
+(import), the track menu's queue, download, room and artist entries, and the settings
+document of the sync (no appearance settings yet). "Phát tất cả" is tinted
 glass in the artwork's accent, as the web's. A playlist open in the library closes with the
 titlebar's back, as the browser's back does on the web; a playlist page has a back button the
 web leaves to the browser.
@@ -273,8 +270,6 @@ In the Now Playing sheet (built 2026-12-10, `src/views/now_playing.rs`), still m
   audio's spectrum, which Rune does not expose; the client keeps no settings between launches
   yet either.
 - The equalizer button (see above) and the room's shared queue (Listen Together).
-- Toasts for the sleep timer ("Sẽ dừng lúc …", "Đã tắt hẹn giờ", "Đã dừng phát theo hẹn
-  giờ"): the client has no toasts. The button's label and the popover say the same.
 - Volume, mute, shuffle and repeat are not kept between launches; the queue does not extend
   itself with similar tracks at its end (autoplay), so an empty queue says only "Hết hàng
   chờ."
@@ -1082,3 +1077,10 @@ Newest last. One entry per milestone or owner request.
   and colour batch: its titles and figures take the display face, and its placeholders and a
   picture being sent pulse as the web's do. 165 desktop tests, fmt and clippy clean; the
   signed-out page rendered at 1280 × 820.
+- 2026-12-11 — **Windows client: toasts.** The account page's toast is now the window's
+  (`src/toast.rs`, `views/toast.rs`; the account page hands its messages on at its poll), with
+  the web's entrance (`toast-in`: down 12 pt and up from 94 %, 260 ms with a little spring).
+  The web's toasts are in at the matching actions: the track menu's favourite, "Thêm vào
+  playlist", a new playlist with the track and "Xóa khỏi playlist này"; deleting a playlist
+  and clearing the history; and the sleep timer started, turned off and stopping playback.
+  167 desktop tests (two new); a menu favourite rendered mid-entrance and settled.

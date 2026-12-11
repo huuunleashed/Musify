@@ -16,6 +16,7 @@ mod nav;
 mod now_playing;
 mod search;
 mod sign_in;
+mod toast;
 
 use rune::{Cx, El, KeyEvent, PointerButton, SurfaceFit, Tx, col, el};
 
@@ -67,7 +68,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(dialog) = account::delete_dialog(s) {
         root = root.child(dialog);
     }
-    if let Some(toast) = account::toast(s) {
+    if let Some(toast) = toast::toast(s) {
         root = root.child(toast);
     }
     root

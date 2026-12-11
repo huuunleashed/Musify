@@ -1069,7 +1069,7 @@ fn playlist_page(s: &State, id: &str, width: f32) -> El {
     if !p.tracks.is_empty() {
         actions = actions.child(play_all(s, "playlist-play-all", "lib:playlist-all"));
     }
-    let doomed = p.id.clone();
+    let (doomed, doomed_name) = (p.id.clone(), p.name.clone());
     actions = if s.library.page.confirming {
         actions.child(
             row()
@@ -1094,6 +1094,7 @@ fn playlist_page(s: &State, id: &str, width: f32) -> El {
                         .on_press(move |s: &mut State| {
                             s.library.delete_playlist(&doomed);
                             s.library.show_tab(Tab::Playlists);
+                            s.toast.show(format!("Đã xóa “{doomed_name}”"));
                         })
                         .child(text("Xóa hẳn").font(button_font()).color(t.on_accent)),
                 )
@@ -1188,7 +1189,10 @@ fn history(s: &State) -> El {
         .hover_fill(t.press)
         .press_scale(0.96)
         .press_motion(motion::snappy(), motion::snappy())
-        .on_press(|s: &mut State| s.library.clear_history())
+        .on_press(|s: &mut State| {
+            s.library.clear_history();
+            s.toast.show("Đã xóa lịch sử nghe");
+        })
         .child(glyph(Glyph::Trash, 16.0, t.text))
         .child(text("Xóa lịch sử").font(font::strong()).color(t.text));
     let tracks: Vec<Saved> = entries.iter().map(|e| e.track.clone()).collect();
@@ -1281,7 +1285,7 @@ pub fn track_menu(s: &State) -> Option<El> {
                 stick_bottom: false,
             });
         for p in &s.library.synced().playlists {
-            let (id, track) = (p.id.clone(), track.clone());
+            let (id, name, track) = (p.id.clone(), p.name.clone(), track.clone());
             lists = lists.child(
                 menu_item(
                     t,
@@ -1293,6 +1297,7 @@ pub fn track_menu(s: &State) -> Option<El> {
                 .on_press(move |s: &mut State| {
                     s.library.add_to_playlist(&id, &track);
                     s.library.menu = None;
+                    s.toast.show(format!("Đã thêm vào “{name}”"));
                 }),
             );
         }
@@ -1365,6 +1370,11 @@ pub fn track_menu(s: &State) -> Option<El> {
                 .on_press(move |s: &mut State| {
                     s.library.toggle_favorite(&faved);
                     s.library.menu = None;
+                    s.toast.show(if favorite {
+                        "Đã bỏ khỏi Yêu thích"
+                    } else {
+                        "Đã thêm vào Yêu thích"
+                    });
                 }),
             )
             .child(
@@ -1394,6 +1404,7 @@ pub fn track_menu(s: &State) -> Option<El> {
                 .on_press(move |s: &mut State| {
                     s.library.remove_from_playlist(&pid, &id);
                     s.library.menu = None;
+                    s.toast.show("Đã xóa khỏi playlist");
                 }),
             );
         }
@@ -1419,6 +1430,8 @@ fn create_with_track(s: &mut State) {
     let (name, track) = (m.name.text.clone(), m.track.clone());
     if s.library.create_playlist(&name, Some(&track)).is_some() {
         s.library.menu = None;
+        s.toast
+            .show(format!("Đã tạo playlist và thêm “{}”", track.title));
     }
 }
 

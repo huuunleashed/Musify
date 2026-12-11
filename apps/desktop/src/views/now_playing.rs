@@ -693,6 +693,8 @@ fn sleep_panel(s: &State) -> El {
                             |s: &mut State| {
                                 np::set_sleep(s, Some(Sleep::EndOfTrack));
                                 s.now_playing.sleep_open = false;
+                                s.toast
+                                    .show(sleep::summary(s.now_playing.sleep, Instant::now()));
                             },
                         ),
                     )
@@ -700,6 +702,8 @@ fn sleep_panel(s: &State) -> El {
                         move |s: &mut State| {
                             np::set_sleep(s, Some(Sleep::minutes(minutes, Instant::now())));
                             s.now_playing.sleep_open = false;
+                            s.toast
+                                .show(sleep::summary(s.now_playing.sleep, Instant::now()));
                         },
                     )),
             )
@@ -766,6 +770,7 @@ fn stop_button(t: &Theme) -> El {
         .on_press(|s: &mut State| {
             np::set_sleep(s, None);
             s.now_playing.sleep_open = false;
+            s.toast.show("Đã tắt hẹn giờ");
         })
         .child(text("Tắt hẹn giờ").font(font::strong()).color(t.danger))
 }

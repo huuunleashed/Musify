@@ -142,6 +142,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // The sleep timer runs whether or not the sheet is up.
     if s.playback.take_slept() {
         np.sleep = None;
+        s.toast.show("Đã dừng phát theo hẹn giờ");
         changed = true;
     }
     if let Some(sl) = np.sleep {
@@ -149,6 +150,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         if sl.due(at) {
             s.playback.pause();
             np.sleep = None;
+            s.toast.show("Đã dừng phát theo hẹn giờ");
             changed = true;
         } else if let Some(left) = sl.left(at) {
             // Wake for the deadline, and every second while the countdown is on screen.

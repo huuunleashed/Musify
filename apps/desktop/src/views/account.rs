@@ -1,8 +1,8 @@
 //! Tài khoản (`apps/web/src/features/account/`: `AccountPage.tsx`, `Security.tsx`,
 //! `Listening.tsx`, `ForgotPassword.tsx`, `ui.tsx`). Who you are on one side (sign in or
 //! register when signed out; the picture, name, sync, password, devices and leaving when signed
-//! in), what this device has heard on the other. Also the "Xóa tài khoản?" dialog and the
-//! toasts the page's actions leave, which go over the whole window.
+//! in), what this device has heard on the other. Also the "Xóa tài khoản?" dialog, which goes
+//! over the whole window.
 
 use rune::{
     Align, Color, Cursor, El, LineCap, Shape, SurfaceFit, TextEdit, TextStyle, Tx, canvas, col, el,
@@ -1539,39 +1539,5 @@ pub fn delete_dialog(s: &State) -> Option<El> {
             })
             .transition(rune::Transition::opacity())
             .child(panel),
-    )
-}
-
-/// The page's confirmations, one at a time under the nav (`Toasts`: `rounded-full bg-ink
-/// px-4 py-2 text-sm font-medium text-on-ink`, at `top-20`).
-pub fn toast(s: &State) -> Option<El> {
-    let t = &s.theme;
-    let toast = s.account_page.toast.as_ref()?;
-    Some(
-        row()
-            .key("toast-layer")
-            .pin(Some(0.0), Some(80.0), Some(0.0), None)
-            .px(16.0)
-            .justify_center()
-            .role("status")
-            .live_region(rune::LiveRegion::Polite)
-            .child(
-                text(toast.text.clone())
-                    .key(format!("toast-{}", toast.seq))
-                    .font(sm_medium())
-                    .color(t.on_accent)
-                    .px(16.0)
-                    .py(8.0)
-                    .radius(20.0)
-                    .fill(t.text)
-                    .box_shadow(rune::Shadow {
-                        y: 10.0,
-                        blur: 30.0,
-                        spread: -10.0,
-                        color: rune::oklcha(0.0, 0.0, 0.0, 0.7),
-                        ..Default::default()
-                    })
-                    .transition(rune::Transition::opacity()),
-            ),
     )
 }
