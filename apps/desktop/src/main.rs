@@ -4,6 +4,7 @@
 // A release build is a windowed app with no console behind it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod account;
 mod api;
 mod app;
 mod art;

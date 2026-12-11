@@ -291,6 +291,14 @@ impl Library {
         self.commit();
     }
 
+    /// Forgets every count and the timed log (`statsStore.clear`): the account page's "Xóa số
+    /// liệu trên thiết bị này".
+    pub fn clear_stats(&mut self) {
+        self.stats.clear();
+        self.disk.write(PLAYS_FILE, "[]".to_owned());
+        self.play_log.clear();
+    }
+
     /// The new playlist's id, or `None` if the name is empty.
     pub fn create_playlist(&mut self, name: &str, first: Option<&Saved>) -> Option<String> {
         let name = model::clean_playlist_name(name);

@@ -15,8 +15,10 @@ path = "src/main.rs"
 # `[patch.crates-io]` must use the same URL and the same rev (see README, "Bumping Rune").
 # Rune's defaults that do anything on Windows, without `embedded-fonts`: the app brings its own
 # (`theme::FONTS`), so Rune's Inter would be 1.25 MB of dead weight. The rest of the defaults
-# are other platforms' (Metal, X11, Wayland, D-Bus, the web).
-rune = { git = "https://github.com/anomalyco/rune", rev = "ae4d8bc7e78ed14e2710ffea770f2bdc3c4b8f74", default-features = false, features = ["accessibility", "hunspell", "png", "svg"] }
+# are other platforms' (Metal, X11, Wayland, D-Bus, the web). `native-file-dialog`: the Open
+# dialog the account page picks a profile picture with (Win32 `IFileDialog` through the
+# `windows` crate Rune already builds).
+rune = { git = "https://github.com/anomalyco/rune", rev = "ae4d8bc7e78ed14e2710ffea770f2bdc3c4b8f74", default-features = false, features = ["accessibility", "hunspell", "native-file-dialog", "png", "svg"] }
 rune-media = { git = "https://github.com/anomalyco/rune", rev = "ae4d8bc7e78ed14e2710ffea770f2bdc3c4b8f74" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

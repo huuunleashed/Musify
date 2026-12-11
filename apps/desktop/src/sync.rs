@@ -116,13 +116,40 @@ pub struct Sync {
     last_pull: Option<Instant>,
     /// The library revision last seen, to notice changes.
     seen: u64,
+    /// When a round last agreed with the account (ms), and why the last one failed since.
+    last_synced_at: Option<f64>,
+    problem: Option<ApiError>,
     worker: Latest<Done>,
     disk: Disk,
+}
+
+/// Where the library stands with the account, as the account page says it (`useSyncStatus`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status {
+    /// Signed out: nothing is kept in step.
+    Off,
+    Syncing,
+    /// In step, since this moment (ms) if a round has finished in this run.
+    Synced(Option<f64>),
+    /// The server could not be reached.
+    Offline,
+    /// The server refused, with its message.
+    Error(String),
 }
 
 impl Sync {
     pub fn setup(&mut self, waker: Waker) {
         self.worker.set_waker(waker);
+    }
+
+    pub fn status(&self) -> Status {
+        match (&self.user, &self.problem) {
+            (None, _) => Status::Off,
+            _ if self.running => Status::Syncing,
+            (_, Some(e)) if e.status == 0 => Status::Offline,
+            (_, Some(e)) => Status::Error(e.message.clone()),
+            (_, None) => Status::Synced(self.last_synced_at),
+        }
     }
 
     pub fn load(&mut self) {
@@ -153,6 +180,8 @@ impl Sync {
     /// Someone signed in, or out.
     fn switch(&mut self, user: Option<String>, revision: u64) {
         self.push_at = None;
+        self.problem = None;
+        self.last_synced_at = None;
         self.seen = revision;
         if let Some(id) = &user {
             // Someone else's library is on this device: until it has synced once, the
@@ -208,6 +237,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.sync.push_at = None;
         s.sync.last_pull = Some(now);
         s.sync.running = true;
+        changed = true;
         let job = s.sync.job(&user, s.library.synced());
         let api = s.api.clone();
         s.sync.worker.request((api, job), |(api, job)| {
@@ -250,6 +280,8 @@ fn finish(s: &mut State, done: Done, now: Instant) -> bool {
                 s.sync.push_at = Some(now + PUSH_AFTER);
             }
             s.sync.replacing = false;
+            s.sync.last_synced_at = Some(crate::library::now_ms());
+            s.sync.problem = None;
             if cfg!(debug_assertions) {
                 eprintln!(
                     "musify: library synced at revision {revision} ({} favourites, {} playlists, {} in history)",
@@ -259,7 +291,8 @@ fn finish(s: &mut State, done: Done, now: Instant) -> bool {
                 );
             }
             s.sync.remember(&done.user, revision, merged);
-            changed
+            // The account page's sync line moves on even when the library did not change.
+            true
         }
         Err(e) => {
             eprintln!(
@@ -267,7 +300,8 @@ fn finish(s: &mut State, done: Done, now: Instant) -> bool {
                 if e.status == 0 { "offline" } else { "failed" },
                 e.message
             );
-            false
+            s.sync.problem = Some(e);
+            true
         }
     }
 }

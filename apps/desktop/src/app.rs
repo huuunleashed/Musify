@@ -35,6 +35,8 @@ pub enum Route {
     Library,
     /// A mix Musify made from what the listener plays, by its id (`/mix/:id`).
     Mix(String),
+    /// Tài khoản (`/account`).
+    Account,
 }
 
 /// A page left behind, to come back to, with what the search page was showing.
@@ -72,6 +74,8 @@ pub struct Account {
     pub options: AuthOptions,
     /// Still trading the saved cookie for a session at launch.
     pub restoring: bool,
+    /// A session is saved on this device, and the server could not be asked whether it holds.
+    pub offline: bool,
 }
 
 #[derive(Default)]
@@ -85,8 +89,9 @@ pub struct SignInForm {
 /// The shape the aurora is drawn for; the view stretches it over the window as a cover does.
 const AURORA_SHAPE: (f32, f32) = (1440.0, 900.0);
 
-/// What launch found: the server's rules and, if the saved cookie still works, a session.
-type Restored = (Result<AuthOptions, ApiError>, Option<SignedIn>);
+/// What launch found: the server's rules, a session if the saved cookie still works, and
+/// whether a saved cookie could not be checked at all (the server out of reach).
+type Restored = (Result<AuthOptions, ApiError>, Option<SignedIn>, bool);
 
 pub struct State {
     pub theme: Theme,
@@ -112,6 +117,8 @@ pub struct State {
     pub library: crate::library::Library,
     pub sync: crate::sync::Sync,
     pub now_playing: crate::now_playing::NowPlaying,
+    /// Tài khoản: its forms, the account's parts, its toasts (`account.rs`).
+    pub account_page: crate::account::AccountPage,
     aurora_for: Option<String>,
     /// What to play once the listener has signed in.
     pending: Option<(Vec<Track>, usize)>,
@@ -144,6 +151,7 @@ impl Default for State {
             library: Default::default(),
             sync: Default::default(),
             now_playing: Default::default(),
+            account_page: Default::default(),
             aurora_for: None,
             pending: None,
             charter: Latest::default(),
@@ -163,6 +171,7 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.sync.setup(waker.clone());
     s.now_playing.setup(waker.clone());
     s.library.setup(waker.clone());
+    s.account_page.setup(waker.clone());
     s.login.set_waker(waker);
 }
 
@@ -172,15 +181,19 @@ pub fn start(s: &mut State) {
     let api = s.api.clone();
     s.restorer.request(api, |api| {
         let options = api.auth_options();
+        let mut unchecked = false;
         let restored = session::load(api.origin()).and_then(|cookie| match api.restore(&cookie) {
             Ok(Some(signed)) => Some(signed),
             Ok(None) => {
                 session::forget(api.origin());
                 None
             }
-            Err(_) => None,
+            Err(_) => {
+                unchecked = true;
+                None
+            }
         });
-        (options, restored)
+        (options, restored, unchecked)
     });
     s.load_chart();
     s.browse.load_all(&s.api);
@@ -276,7 +289,8 @@ impl State {
                 .catalog
                 .list(key, &self.route)
                 .or_else(|| crate::browse::list_for(self, key))
-                .or_else(|| self.library.list(key)),
+                .or_else(|| self.library.list(key))
+                .or_else(|| crate::account::list(self, key)),
         }
     }
 
@@ -381,7 +395,7 @@ impl State {
         self.api.set_token(None);
     }
 
-    fn signed_in(&mut self, signed: SignedIn) {
+    pub fn signed_in(&mut self, signed: SignedIn) {
         self.api.set_token(Some(signed.token));
         self.account.user = Some(signed.user);
         self.account.cookie = signed.cookie;
@@ -394,8 +408,9 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     s.art.set_scale(tx.scale());
 
-    if let Some((options, restored)) = s.restorer.take() {
+    if let Some((options, restored, unchecked)) = s.restorer.take() {
         s.account.restoring = false;
+        s.account.offline = unchecked;
         if let Ok(o) = options {
             s.account.options = o;
         }
@@ -450,6 +465,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= s.art.poll();
     changed |= crate::library::poll(s);
     changed |= crate::sync::poll(s, tx);
+    changed |= crate::account::poll(s, tx);
 
     let api = s.api.clone();
     let before = s.playback.current().map(|t| t.id.clone());

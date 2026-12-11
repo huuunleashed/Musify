@@ -316,6 +316,17 @@ impl PlayLog {
         }
     }
 
+    /// Forgets every play (`clearPlayLog`), in memory and on disk.
+    pub fn clear(&mut self) {
+        // A read still on its way would bring the plays back.
+        self.loader.cancel();
+        self.loaded = true;
+        self.log = Log::default();
+        self.early.clear();
+        self.revision += 1;
+        self.file.push(Op::Replace(String::new()));
+    }
+
     fn prune(&mut self) {
         if self.log.prune(PLAY_LOG_LIMIT) {
             self.file.push(Op::Replace(self.log.render()));

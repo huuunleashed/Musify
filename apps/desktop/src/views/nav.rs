@@ -3,6 +3,7 @@
 
 use rune::{Color, Cursor, El, Tx, col, el, row, text};
 
+use super::account::{Glyph, avatar, glyph};
 use super::glass_panel;
 use crate::app::{Route, State};
 use crate::glass::{Variant, mark};
@@ -87,10 +88,21 @@ fn item(s: &State, route: Route, label: &'static str, which: Icon, key: &'static
         )
 }
 
-/// The account, at the end of the capsule where the web app keeps its settings button.
+/// The account, at the end of the capsule where the web app keeps its settings button. Signed
+/// out it opens the account page, as the web's "Đăng nhập hoặc đăng ký" does; signed in, a
+/// menu, and it shows the account's picture when there is one.
 fn account_button(s: &State) -> El {
     let t = &s.theme;
     let signed_in = s.account.user.is_some();
+    let face = match &s.account.user {
+        Some(user) if s.account_page.avatar.is_some() => avatar(
+            s,
+            &crate::account::model::display_name(user),
+            28.0,
+            crate::theme::font::tiny(),
+        ),
+        _ => icon(Icon::User, 18.0, if signed_in { t.text } else { t.text2 }),
+    };
     let label = if signed_in {
         "Tài khoản"
     } else {
@@ -114,18 +126,16 @@ fn account_button(s: &State) -> El {
         .hover_fill(t.hover)
         .press_scale(0.92)
         .press_motion(motion::snappy(), motion::snappy())
-        .on_press(|s: &mut State| {
+        .on_press(|s: &mut State, tx: &mut Tx| {
             if s.account.user.is_some() {
                 s.account_menu = !s.account_menu;
             } else {
-                s.open_sign_in();
+                s.go(Route::Account, tx);
+                // Here to sign in: the address field takes the keys, as the search page's does.
+                tx.focus_when_shown("account-sign-in-id", false);
             }
         })
-        .child(icon(
-            Icon::User,
-            18.0,
-            if signed_in { t.text } else { t.text2 },
-        ))
+        .child(face)
 }
 
 fn account_menu(s: &State) -> El {
@@ -134,7 +144,7 @@ fn account_menu(s: &State) -> El {
         .account
         .user
         .as_ref()
-        .map(|u| u.display_name())
+        .map(crate::account::model::display_name)
         .unwrap_or_default();
     glass_panel(mark::MENU, 20.0, Variant::Panel)
         .key("account-menu")
@@ -150,16 +160,45 @@ fn account_menu(s: &State) -> El {
                 .padding(16.0)
                 .gap(12.0)
                 .child(
-                    col()
-                        .gap(2.0)
-                        .child(text(name).font(font::strong()).color(t.text).truncate())
-                        .child(text("Đã đăng nhập").font(font::small()).color(t.text3)),
+                    // The web's link to `/account`: who is signed in, and the way to the page,
+                    // named under the name where this menu said "Đã đăng nhập".
+                    row()
+                        .key("account-menu-page")
+                        .role("link")
+                        .label(format!("Tài khoản: {name}"))
+                        .focusable(true)
+                        .press_on_return()
+                        .cursor(Cursor::Pointer)
+                        .w_full()
+                        .min_h(44.0)
+                        .px(12.0)
+                        .py(8.0)
+                        .gap(12.0)
+                        .center_y()
+                        .radius(16.0)
+                        .fill(t.hover)
+                        .hover_fill(t.press)
+                        .on_press(|s: &mut State, tx: &mut Tx| {
+                            // Already on the page, `go` changes nothing: the menu closes here.
+                            s.account_menu = false;
+                            s.go(Route::Account, tx);
+                        })
+                        .child(glyph(Glyph::UserRound, 16.0, t.text2))
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .shrink()
+                                .min_w(0.0)
+                                .child(text(name).font(font::medium()).color(t.text).truncate())
+                                .child(text("Tài khoản").font(font::small()).color(t.text3)),
+                        )
+                        .child(glyph(Glyph::ChevronRight, 16.0, t.text3)),
                 )
-                .child(
-                    text_button("sign-out", "Đăng xuất", false, t).on_press(|s: &mut State| {
+                .child(text_button("sign-out", "Đăng xuất", false, t).on_press(
+                    |s: &mut State, tx: &mut Tx| {
                         s.account_menu = false;
-                        s.sign_out();
-                    }),
-                ),
+                        crate::account::sign_out(s, tx);
+                    },
+                )),
         )
 }

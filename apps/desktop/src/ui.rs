@@ -517,6 +517,18 @@ pub fn track_row(
     index: usize,
     lead: Option<usize>,
 ) -> El {
+    track_row_led(s, list_key, list, index, lead.map(|n| n.to_string()))
+}
+
+/// [`track_row`] with any text before the cover, as the web's `lead` (the account page's
+/// "3×").
+pub fn track_row_led(
+    s: &State,
+    list_key: &str,
+    list: &[Track],
+    index: usize,
+    lead: Option<String>,
+) -> El {
     let t = &s.theme;
     let track = &list[index];
     let current = s.playback.current().is_some_and(|c| c.id == track.id);
@@ -545,11 +557,11 @@ pub fn track_row(
         button = button.fill(t.hover);
     }
     button = rise_in(button, index);
-    if let Some(n) = lead {
+    if let Some(lead) = lead {
         let mark = if current {
             playing_bars(s.playback.is_playing(), t)
         } else {
-            text(n.to_string())
+            text(lead)
                 .font(font::display_face(18.0, 600.0).features("'tnum' 1"))
                 .color(t.text3)
                 .group_color(t.text)
