@@ -209,8 +209,21 @@ Each of these was made on purpose. Change one only with a reason, and record it 
 
 To port, with the web app as the reference: Listen Together, settings and
 appearance (schemes, accents, wallpapers, glass clarity), Conclude, relax mode, notices,
-downloads, import and export, and the admin page (overview, users, registration requests,
-announcements, server settings, sending Conclude). The web's glass lab is a tool, not ported.
+downloads, import and export. The web's glass lab is a tool, not ported.
+
+The admin page ("Quản trị", built 2026-12-11, `src/admin.rs`, `src/admin/`, `src/views/admin/`,
+reached from the account menu by admins only) has all six of the web's sections; where it
+differs:
+- "Xem trước" on the Conclude tab and its third paragraph are left out until the Conclude
+  page exists in the client.
+- A `<select>` is a glass list under its field (Rune has no native select).
+- "Gửi thông báo" and a notice's "Lưu" stay disabled until title and content are filled (the
+  web leaves them enabled and the browser's `required` blocks the send); editing an account
+  checks the e-mail on submit with the create form's words.
+- No silent retry after a failed load (the error notice's "Thử lại" does it); the sign-in rule
+  switch shows the server's value again after a failed save; the notice text area has no
+  focus fill; the phone layouts (cards in place of the overview table) are not built.
+- Not seen on screen: the error state, dialogs' error and busy states, "Đang …" labels.
 
 The account page ("Tài khoản", built 2026-12-11, `src/account.rs`, `src/views/account.rs`) is
 ported; where it differs from the web:
@@ -1207,3 +1220,13 @@ Newest last. One entry per milestone or owner request.
   behind another window, 151–157 MiB private. Not played in the dist build (it would sound on
   the owner's speakers at 60 %); the playback code has no `unsafe`, and the release build
   played in a real window.
+- 2026-12-11 — **Windows client: the admin page merged** (sub-agent, Sonnet 5.5 xHigh, wave 1;
+  its own branch, one commit `35ea1d3`). All six sections of `features/admin/` (overview,
+  sign-up requests, accounts, announcements, Conclude, the server) behind `Route::Admin(Tab)`,
+  a small query cache tagged by account (answers kept five minutes, asked again after a
+  change), dialogs and drop-down lists on glass marks 80–81. 25 new tests (246 in all), fmt
+  and clippy clean after the merge. The agent rendered every section signed in as the QA admin
+  at 1280, 1920 and 920 wide and ran each mutation on throwaway accounts and notices, then
+  removed them and put the sign-in rule back; reviewed here from its frames. Gotcha: two
+  agents testing at once hit the local server's 15 sign-ins per 15 minutes. Also found and
+  deleted: six of yesterday's scratch scripts still holding a QA password.

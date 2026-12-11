@@ -347,6 +347,19 @@ fn placeholder(t: &Theme) -> El {
 /// A person's picture, or their initials while there is none (`Avatar`). Decorative: the
 /// name is always beside it. The picture is fetched once it shows, as covers are.
 pub(super) fn avatar(s: &State, name: &str, size: f32, initials_font: TextStyle) -> El {
+    let url = s.account_page.avatar.as_deref();
+    avatar_of(s, url, Size::Tile, name, size, initials_font)
+}
+
+/// [`avatar`] of any account's picture (the admin lists show everyone's), kept at `which`.
+pub(super) fn avatar_of(
+    s: &State,
+    url: Option<&str>,
+    which: Size,
+    name: &str,
+    size: f32,
+    initials_font: TextStyle,
+) -> El {
     let t = &s.theme;
     let frame = el()
         .size(size, size)
@@ -355,8 +368,7 @@ pub(super) fn avatar(s: &State, name: &str, size: f32, initials_font: TextStyle)
         .fill(t.press)
         .center()
         .a11y_hidden();
-    let url = s.account_page.avatar.as_deref();
-    if let Some(pixels) = s.art.get(url, Size::Tile) {
+    if let Some(pixels) = s.art.get(url, which) {
         return frame.child(el().w_full().h_full().pixels_fit(pixels, SurfaceFit::Fill));
     }
     let frame = match url {
@@ -366,7 +378,7 @@ pub(super) fn avatar(s: &State, name: &str, size: f32, initials_font: TextStyle)
                 rune::IntersectionSpec::new().threshold(0.0),
                 move |s: &mut State, e: rune::IntersectionEntry, _: &mut Tx| {
                     if e.is_intersecting {
-                        s.art.see(&url, Size::Tile);
+                        s.art.see(&url, which);
                     }
                 },
             )
