@@ -26,24 +26,24 @@ fn title_font() -> TextStyle {
     TextStyle::new(16.0, 500.0).lh(24.0)
 }
 /// `font-semibold` at the base size: buttons.
-fn button_font() -> TextStyle {
+pub(super) fn button_font() -> TextStyle {
     TextStyle::new(16.0, 600.0).lh(24.0)
 }
 /// `text-sm`
-fn sm() -> TextStyle {
+pub(super) fn sm() -> TextStyle {
     TextStyle::new(14.0, 400.0).lh(20.0)
 }
 /// `text-sm` with tabular figures, for times and counts.
 fn sm_figures() -> TextStyle {
     sm().features("'tnum' 1")
 }
-fn base() -> TextStyle {
+pub(super) fn base() -> TextStyle {
     TextStyle::new(16.0, 400.0).lh(24.0)
 }
 
 /// Lucide's outlines for what only the library draws.
 #[derive(Clone, Copy)]
-enum Glyph {
+pub(super) enum Glyph {
     Plus,
     Trash,
     ListMusic,
@@ -60,9 +60,15 @@ enum Glyph {
     UserRound,
     ListStart,
     ListEnd,
+    ArrowDownToLine,
+    CircleX,
+    Import,
+    FileUp,
+    Link2,
+    ChevronRight,
 }
 
-fn glyph(which: Glyph, size: f32, color: Color) -> El {
+pub(super) fn glyph(which: Glyph, size: f32, color: Color) -> El {
     let d = match which {
         Glyph::Plus => "M5 12h14M12 5v14",
         Glyph::Trash => {
@@ -81,11 +87,21 @@ fn glyph(which: Glyph, size: f32, color: Color) -> El {
         Glyph::SortUp => "M3 8l4-4 4 4M7 4v16M11 12h4M11 16h7M11 20h10",
         Glyph::SortDown => "M3 16l4 4 4-4M7 20V4M11 4h4M11 8h7M11 12h10",
         Glyph::Chevron => "M6 9l6 6 6-6",
+        Glyph::ChevronRight => "M9 18l6-6-6-6",
         Glyph::ListPlus => "M11 12H3M16 6H3M16 18H3M18 9v6M21 12h-6",
         Glyph::UserRound => "M12 13a5 5 0 1 0 0-10a5 5 0 1 0 0 10M20 21a8 8 0 0 0-16 0",
         Glyph::ListStart => "M16 12H3M16 18H3M10 6H3M21 18V8a2 2 0 0 0-2-2h-5M16 8l-2-2 2-2",
         Glyph::ListEnd => "M16 12H3M16 6H3M10 18H3M21 6v10a2 2 0 0 1-2 2h-5M16 16l-2 2 2 2",
         Glyph::Back => "M12 19l-7-7 7-7M19 12H5",
+        Glyph::ArrowDownToLine => "M12 17V3M6 11l6 6 6-6M19 21H5",
+        Glyph::CircleX => "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20M15 9l-6 6M9 9l6 6",
+        Glyph::Import => {
+            "M12 3v12M8 11l4 4 4-4M8 5H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-4"
+        }
+        Glyph::FileUp => {
+            "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7ZM14 2v4a2 2 0 0 0 2 2h4M12 12v6M15 15l-3-3-3 3"
+        }
+        Glyph::Link2 => "M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 1 1 0 10h-2M8 12h8",
         Glyph::Heart => {
             "M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"
         }
@@ -118,6 +134,7 @@ pub fn library(s: &State, width: f32) -> El {
     let body = match s.library.page.tab {
         Tab::Favorites => favorites(s, avail, width),
         Tab::Playlists => playlists(s, avail),
+        Tab::Downloads => super::downloads::downloads(s, avail, width),
         Tab::History => history(s),
     };
     col()
@@ -178,7 +195,7 @@ fn tabs(s: &State) -> El {
 }
 
 /// `EmptyState`: one line on what goes here, and how to fill it.
-fn empty_state(t: &Theme, key: &str, title: &str, hint: &str, action: Option<El>) -> El {
+pub(super) fn empty_state(t: &Theme, key: &str, title: &str, hint: &str, action: Option<El>) -> El {
     let mut out = col()
         .key(key.to_owned())
         .w_full()
@@ -244,7 +261,7 @@ fn play_all(s: &State, key: &str, list_key: &'static str) -> El {
 }
 
 /// A quiet pill (`rounded-full bg-wash px-5 py-3 font-semibold`), with an optional icon.
-fn wash_button(t: &Theme, key: &str, label: &str, lead: Option<Glyph>) -> El {
+pub(super) fn wash_button(t: &Theme, key: &str, label: &str, lead: Option<Glyph>) -> El {
     let mut b = row()
         .key(key.to_owned())
         .role("button")
@@ -286,7 +303,13 @@ fn favorites(s: &State, avail: f32, width: f32) -> El {
 
 /// `TrackListView`: the toolbar (play all, filter, sort, order, view), then the list as
 /// covers, rows or a table. `playlist` is the playlist the list is, for its rows' menus.
-fn track_list_view(s: &State, list: List, avail: f32, width: f32, playlist: Option<&str>) -> El {
+pub(super) fn track_list_view(
+    s: &State,
+    list: List,
+    avail: f32,
+    width: f32,
+    playlist: Option<&str>,
+) -> El {
     let t = &s.theme;
     let shown = s.library.shown(list);
     let choice = s.library.choice(list);
@@ -322,6 +345,16 @@ fn toolbar(s: &State, list: List, shown: &[Saved], choice: ViewChoice) -> El {
     if !shown.is_empty() {
         bar = bar.child(play_all(s, &format!("{name}-play-all"), list.play_key()));
     }
+    if list == List::Favorites
+        && let Some(button) = super::downloads::download_all(
+            s,
+            "favorites-download-all",
+            &s.library.synced().favorites,
+            super::downloads::Of::Favorites,
+        )
+    {
+        bar = bar.child(button);
+    }
     let filter = row()
         .key(format!("{name}-filter-box"))
         .h(40.0)
@@ -345,6 +378,32 @@ fn toolbar(s: &State, list: List, shown: &[Saved], choice: ViewChoice) -> El {
                 .shrink()
                 .on_edit(|s: &mut State| &mut s.library.page.filter),
         );
+    // `savedFilter`: pointless on the downloads list itself.
+    let only_downloaded = (list != List::Downloads).then(|| {
+        let on = s.library.page.only_downloaded;
+        row()
+            .key(format!("{name}-only-downloaded"))
+            .role("button")
+            .label("Đã tải về")
+            .checked(on)
+            .focusable(true)
+            .press_on_return()
+            .cursor(Cursor::Pointer)
+            .h(40.0)
+            .px(16.0)
+            .radius(20.0)
+            .center()
+            .fill(if on { t.text } else { t.hover })
+            .hover_fill(if on { t.text } else { t.press })
+            .on_press(|s: &mut State| {
+                s.library.page.only_downloaded = !s.library.page.only_downloaded
+            })
+            .child(text("Đã tải về").font(font::medium()).color(if on {
+                t.on_accent
+            } else {
+                t.text
+            }))
+    });
     let sort_key = format!("{name}-sort");
     let anchor = sort_key.clone();
     let sort = row()
@@ -438,11 +497,11 @@ fn toolbar(s: &State, list: List, shown: &[Saved], choice: ViewChoice) -> El {
                 .child(glyph(g, 16.0, if on { t.on_accent } else { t.text2 })),
         );
     }
-    bar.child(el().grow(1.0))
-        .child(filter)
-        .child(sort)
-        .child(direction)
-        .child(views)
+    bar = bar.child(el().grow(1.0)).child(filter);
+    if let Some(button) = only_downloaded {
+        bar = bar.child(button);
+    }
+    bar.child(sort).child(direction).child(views)
 }
 
 /// Which track plays now, if it is this one.
@@ -499,7 +558,7 @@ fn track_row(
                 row()
                     .key(format!("{key}-play"))
                     .role("button")
-                    .label(format!("{} – {}", track.title, track.artist))
+                    .label(ui::track_label(s, &track.id, &track.title, &track.artist))
                     .focusable(true)
                     .press_on_return()
                     .cursor(Cursor::Pointer)
@@ -530,12 +589,7 @@ fn track_row(
                                     .color(if active { t.accent } else { t.text })
                                     .truncate(),
                             )
-                            .child(
-                                text(track.artist.clone())
-                                    .font(sm())
-                                    .color(t.text2)
-                                    .truncate(),
-                            ),
+                            .child(ui::artist_line(s, &track.id, &track.artist, sm(), t.text2)),
                     )
                     .child(text(duration(track)).font(sm_figures()).color(t.text3)),
             )
@@ -651,13 +705,7 @@ fn grid_tile(
                 ),
         )
         .child(title)
-        .child(
-            text(track.artist.clone())
-                .w(size)
-                .font(font::small())
-                .color(t.text2)
-                .truncate(),
-        )
+        .child(ui::artist_line(s, &track.id, &track.artist, font::small(), t.text2).w(size))
 }
 
 /// The detailed table: number, title, artist, plays, last heard, length, actions. The artist
@@ -770,12 +818,13 @@ fn table(
                 .truncate(),
         );
         if !wide {
-            names = names.child(
-                text(track.artist.clone())
-                    .font(font::small())
-                    .color(t.text2)
-                    .truncate(),
-            );
+            names = names.child(ui::artist_line(
+                s,
+                &track.id,
+                &track.artist,
+                font::small(),
+                t.text2,
+            ));
         }
         let mut line = row()
             .key(key.clone())
@@ -789,7 +838,7 @@ fn table(
                 row()
                     .key(format!("{key}-play"))
                     .role("button")
-                    .label(format!("{} – {}", track.title, track.artist))
+                    .label(ui::track_label(s, &track.id, &track.title, &track.artist))
                     .focusable(true)
                     .press_on_return()
                     .cursor(Cursor::Pointer)
@@ -904,21 +953,32 @@ fn playlists(s: &State, avail: f32) -> El {
             .press_motion(motion::snappy(), motion::snappy())
             .on_press(|s: &mut State, tx: &mut Tx| create_playlist(s, tx));
     }
-    let form = row()
+    // `lg:max-w-xl`: from the web's `lg` up the form stops growing and the import button follows it.
+    let mut form = row()
         .key("playlist-form")
-        .w_full()
-        .max_w(576.0)
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
         .gap(8.0)
         .child(field)
         .child(create);
+    if avail + 2.0 * PAGE_PAD >= LG {
+        form = form.max_w(576.0);
+    }
+    let mut head = row().w_full().gap(8.0).center_y().child(form);
+    if !s.importer.open {
+        head = head.child(
+            wash_button(t, "playlist-import", "Nhập playlist", Some(Glyph::Import))
+                .on_press(|s: &mut State| crate::importing::open(s)),
+        );
+    }
     let all = &s.library.synced().playlists;
     let list = if all.is_empty() {
-        // The web also offers importing from YouTube or Spotify, which this client cannot yet.
         empty_state(
             t,
             "playlists-empty",
             "Chưa có playlist",
-            "Đặt tên ở trên để tạo, hoặc chọn “Thêm vào playlist” từ menu của một bài hát.",
+            "Đặt tên ở trên để tạo, nhập từ YouTube hay Spotify, hoặc chọn “Thêm vào playlist” từ menu của một bài hát.",
             None,
         )
     } else {
@@ -937,7 +997,11 @@ fn playlists(s: &State, avail: f32) -> El {
         }
         cards
     };
-    col().w_full().gap(24.0).child(form).child(list)
+    let mut out = col().w_full().gap(24.0).child(head);
+    if s.importer.open {
+        out = out.child(super::import::panel(s, avail));
+    }
+    out.child(list)
 }
 
 fn create_playlist(s: &mut State, tx: &mut Tx) {
@@ -1074,6 +1138,14 @@ fn playlist_page(s: &State, id: &str, width: f32) -> El {
     let mut actions = row().flex_wrap().gaps(12.0, 12.0).center_y();
     if !p.tracks.is_empty() {
         actions = actions.child(play_all(s, "playlist-play-all", "lib:playlist-all"));
+    }
+    if let Some(button) = super::downloads::download_all(
+        s,
+        "playlist-download-all",
+        &p.tracks,
+        super::downloads::Of::Playlist(p.id.clone()),
+    ) {
+        actions = actions.child(button);
     }
     let (doomed, doomed_name) = (p.id.clone(), p.name.clone());
     actions = if s.library.page.confirming {
@@ -1428,6 +1500,7 @@ pub fn track_menu(s: &State) -> Option<El> {
                     }
                 }),
             );
+        items = items.child(super::downloads::menu_entry(s, t, &track));
         let artist = crate::catalog::lead_artist(&track.artist);
         if !artist.is_empty() {
             let label = format!("Đến nghệ sĩ {artist}");
@@ -1486,7 +1559,7 @@ fn create_with_track(s: &mut State) {
 }
 
 /// `MenuItem`: `min-h-11 rounded-2xl px-3 gap-3 text-sm font-medium`, an icon in a 20 pt slot.
-fn menu_item(t: &Theme, key: &str, which: Glyph, label: &str, danger: bool) -> El {
+pub(super) fn menu_item(t: &Theme, key: &str, which: Glyph, label: &str, danger: bool) -> El {
     row()
         .key(key.to_owned())
         .role("menuitem")

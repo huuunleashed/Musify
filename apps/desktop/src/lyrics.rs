@@ -4,6 +4,7 @@
 use rune::{Latest, Waker};
 
 use crate::api::{Api, ApiError, Lyrics, Track};
+use crate::downloads::Local;
 
 /// Lines light up slightly early so the eye arrives with the voice.
 pub const LEAD_SECONDS: f64 = 0.25;
@@ -37,11 +38,17 @@ pub struct LyricsState {
     pub for_id: Option<String>,
     pub shown: Shown,
     loader: Latest<Answer>,
+    /// Tracks kept on this computer bring their lyrics along (`savedLyrics`).
+    local: Local,
 }
 
 impl LyricsState {
     pub fn setup(&mut self, waker: Waker) {
         self.loader.set_waker(waker);
+    }
+
+    pub fn set_local(&mut self, local: Local) {
+        self.local = local;
     }
 
     /// Asks for `track`'s lyrics unless they are already here or on their way.
@@ -50,6 +57,12 @@ impl LyricsState {
             return;
         }
         self.for_id = Some(track.id.clone());
+        // A downloaded track brings its lyrics along: no request, and they work offline.
+        if let Some(kept) = self.local.lyrics(&track.id) {
+            self.loader.cancel();
+            self.shown = shown_from(kept);
+            return;
+        }
         self.shown = Shown::Loading;
         let (api, track) = (api.clone(), track.clone());
         self.loader.request((api, track), |(api, track)| {
@@ -275,5 +288,60 @@ mod tests {
             Shown::Plain("a\nb".into())
         );
         assert_eq!(shown_from(Some(l(None, None, false))), Shown::Missing);
+    }
+
+    /// A downloaded track with `kept` beside it, on a computer that cannot reach a server.
+    fn saved_with(id: &str, kept: crate::downloads::model::Kept) -> (LyricsState, Track) {
+        use crate::downloads::model::SavedTrack;
+        let track = Track {
+            id: id.into(),
+            title: "T".into(),
+            ..Track::default()
+        };
+        let local = Local::default();
+        local.set(
+            None,
+            vec![SavedTrack {
+                id: id.into(),
+                track: crate::library::model::Saved::from_track(&track),
+                size: 1,
+                mime: "audio/mp4".into(),
+                saved_at: 0.0,
+                lyrics: kept,
+            }],
+        );
+        let mut state = LyricsState::default();
+        state.set_local(local);
+        (state, track)
+    }
+
+    #[test]
+    fn a_downloaded_track_brings_its_lyrics_and_asks_nobody() {
+        use crate::downloads::model::Kept;
+        let offline = Api::new("http://127.0.0.1:1".into());
+        let saved = Lyrics {
+            synced: Some("[00:01.00] hello".into()),
+            plain: None,
+            instrumental: false,
+        };
+        let (mut state, track) = saved_with("aaaaaaaaaaa", Kept::Found(saved));
+        state.want(&offline, &track);
+        // Shown at once, with nothing on its way to replace it.
+        assert_eq!(state.shown, Shown::Synced(vec![line(1.0, "hello")]));
+        assert!(!state.poll());
+
+        // The server having had none when it was saved is an answer too.
+        let (mut state, track) = saved_with("bbbbbbbbbbb", Kept::Missing);
+        state.want(&offline, &track);
+        assert_eq!(state.shown, Shown::Missing);
+    }
+
+    #[test]
+    fn lyrics_that_were_not_fetched_with_the_download_are_asked_for() {
+        use crate::downloads::model::Kept;
+        let offline = Api::new("http://127.0.0.1:1".into());
+        let (mut state, track) = saved_with("ccccccccccc", Kept::Unknown);
+        state.want(&offline, &track);
+        assert_eq!(state.shown, Shown::Loading);
     }
 }

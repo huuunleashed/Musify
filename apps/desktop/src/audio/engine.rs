@@ -7,6 +7,7 @@
 //! says were heard since (`AudioPosition::heard_frames`, latency-adjusted). While bytes are
 //! late nothing is handed to the device, so nothing is heard and the time holds.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
@@ -19,6 +20,7 @@ use rune_media::{
 
 use super::aac::{self, Aac};
 use super::filter::{Chain, Mix};
+use super::local::LocalFile;
 use super::mp4::{Demuxer, Source};
 use super::ring::{self, Ring};
 use crate::stream;
@@ -129,21 +131,24 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Where a track's bytes come from.
+#[derive(Clone, Debug)]
+pub enum Input {
+    /// The server, over HTTP `Range` with the session as a Bearer header.
+    Remote { url: String, token: Option<String> },
+    /// A copy kept on this computer (`downloads`): no connection needed.
+    File(PathBuf),
+}
+
 /// A track, playing or ready to. Dropping it stops it at once.
 pub struct Engine {
     shared: Arc<Shared>,
 }
 
 impl Engine {
-    /// Opens `url` on a worker and starts at `at` seconds, playing if `playing`. Returns at once.
-    pub fn open(
-        url: String,
-        token: Option<String>,
-        at: f64,
-        mix: Mix,
-        playing: bool,
-        waker: Option<Waker>,
-    ) -> Self {
+    /// Opens `input` on a worker and starts at `at` seconds, playing if `playing`. Returns at
+    /// once.
+    pub fn open(input: Input, at: f64, mix: Mix, playing: bool, waker: Option<Waker>) -> Self {
         let feed = Arc::new(Feed {
             ring: Mutex::new(Ring::default()),
             wake: Condvar::new(),
@@ -170,7 +175,7 @@ impl Engine {
         });
         let worker = shared.clone();
         let spawned = rune::task::spawn("musify-open", move || {
-            if let Err(why) = start(&worker, &url, token.as_deref()) {
+            if let Err(why) = start(&worker, &input) {
                 fail(&worker, Failure::Open(why));
             }
         });
@@ -332,28 +337,46 @@ fn fail(shared: &Shared, failure: Failure) {
     shared.feed.notify_window();
 }
 
-/// The file over HTTP ranges, for the demuxer.
-struct Remote(HttpRangeStream);
+/// The file, for the demuxer: over HTTP ranges, or from the disk.
+enum Bytes {
+    Http(HttpRangeStream),
+    File(LocalFile),
+}
 
-impl Source for Remote {
+impl Source for Bytes {
     fn size(&self) -> u64 {
-        self.0.len()
+        match self {
+            Bytes::Http(s) => s.len(),
+            Bytes::File(f) => f.size(),
+        }
     }
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.0.read_at(offset, buf)
+        match self {
+            Bytes::Http(s) => s.read_at(offset, buf),
+            Bytes::File(f) => f.read_at(offset, buf),
+        }
     }
 }
 
 /// On a worker: the stream, the header, the decoder, the output; then the decoder thread.
-fn start(shared: &Arc<Shared>, url: &str, token: Option<&str>) -> Result<(), String> {
+fn start(shared: &Arc<Shared>, input: &Input) -> Result<(), String> {
     let began = std::time::Instant::now();
-    let stream = stream::open(url, token)?;
+    let (bytes, stream) = match input {
+        Input::Remote { url, token } => {
+            let stream = stream::open(url, token.as_deref())?;
+            *lock(&shared.stream) = Some(stream.clone());
+            (Bytes::Http(stream.clone()), Some(stream))
+        }
+        Input::File(path) => (
+            Bytes::File(LocalFile::open(path).map_err(|e| format!("{}: {e}", path.display()))?),
+            None,
+        ),
+    };
     let opened = began.elapsed();
-    *lock(&shared.stream) = Some(stream.clone());
     if shared.stop.load(Ordering::Acquire) {
         return Ok(());
     }
-    let demuxer = Demuxer::open(Remote(stream.clone())).map_err(|e| e.to_string())?;
+    let demuxer = Demuxer::open(bytes).map_err(|e| e.to_string())?;
     let header = began.elapsed();
     let track = demuxer.track().clone();
     let decoder = Aac::new(&track.config)?;
@@ -431,8 +454,9 @@ fn start(shared: &Arc<Shared>, url: &str, token: Option<&str>) -> Result<(), Str
 
 struct Decoding<'a> {
     shared: &'a Shared,
-    stream: HttpRangeStream,
-    demuxer: Demuxer<Remote>,
+    /// The connection, when the file is not on this computer.
+    stream: Option<HttpRangeStream>,
+    demuxer: Demuxer<Bytes>,
     decoder: Aac,
     rate: u32,
     /// The ring's epoch this thread is decoding for.
@@ -491,7 +515,9 @@ impl Decoding<'_> {
                     Err(_) if self.stopped() => return Ok(()),
                     Err(e) => return Err(e.to_string()),
                 }
-                self.stream.notify_seek(self.demuxer.position());
+                if let Some(stream) = &self.stream {
+                    stream.notify_seek(self.demuxer.position());
+                }
                 self.decoder.reset();
                 self.prefetched = 0;
                 continue;
@@ -544,11 +570,14 @@ impl Decoding<'_> {
     /// While the ring is full, fetches the next stretch of the file, so a slow moment on the
     /// network is spent while there is music in hand.
     fn prefetch(&mut self) {
+        let Some(stream) = &self.stream else {
+            return;
+        };
         let from = self.demuxer.position().max(self.prefetched);
-        if from >= self.demuxer.position() + PREFETCH_BYTES || from >= self.stream.len() {
+        if from >= self.demuxer.position() + PREFETCH_BYTES || from >= stream.len() {
             return;
         }
-        match self.stream.prefetch_range(from, PREFETCH_STEP) {
+        match stream.prefetch_range(from, PREFETCH_STEP) {
             Ok(_) => self.prefetched = from + PREFETCH_STEP as u64,
             Err(e) if !self.stopped() => {
                 if cfg!(debug_assertions) {

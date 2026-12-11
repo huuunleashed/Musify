@@ -9,6 +9,7 @@ use crate::api::{ArtistCard, Collection, Track, format_time};
 use crate::app::State;
 use crate::art::Size;
 use crate::catalog::collection_line;
+use crate::downloads::Mark;
 use crate::library::model::Saved;
 use crate::theme::{Theme, font, motion};
 
@@ -49,6 +50,8 @@ pub enum Icon {
     More,
     /// lucide `arrow-down-right`.
     ArrowDownRight,
+    /// lucide `arrow-down-to-line`: a track kept on this computer.
+    ArrowDownToLine,
 }
 
 pub fn icon(which: Icon, size: f32, color: Color) -> El {
@@ -92,6 +95,7 @@ pub fn icon(which: Icon, size: f32, color: Color) -> El {
         Icon::HeartFilled => s.fill_svg(HEART, color).stroke_svg(HEART, 1.8, LineCap::Round, color),
         Icon::More => s.fill_svg("M5 10.1a1.9 1.9 0 1 0 0 3.8a1.9 1.9 0 1 0 0-3.8ZM12 10.1a1.9 1.9 0 1 0 0 3.8a1.9 1.9 0 1 0 0-3.8ZM19 10.1a1.9 1.9 0 1 0 0 3.8a1.9 1.9 0 1 0 0-3.8Z", color),
         Icon::ArrowDownRight => s.stroke_svg("M7 7l10 10M17 7v10H7", 2.0, LineCap::Round, color),
+        Icon::ArrowDownToLine => s.stroke_svg("M12 17V3M6 11l6 6 6-6M19 21H5", 2.0, LineCap::Round, color),
     };
     canvas(shape).size(size, size).a11y_hidden()
 }
@@ -539,7 +543,7 @@ pub fn track_row_led(
     let mut button = row()
         .key(key.clone())
         .role("button")
-        .label(format!("{} – {}", track.title, track.artist))
+        .label(track_label(s, &track.id, &track.title, &track.artist))
         .focusable(true)
         .press_on_return()
         .cursor(Cursor::Pointer)
@@ -589,12 +593,13 @@ pub fn track_row_led(
                         .color(if current { t.accent } else { t.text })
                         .truncate(),
                 )
-                .child(
-                    text(track.artist.clone())
-                        .font(font::body())
-                        .color(t.text2)
-                        .truncate(),
-                ),
+                .child(artist_line(
+                    s,
+                    &track.id,
+                    &track.artist,
+                    font::body(),
+                    t.text2,
+                )),
         )
         .child(
             text(if track.duration > 0.0 {
@@ -607,6 +612,45 @@ pub fn track_row_led(
         )
         .child(favorite_button(s, &format!("{key}-heart"), track))
         .child(more_button(s, &format!("{key}-more"), track, None))
+}
+
+/// `DownloadMark`: a small mark before the artist when the track is on this computer, or on its
+/// way (a loader that turns).
+pub fn download_mark(s: &State, id: &str, size: f32, color: Color) -> Option<El> {
+    Some(match s.downloads.mark(id)? {
+        Mark::Saved => icon(Icon::ArrowDownToLine, size, color),
+        Mark::Loading => {
+            const TURN: &[Beat] = &[
+                Beat::new(0.0).rotate(0.0),
+                Beat::new(1.0)
+                    .rotate(std::f32::consts::TAU)
+                    .easing(rune::Easing::LINEAR),
+            ];
+            el().size(size, size)
+                .sequence(Sequence::new(TURN).repeating())
+                .child(icon(Icon::Spinner, size, color))
+        }
+    })
+}
+
+/// What a row of a track says to a screen reader: "Title – Artist", and what `DownloadMark`
+/// draws (the web's hidden text beside it).
+pub fn track_label(s: &State, id: &str, title: &str, artist: &str) -> String {
+    let line = format!("{title} – {artist}");
+    match s.downloads.mark(id) {
+        Some(Mark::Saved) => format!("{line}. Đã tải về máy."),
+        Some(Mark::Loading) => format!("{line}. Đang tải về."),
+        None => line,
+    }
+}
+
+/// What a row says of a track's artist: the name, with `DownloadMark` before it when there is one.
+pub fn artist_line(s: &State, id: &str, artist: &str, font: TextStyle, color: Color) -> El {
+    let name = text(artist.to_owned()).font(font).color(color).truncate();
+    match download_mark(s, id, 14.0, color) {
+        Some(mark) => row().min_w(0.0).gap(6.0).center_y().child(mark).child(name),
+        None => name,
+    }
 }
 
 /// `ErrorNotice`: what failed, the server's reason, and a way to try again.

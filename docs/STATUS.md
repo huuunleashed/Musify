@@ -207,8 +207,29 @@ Each of these was made on purpose. Change one only with a reason, and record it 
 
 ## Missing in the Windows client compared with the web app
 
-To port, with the web app as the reference: Listen Together, relax mode, downloads, import
-and export.
+To port, with the web app as the reference: Listen Together, relax mode.
+
+Downloads, playlist import and the library's export and import (built 2026-12-11,
+`src/downloads.rs`, `src/downloads/`, `src/audio/local.rs`, `src/importing.rs`,
+`src/importing/`, `src/library/transfer.rs`, `src/views/downloads.rs`, `src/views/import.rs`):
+whole files fetched two at a time into `%LOCALAPPDATA%\Musify\downloads\` (`<id>.m4a`, an
+`index.json` in the web's row shape, the lyrics; written as `.part` and renamed when whole,
+leftovers swept at launch), played and seeked from disk with no connection or account; the
+track menu's three states, the row mark, the "Đã tải" tab, "Tải tất cả", the "Đã tải về"
+filter, the account page's count and offline note, the maintenance banner's line; "Nhập
+playlist" (link, pasted list, CSV) with the web's matching; "Xuất thư viện" / "Nhập thư viện"
+in the web's exact file format (a file moves both ways). Where they differ:
+- Downloads ask for `fmt=m4a` (the client plays only AAC in MP4); the web's `mp4.ts` is an
+  iOS fix and not ported. "máy còn cho phép" is the disk's free space, not a browser quota.
+- A downloaded track's cover is not saved: offline, a cover never seen this session shows the
+  placeholder.
+- The client has no online/offline signal (`navigator.onLine`), so "Bạn đang ngoại tuyến.
+  Nhạc đã tải về vẫn phát được." and "Đang ngoại tuyến. Bài này chưa được tải về máy." are not
+  shown: the client says "Không kết nối được máy chủ." and the player's usual failure.
+- Import: `<details>` is a chevron button; a CSV is read as UTF-8 (BOM stripped), at most
+  16 MiB; matching folds Vietnamese and common Latin letters, not all of Unicode.
+- Not seen on screen: the native Open and Save dialogs (scripts answer them), "Không lưu được
+  nhạc ở đây", the account page's offline state with downloads.
 
 Musify Conclude and the notices (built 2026-12-11, `src/conclude.rs`, `src/conclude/`,
 `src/notices.rs`, `src/views/conclude/`, `src/views/notices/`): the deck of twelve pages with
@@ -241,7 +262,7 @@ as the web's `settings` document. Where it differs:
 - "Theo nhịp" is not offered (no spectrum analyser); a value synced from the web is kept and
   drawn as "Hào quang".
 - Left off the page until their parts exist: the sleep timer's row, "Khi hết hàng chờ"
-  (no autoplay), the library's export and import, install, the glass lab, relax mode.
+  (no autoplay), install, the glass lab, relax mode.
 - A scheme change lands at once, without the web's circular reveal; the "Hệ thống" card splits
   dark and light straight down, not on a slant; text on glass does not flip with what is
   behind it (`contrast.ts`); blurs wider than 3 px use a 5×5 tap grid.
@@ -264,8 +285,6 @@ differs:
 
 The account page ("Tài khoản", built 2026-12-11, `src/account.rs`, `src/views/account.rs`) is
 ported; where it differs from the web:
-- **Left out with what is not built:** the "Đã tải" count (downloads) and the offline note's "nhạc đã tải về vẫn phát được". The sync line names the
-  library only ("Thư viện đồng bộ với tài khoản"), since the client syncs no settings yet.
 - **Reached from the nav's account button:** signed out it opens the page (the web reaches it
   from the settings popover's "Đăng nhập hoặc đăng ký"); signed in its menu leads there, and
   the button shows the account's picture, which the web's nav does not.
@@ -286,8 +305,7 @@ pages are ported; where they still differ:
   shelf as it was.
 - **The mix page:** "Phát" and "Trộn bài" switch the player's shuffle off and on as the web's
   do.
-- **The track menu** has the web's entries but its download and room ones (downloads and
-  Listen Together are not built).
+- **The track menu** has the web's entries but its room one (Listen Together is not built).
 - **"Trộn bài"** plays a shuffled copy of the list: the player has no shuffle mode to switch on
   as the web's collection page does.
 - **Glass:** the mood and genre tiles on the search page are dark panes with a top-lit rim,
@@ -298,9 +316,8 @@ pages are ported; where they still differ:
 - **Type:** the two web fonts are subset to Latin and Vietnamese; text in another script (a
   Korean or Japanese title) falls back to Windows' fonts, as a browser without them would.
 
-The library is ported, without what depends on parts not built yet: the "Đã tải" tab, "Tải
-tất cả" and the "Đã tải về" filter (downloads), "Gửi vào phòng" (rooms), "Nhập playlist"
-(import), and the track menu's download and room entries. "Phát tất cả" is tinted
+The library is ported, without what depends on parts not built yet: "Gửi vào phòng" and the
+track menu's room entry (rooms). "Phát tất cả" is tinted
 glass in the artwork's accent, as the web's. A playlist open in the library closes with the
 titlebar's back, as the browser's back does on the web; a playlist page has a back button the
 web leaves to the browser.
@@ -1279,3 +1296,15 @@ Newest last. One entry per milestone or owner request.
   agent walked all twelve pages on a seeded log, the admin preview, the banner, the poster
   through the scripted Save dialog and real-window clipboard copies. It recorded 27 plays on
   the QA listener (no API removes plays) and deleted its test notices.
+- 2026-12-11 — **Windows client: downloads, playlist import and the library's export and
+  import merged** (sub-agent, Sonnet 5.5 xHigh; commit `33ad08c`). What they are and where they
+  differ is under "Missing in the Windows client". Merge: only the README's file table clashed;
+  the maintenance banner, which was on main only, got its "Nhạc đã tải về vẫn phát được khi
+  máy chủ tạm dừng." line here. 480 desktop tests (the web's `downloads/model`, `importing`
+  and `transfer` tests ported, a fake HTTP server for the fetch's failures), fmt and clippy
+  clean. The agent played a downloaded track with the server address pointing at a closed
+  port (opened at once, seeked both ways, lyrics from disk), saw no `/api/stream` request for
+  a kept track, round-tripped an export through the web's own `parseLibraryFile`, and ran
+  each import source; it put the QA listener's library back as it was afterwards. Its
+  sign-ins left extra "Windows" device sessions on that account (`qa-accounts.mjs delete`
+  clears them). Reviewed here from its frames.

@@ -6,7 +6,8 @@
 use rune::Waker;
 
 use crate::api::{Api, Track};
-use crate::audio::{Engine, Failure, Mix};
+use crate::audio::{Engine, Failure, Input, Mix};
+use crate::downloads::Local;
 use crate::equalizer::Equalizer;
 use crate::settings::player_prefs::PlayerPrefs;
 
@@ -64,6 +65,8 @@ pub struct Playback {
     slept: bool,
     /// The track's end has been acted on, so a track that stays ended is not acted on again.
     ended: bool,
+    /// Tracks kept on this computer: played from the disk, with no connection (`setLocalAudio`).
+    local: Local,
 
     pub error: Option<String>,
     waker: Option<Waker>,
@@ -90,6 +93,7 @@ impl Default for Playback {
             stop_at_end: false,
             slept: false,
             ended: false,
+            local: Local::default(),
             error: None,
             waker: None,
             ahead_for: None,
@@ -117,6 +121,16 @@ impl Playback {
     pub fn setup(&mut self, waker: Waker) {
         self.waker = Some(waker);
         self.equalizer = Equalizer::load();
+    }
+
+    /// Takes the handle on the tracks kept on this computer (`downloads`).
+    pub fn set_local(&mut self, local: Local) {
+        self.local = local;
+    }
+
+    /// Whether a track is kept on this computer.
+    pub fn is_local(&self, id: &str) -> bool {
+        self.local.has(id)
     }
 
     pub fn current(&self) -> Option<&Track> {
@@ -179,9 +193,17 @@ impl Playback {
             return;
         };
         self.generation += 1;
+        // A copy on the disk is played in place of the server's, which needs no account and no
+        // connection.
+        let input = match self.local.path(&id).filter(|p| p.is_file()) {
+            Some(path) => Input::File(path),
+            None => Input::Remote {
+                url: api.stream_url(&id),
+                token: api.token().map(str::to_owned),
+            },
+        };
         self.engine = Some(Engine::open(
-            api.stream_url(&id),
-            api.token().map(str::to_owned),
+            input,
             at,
             self.mix(),
             true,
@@ -507,6 +529,8 @@ impl Playback {
                 .and_then(|i| self.queue.get(i))
             && Some(next.id.as_str()) != self.current().map(|t| t.id.as_str())
             && self.ahead_for.as_deref() != Some(next.id.as_str())
+            // The server has nothing to get ready for a track that is on this computer.
+            && !self.is_local(&next.id)
         {
             self.ahead_for = Some(next.id.clone());
             let (api, id) = (api.clone(), next.id.clone());

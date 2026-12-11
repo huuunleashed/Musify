@@ -76,7 +76,9 @@ share it, and signing out (or in as someone else) in one signs the other out too
 | `src/os/smtc.rs` | System Media Transport Controls: the Windows media overlay and media keys, wired to the player (see "Windows integration and packaging" below). |
 | `src/theme.rs` | The tokens a view reads (the scheme's are made in `settings/scheme.rs`), type, springs, the fonts the app carries. |
 | `src/ui.rs` | Shared pieces: icons, buttons, covers, track rows, the heart and "more" buttons. |
-| `src/library/` | The library (favourites, history, playlists, play counts, the timed play log, list views) in the web's shapes, kept in `%APPDATA%\Musify`, and the listener's taste made from it (`taste.rs`). |
+| `src/library/` | The library (favourites, history, playlists, play counts, the timed play log, list views) in the web's shapes, kept in `%APPDATA%\Musify`, and the listener's taste made from it (`taste.rs`). `transfer.rs` is "Xuất thư viện" and "Nhập thư viện": the web's export file and its merge, and the Save and Open dialogs. |
+| `src/downloads.rs`, `src/downloads/` | Tracks kept on this computer for listening offline: the queue (two at a time) and its workers (`downloads.rs`), the pure rules and the web's row format (`model.rs`), one download on a worker (`fetch.rs`), the folder and its index (`disk.rs`), and `Local`, the handle the player, the lyrics panel and the library ask whether a track is kept (`local.rs`). See "Downloads" below. |
+| `src/importing.rs`, `src/importing/` | "Nhập playlist": the panel's state and workers (`importing.rs`), the list parsers, the matching rules and the search loop, with the web's tests (`model.rs`), and `POST /import/resolve` (`api.rs`). |
 | `src/browse.rs` | Home, mix and charts data: the loads, the home page's parts made from the library, the mix page. |
 | `src/sync.rs` | Keeps the library and the settings in step with the account (`/me/sync/library`, `/me/sync/settings`), with the web's three-way merge. |
 | `src/account.rs`, `src/account/` | The account page: its forms, the account's picture, name, password and devices, the toasts its actions leave; the checks and formats (`model.rs`), "Thói quen nghe" (`listening.rs`), a picture made ready to send (`avatar.rs`). |
@@ -86,6 +88,8 @@ share it, and signing out (or in as someone else) in one signs the other out too
 | `src/views/` | The shell (`mod.rs`), nav capsule, dock, pages, dialogs. One file per surface. |
 | `src/views/conclude/` | Conclude's deck (`mod.rs`: the lights, the cards, the arrows, the dots), its pages (`slides.rs`), the choice of month or year (`picker.rs`) and the poster as an element tree that Rune reads back (`poster.rs`). |
 | `src/views/notices/`, `src/views/lucide.rs` | The bell, the list under it, the dialog, the page and the maintenance banner; the few Lucide icons these two use that the other pages' icon sets lack. |
+| `src/views/downloads.rs`, `src/views/import.rs` | The "Đã tải" tab (the downloads on their way, the summary, "Xóa tất cả"), "Tải tất cả" on a list and the track menu's download entry; and the "Nhập playlist" panel with its phases. |
+| `src/os/disk.rs` | How much room the disk has (`GetDiskFreeSpaceExW`), for the "Đã tải" tab's "máy còn cho phép". |
 | `src/views/admin/` | The admin page, a file per web file: the frame and tabs (`mod.rs`), the sections (`overview.rs`, `requests.rs`, `users.rs`, `notices.rs`, `conclude.rs`, `server.rs`), the dialogs (`dialogs.rs`), the lists that drop down (`select.rs`), small pieces and icons (`ui.rs`). |
 
 Rune in one paragraph: a view is a plain function `fn(&State, &mut Cx) -> El` that builds an
@@ -163,6 +167,10 @@ The client decodes the music itself, so it can go through the equalizer (`src/au
   frames Rune says were heard (`AudioPosition::heard_frames`, latency-adjusted), so it holds while
   bytes are late and stops when the music stops.
 
+A track kept on this computer plays from its file in place of the server (`audio::local`: the
+same demuxer reading bytes at an offset from the disk; the engine's `Input::File`). A seek costs one
+read, nothing is fetched or prefetched, and the track needs no connection and no account.
+
 Rune's media `Player`, used before 2026-12-11, decoded with Media Foundation and played inside
 Rune: no sample could be reached for an equalizer, and its position needed the file's length,
 which the server zeroes (the app kept its own clock). Two other ways were weighed: Media
@@ -171,6 +179,23 @@ added to the exe, but a COM byte stream to write and MF's own reading of these f
 for start-up and seeking), and symphonia's own MP4 reader (it scans every box of a seekable
 file before the first frame, which over HTTP means the whole file, and does not use the `sidx`
 to seek).
+
+### Downloads
+
+`apps/web/src/downloads/` ported (not `mp4.ts`, an iOS fix). A download is the whole file from
+`/api/stream/:id?fmt=m4a&ahead=1` with the session as a Bearer header (`fmt=m4a` because the
+player reads AAC in MP4 and the server picks the container by user agent otherwise), written to
+`<id>.<attempt>.part` in `%LOCALAPPDATA%\Musify\downloads`, checked (the demuxer must open it and
+the decoder must take its config) and renamed to `<id>.m4a`; the lyrics are fetched beside it.
+`index.json` lists the tracks in the web's row shape (`id`, `track`, `size`, `mime`, `savedAt`,
+`lyrics`). At launch `disk::load` drops rows whose file is missing or of another size, deletes
+`.part` files, and deletes audio no row lists, but only when the index itself was read: an index
+that cannot be read never costs the listener their music. Two downloads run at once, the rest
+wait; cancelling frees the slot at once and the worker winds down on its own (its attempt number
+keeps its file apart from a new download of the same track). Everything that asks whether a track
+is kept holds a clone of `downloads::Local`, so the player (play it from disk, no sign-in, no
+look-ahead request), the lyrics panel (the saved lyrics, no request) and the library (the "Đã
+tải" list, the "Đã tải về" filter) never reach into the queue.
 
 ## Windows integration and packaging
 

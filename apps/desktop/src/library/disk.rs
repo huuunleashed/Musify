@@ -30,6 +30,14 @@ impl Disk {
         }
     }
 
+    /// Files kept in `dir`, by whoever the folder belongs to (the downloads' index).
+    pub fn at(dir: PathBuf) -> Self {
+        Self {
+            dir: Some(dir),
+            ..Self::default()
+        }
+    }
+
     /// The folder, for a file kept in its own way (the play log is appended to, not replaced).
     pub fn dir(&self) -> Option<&Path> {
         self.dir.as_deref()

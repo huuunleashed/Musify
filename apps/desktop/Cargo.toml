@@ -34,7 +34,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 # System Media Transport Controls (src/os/smtc.rs): the same windows version Rune pins,
 # with the media/WinRT features added. Features unify with Rune's own windows build.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Foundation", "Media", "Storage_Streams", "Win32_Foundation", "Win32_System_WinRT"] }
+windows = { version = "0.62", features = ["Foundation", "Media", "Storage_Streams", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_WinRT"] }
 
 [dev-dependencies]
 # Checks the glass shader in `cargo test` (the same naga Rune's wgpu uses, patched below).

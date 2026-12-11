@@ -651,13 +651,23 @@ pub fn banner(s: &State) -> Option<El> {
             .fill(Color { a: 0.15, ..t.warn })
             .child(glyph(Glyph::Wrench, 16.0, t.warn).mt(2.0))
             .child(
-                col().grow(1.0).shrink().min_w(0.0).child(
-                    text(line)
-                        .font(sm())
-                        .color(t.text)
-                        .spans(spans)
-                        .wrap_anywhere(),
-                ),
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .child(
+                        text(line)
+                            .font(sm())
+                            .color(t.text)
+                            .spans(spans)
+                            .wrap_anywhere(),
+                    )
+                    .child(
+                        text("Nhạc đã tải về vẫn phát được khi máy chủ tạm dừng.")
+                            .font(sm())
+                            .color(t.text3)
+                            .wrap_anywhere(),
+                    ),
             )
             .child(
                 el().key("maintenance-banner-hide")
