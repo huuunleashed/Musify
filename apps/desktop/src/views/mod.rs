@@ -9,12 +9,15 @@ mod artist;
 mod back;
 mod charts;
 mod collection;
+mod conclude;
 mod dock;
 mod equalizer;
 mod home;
 mod library;
+mod lucide;
 mod mix;
 mod nav;
+mod notices;
 mod now_playing;
 mod search;
 mod sign_in;
@@ -41,7 +44,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .fill(s.theme.bg)
         .child(aurora(s))
-        .child(page(s, w))
+        .child(if matches!(s.route, Route::Conclude(_)) {
+            // The deck takes the whole window, not the padded column the other pages scroll in.
+            conclude::stage(s, (w, h))
+        } else {
+            page(s, w)
+        })
         .child(titlebar(s))
         .child(dock::dock(s, w))
         .child(now_playing::now_playing(s, (w, h)))
@@ -71,6 +79,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(dialog);
     }
     for layer in admin::overlays(s, (w, h)) {
+        root = root.child(layer);
+    }
+    for layer in notices::overlays(s, (w, h)) {
         root = root.child(layer);
     }
     if let Some(toast) = toast::toast(s) {
@@ -124,6 +135,9 @@ fn page(s: &State, width: f32) -> El {
         Route::Mix(id) => mix::mix(s, id, width),
         Route::Account => account::account(s, width),
         Route::Admin(tab) => admin::admin(s, *tab, width),
+        Route::Notices => notices::page(s, width),
+        // Drawn over the whole window by `view`.
+        Route::Conclude(_) => el(),
     };
     // A page of its own per address, so each opens at the top as the web's `ScrollToTop` does.
     let key = match &s.route {
@@ -138,6 +152,8 @@ fn page(s: &State, width: f32) -> El {
         Route::Mix(id) => format!("page-mix-{id}"),
         Route::Account => "page-account".to_owned(),
         Route::Admin(tab) => format!("page-admin-{}", tab.key()),
+        Route::Notices => "page-notices".to_owned(),
+        Route::Conclude(_) => "page-conclude".to_owned(),
     };
     col()
         .key(key)
@@ -153,6 +169,8 @@ fn page(s: &State, width: f32) -> El {
                 .pb(DOCK_ROOM)
                 .px(PAGE_PAD)
                 .gap(28.0)
+                // A maintenance notice for everyone, above whatever page it is.
+                .children(notices::banner(s))
                 .child(body),
         )
 }
@@ -167,6 +185,10 @@ fn is_back_key(ev: &KeyEvent) -> bool {
 pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     use rune::{Key, MediaKey};
     if now_playing::on_key(s, ev, tx) {
+        return true;
+    }
+    // Musify Conclude turns its pages with the arrows, which would otherwise seek.
+    if crate::conclude::on_key(s, ev, tx) {
         return true;
     }
     let typing = tx.text_focused();

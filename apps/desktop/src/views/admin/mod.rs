@@ -12,7 +12,7 @@ mod overview;
 mod requests;
 mod select;
 mod server;
-mod ui;
+pub(in crate::views) mod ui;
 mod users;
 
 use rune::{Cursor, El, Tx, col, el, row, text};

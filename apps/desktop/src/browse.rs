@@ -221,6 +221,8 @@ pub fn page_art(s: &State) -> Option<String> {
                 .first()
                 .and_then(|t| t.thumbnail.clone()),
         },
+        // `ConcludePage`: the top track's picture.
+        Route::Conclude(_) => s.conclude.page_art(),
         _ => None,
     }
 }
@@ -982,7 +984,7 @@ impl Period {
     }
 }
 
-fn days_from_civil(y_in: i64, m: u32, d: u32) -> i64 {
+pub(crate) fn days_from_civil(y_in: i64, m: u32, d: u32) -> i64 {
     let y_adj = if m <= 2 { y_in - 1 } else { y_in };
     let era = y_adj.div_euclid(400);
     let yoe = y_adj.rem_euclid(400);

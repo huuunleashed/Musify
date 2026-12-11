@@ -39,6 +39,10 @@ pub enum Route {
     Account,
     /// Quản trị (`/admin/*`), for admins: one of its sections.
     Admin(crate::admin::Tab),
+    /// Musify Conclude (`/conclude`): a period of listening as a story.
+    Conclude(crate::conclude::At),
+    /// Thông báo (`/notices`): the bell's list as a page.
+    Notices,
 }
 
 /// A page left behind, to come back to, with what the search page was showing.
@@ -125,6 +129,10 @@ pub struct State {
     pub account_page: crate::account::AccountPage,
     /// Quản trị: what the admin page has fetched and typed (`admin.rs`).
     pub admin: crate::admin::Admin,
+    /// Musify Conclude: its story, the card in front, the poster (`conclude.rs`).
+    pub conclude: crate::conclude::Conclude,
+    /// Thông báo: the unread notices and the maintenance banner (`notices.rs`).
+    pub notices: crate::notices::Notices,
     /// The line of feedback after an action (`views::toast`).
     pub toast: crate::toast::Toasts,
     aurora_for: Option<String>,
@@ -162,6 +170,8 @@ impl Default for State {
             now_playing: Default::default(),
             account_page: Default::default(),
             admin: Default::default(),
+            conclude: Default::default(),
+            notices: Default::default(),
             toast: Default::default(),
             aurora_for: None,
             pending: None,
@@ -184,6 +194,8 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.library.setup(waker.clone());
     s.account_page.setup(waker.clone());
     s.admin.setup(waker.clone());
+    s.conclude.setup(waker.clone());
+    s.notices.setup(waker.clone());
     s.login.set_waker(waker);
 }
 
@@ -484,6 +496,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= crate::sync::poll(s, tx);
     changed |= crate::account::poll(s, tx);
     changed |= crate::admin::poll(s, tx);
+    changed |= crate::conclude::poll(s, now, tx);
+    changed |= crate::notices::poll(s, tx);
     changed |= s.toast.poll(tx);
 
     let api = s.api.clone();

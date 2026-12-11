@@ -1227,13 +1227,54 @@ fn listening_section(s: &State, width: f32, window_w: f32) -> El {
     let t = &s.theme;
     let stats = &s.library.stats;
     let summary = listening::summarize(stats);
+    // The title, and the way to the story of what was heard (`flex flex-wrap items-center
+    // justify-between gap-3`).
     let mut out = col().w_full().child(
-        text("Thói quen nghe")
-            .key("account-listening-title")
-            .font(display(24.0, 32.0))
-            .color(t.text)
-            .role("heading")
-            .level(2),
+        row()
+            .w_full()
+            .gap(12.0)
+            .flex_wrap()
+            .center_y()
+            .justify_between()
+            .child(
+                text("Thói quen nghe")
+                    .key("account-listening-title")
+                    .font(display(24.0, 32.0))
+                    .color(t.text)
+                    .role("heading")
+                    .level(2),
+            )
+            .child(
+                row()
+                    .key("account-to-conclude")
+                    .role("link")
+                    .label("Xem Musify Conclude")
+                    .focusable(true)
+                    .press_on_return()
+                    .cursor(Cursor::Pointer)
+                    .h(40.0)
+                    .px(16.0)
+                    .gap(8.0)
+                    .center_y()
+                    .radius(20.0)
+                    .fill(t.hover)
+                    .hover_fill(t.press)
+                    .press_scale(0.96)
+                    .press_motion(motion::snappy(), motion::snappy())
+                    .on_press(|s: &mut State| {
+                        crate::conclude::open(s, crate::conclude::At::own(None))
+                    })
+                    .child(super::admin::ui::glyph(
+                        super::admin::ui::Glyph::Gift,
+                        16.0,
+                        t.text,
+                    ))
+                    .child(
+                        text("Xem Musify Conclude")
+                            .font(sm_semibold())
+                            .color(t.text),
+                    ),
+            ),
     );
     if summary.plays == 0 {
         return out.child(

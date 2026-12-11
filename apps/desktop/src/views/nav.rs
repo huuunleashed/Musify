@@ -44,6 +44,8 @@ pub fn nav(s: &State) -> El {
                         .a11y_hidden(),
                 )
                 .child(items)
+                // The web's bell, between the pages and the account, once signed in.
+                .children(super::notices::bell(s))
                 .child(account_button(s)),
         );
     if s.account_menu && s.account.user.is_some() {
@@ -194,6 +196,8 @@ fn account_menu(s: &State) -> El {
                         )
                         .child(glyph(Glyph::ChevronRight, 16.0, t.text3)),
                 )
+                // The settings panel's link to the page of notices (a phone's bell).
+                .children(super::notices::menu_link(s))
                 // The web's "Quản trị" link, for admins only.
                 .children(super::admin::menu_link(s))
                 .child(text_button("sign-out", "Đăng xuất", false, t).on_press(
