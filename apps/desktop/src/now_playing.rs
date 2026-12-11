@@ -230,8 +230,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // The backdrop follows the cover once it has been decoded, and drifts while the sheet is up.
     let cover = track.thumbnail.clone();
     if cover != np.backdrop.cover
-        && let Some(img) = s.art.get(cover.as_deref(), Size::Cover)
-        && let Some((w, h, rgba)) = img.pixels().to_rgba()
+        && let Some(pixels) = s.art.get(cover.as_deref(), Size::Cover)
+        && let Some((w, h, rgba)) = pixels.to_rgba()
         && let Some(colors) = aurora_from_rgba(w, h, &rgba)
     {
         np.backdrop.set(colors, now);

@@ -993,7 +993,7 @@ fn playlist_cover(s: &State, p: &Playlist, size: f32, which: Size) -> El {
                 track.thumbnail.as_deref(),
                 half,
                 0.0,
-                Size::Tile,
+                Size::Quarter,
             ));
         }
         return mosaic;

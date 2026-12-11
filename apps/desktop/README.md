@@ -152,25 +152,23 @@ Output: `installer/output/Musify-Setup-<version>.exe` (git-ignored).
 
 ### Size and memory
 
-Measured on this machine (RTX 3050 Laptop GPU), local server, signed in, home page loaded,
-with `scripts/measure.ps1` and 5 s samples.
+Measured on this machine (RTX 3050 Laptop GPU, a 2560×1440 display at 100 %), local server,
+signed in, home page loaded, with `scripts/measure.ps1` and 5 s samples. Single runs of the
+same exe vary by tens of MiB (the shipped build below read 196.3, 184.6, then 139–146 MiB within
+an hour), so compare builds alternately, several runs each.
 
 | | exe size | private memory at rest |
 | --- | --- | --- |
-| dist, installed from `Musify-Setup-0.1.0.exe`, library-fed home page (16c4550, 2026-12-11), 30 s settle | 31,625,728 B (30.2 MiB) | 196.3 MiB (24 threads, cold start 220 ms) |
-| release, home page before the library shelves (5c8be36), same run and conditions | 38,359,552 B (36.6 MiB) | 156.7 MiB (25 threads, cold start 217 ms) |
+| release, artwork cropped and decoded at the window's scale (2026-12-11), 45 s settle, three runs alternating with the next row | 38,792,192 B (37.0 MiB) | 133.9–135.1 MiB (0 % CPU) |
+| dist from `Musify-Setup-0.1.0.exe` (16c4550), same runs | 31,625,728 B (30.2 MiB) | 139.4–144.7 MiB |
 | installer (`Musify-Setup-0.1.0.exe`, 16c4550) | 12,880,538 B (12.3 MiB) | — |
-| release (thin LTO), artwork fetched as it shows (2026-12-11), 30 s settle | 38,359,552 B (36.6 MiB) | 149.5 MiB (peak 152.6 MiB at 4 s, 36 threads) |
+| release (thin LTO), artwork fetched as it shows (5c8be36), 30 s settle | 38,359,552 B (36.6 MiB) | 149.5 MiB (peak 152.6 MiB at 4 s, 36 threads) |
 | release, every shelf's artwork fetched at launch (before, 2026-12-10), 60 s settle | 38,352,384 B (36.6 MiB) | 257.8 MiB (peak ~350 MiB, 458 threads) |
 | dist (fat LTO, what the installer ships), before | 31,429,632 B (30.0 MiB) | 261.5 MiB |
 | installer (`Musify-Setup-0.1.0.exe`), before | 12,825,320 B (12.2 MiB) | — |
 
-The library-fed home page costs about 40 MiB over the one before it, measured back to back:
-its first screen shows more pictures (each mix card is a mosaic of four tile covers, and
-"Vừa nghe" and the suggestion shelves add their own). It stays inside the 96 MiB artwork budget.
-
 At rest: 0 % of one core (the window draws no frames), 24 threads, cold start to a window
-140–810 ms.
+80–220 ms once the exe is in the disk cache (up to ~1 s on the first launch of a new build).
 
 Artwork (`src/art.rs`) is what moves these numbers. A page asks for every picture it might
 show, which on the signed-in home page is about 460; fetching each on its own thread and
@@ -179,7 +177,18 @@ and ~258 MiB at rest. Now a list picture is fetched only when its cover comes on
 (Rune's `on_intersection`), six downloads run at a time, newest first, and decoded pictures
 are kept within 96 MiB, oldest dropped first (one dropped while on screen comes back when it
 next scrolls into view). Large covers (the player, the aurora, a page's hero) are fetched at
-once. What remains is mostly out of the app's hands: the D3D12/wgpu driver heaps (device,
+once.
+
+Each picture is decoded on its download thread and kept as the centred square a cover shows
+(every cover draws `SurfaceFit::Fill`), at the largest size its kind is drawn (a row's
+thumbnail 72 pt, a mosaic quarter 152 pt, a card 240 pt, the player's cover 576 pt) times the
+window's own scale, read from `Tx::scale` each frame. Moving the window to a sharper display
+fetches what was decoded too small again. On a 100 % display a card holds 240 px square
+(307 KB with mipmaps) where it held 400 px; a 16:9 video still no longer holds the 44 % its
+square cover cuts away, and is sharper than before (240 px of its height, not 225 stretched).
+On a 200 % display a card holds 480 px, larger than before and sharp at the widest cards.
+
+What remains is mostly out of the app's hands: the D3D12/wgpu driver heaps (device,
 swapchain, Rune's glyph and image atlases, retained allocator blocks).
 
 While playing (debug build, before the artwork change, sampled 13–17 s into a window run):

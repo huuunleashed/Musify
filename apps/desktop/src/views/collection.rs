@@ -264,7 +264,7 @@ fn mosaic(s: &State, tracks: &[Track], size: f32) -> El {
     let half = size / 2.0;
     let mut grid = el().size(size, size).flex_wrap();
     for url in covers {
-        grid = grid.child(cover(s, Some(url), half, 0.0, Size::Tile));
+        grid = grid.child(cover(s, Some(url), half, 0.0, Size::Quarter));
     }
     grid
 }

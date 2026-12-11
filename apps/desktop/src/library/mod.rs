@@ -520,7 +520,7 @@ fn cover_art(p: &model::Playlist, size: Size) -> Vec<(Option<String>, Size)> {
     if p.tracks.len() >= 4 {
         p.tracks[..4]
             .iter()
-            .map(|t| (t.thumbnail.clone(), Size::Tile))
+            .map(|t| (t.thumbnail.clone(), Size::Quarter))
             .collect()
     } else {
         p.tracks

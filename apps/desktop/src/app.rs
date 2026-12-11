@@ -388,6 +388,7 @@ impl State {
 /// Returns whether anything shown changed; at rest it returns false and nothing is drawn.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
+    s.art.set_scale(tx.scale());
 
     if let Some((options, restored)) = s.restorer.take() {
         s.account.restoring = false;
@@ -470,8 +471,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         .or_else(|| crate::browse::page_art(s));
     if cover.is_some()
         && cover != s.aurora_for
-        && let Some(img) = s.art.get(cover.as_deref(), Size::Cover)
-        && let Some((w, h, rgba)) = img.pixels().to_rgba()
+        && let Some(pixels) = s.art.get(cover.as_deref(), Size::Cover)
+        && let Some((w, h, rgba)) = pixels.to_rgba()
         && let Some(lights) = aurora_from_rgba(w, h, &rgba)
     {
         s.aurora.set(lights, now);

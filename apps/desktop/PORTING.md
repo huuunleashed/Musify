@@ -28,7 +28,10 @@ starts from its web source, not from a blank page. Read `README.md` here first.
   bool`) and call it from `app::poll` with one line.
 - API calls go in `src/api.rs` with serde types, blocking, called only from workers.
 - Artwork: `s.art.want(&api, url, Size::…)` when the data arrives (in poll), then
-  `ui::cover(s, url, size, radius, Size::…)` in the view.
+  `ui::cover(s, url, size, radius, Size::…)` in the view. Pick the `Size` whose points
+  (`art.rs`) cover the largest the picture draws there: `Thumb` for rows, `Quarter` for a
+  mosaic's quarters, `Tile` for cards, `Cover` for a page's hero and the player. Pictures are
+  kept as the centred square, so draw them square with `SurfaceFit::Fill`.
 - Glass: `views::glass_panel(mark, radius, Variant::…)` with the variant the web uses there
   (`glass_panel_with(…, Optics::with(bezel, refraction))` where the web passes `optics=`), and
   a mark of its own in `glass::mark`. Glass is for chrome and a few surfaces, never for every list item.

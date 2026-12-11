@@ -150,14 +150,21 @@ fn remake_home(s: &mut State, inputs: u64) {
 
     let api = s.api.clone();
     let home = &s.browse.home;
-    let mut wanted: Vec<Option<String>> = Vec::new();
-    wanted.extend(home.recent.iter().map(|t| t.thumbnail.clone()));
-    wanted.extend(home.conclude.iter().map(|t| t.thumbnail.clone()));
-    for mix in &home.mixes {
-        wanted.extend(mosaic_art(&mix.tracks));
+    let mut wanted: Vec<(Option<String>, Size)> = Vec::new();
+    for t in home.recent.iter().chain(&home.conclude) {
+        wanted.push((t.thumbnail.clone(), Size::Tile));
     }
-    for url in wanted {
-        s.art.want(&api, url.as_deref(), Size::Tile);
+    for mix in &home.mixes {
+        let art = mosaic_art(&mix.tracks);
+        let size = if art.len() < 4 {
+            Size::Tile
+        } else {
+            Size::Quarter
+        };
+        wanted.extend(art.into_iter().map(|url| (url, size)));
+    }
+    for (url, size) in wanted {
+        s.art.want(&api, url.as_deref(), size);
     }
 }
 
@@ -362,7 +369,7 @@ fn want_mix_art(s: &mut State) {
         s.art.want(
             &api,
             url.as_deref(),
-            if single { Size::Cover } else { Size::Tile },
+            if single { Size::Cover } else { Size::Quarter },
         );
     }
     for url in rows {

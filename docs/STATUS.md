@@ -916,3 +916,18 @@ Newest last. One entry per milestone or owner request.
   the new first screen shows more pictures (four tile covers per mix card). Shrinking that
   (decoding mosaic quarters at the size they draw) is open; playing memory in a release build
   is still unmeasured.
+
+- 2026-12-11 — **Windows client: artwork kept as the square it shows, at the window's scale.**
+  Correction to the entry above: the "40 MiB more for the library-fed home page" came from
+  single runs. Alternating the shipped build with the new one, three runs each (45 s settle),
+  the shipped build held 139.4–144.7 MiB and the new one 133.9–135.1 MiB; the same shipped exe
+  had read 196.3 and 184.6 MiB earlier in the hour. `src/art.rs` now decodes each picture on its
+  download thread with the `image` crate Rune already builds in (limited to 4096 px and 64 MiB;
+  anything else goes to Rune's decoder), keeps the centred square every cover draws, and sizes
+  it by the largest its kind is drawn at (thumbnail 72 pt, new mosaic quarter 152 pt, card
+  240 pt, player cover 576 pt) times `Tx::scale`, instead of a fixed 2× of smaller sizes. A
+  window moved to a sharper display fetches what is too small again. On this 100 % display a
+  card holds 240 px instead of 400, and video stills are sharper than before (they had been
+  fitted by their long side, so a card stretched 225 px of height). Exe +0.4 MiB. Verified:
+  checks pass (143 tests), headless renders at 1× and 2× fill and read sharp. Not verified: a
+  window moved to a display of higher scale (the refetch on a scale increase has not run).

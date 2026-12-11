@@ -149,11 +149,7 @@ pub fn cover(s: &State, url: Option<&str>, size_pt: f32, radius: f32, which: Siz
         .clip_rounded(radius)
         .fill(t.field);
     match s.art.get(url, which) {
-        Some(img) => frame.child(
-            el().w_full()
-                .h_full()
-                .pixels_fit(img.pixels(), SurfaceFit::Fill),
-        ),
+        Some(pixels) => frame.child(el().w_full().h_full().pixels_fit(pixels, SurfaceFit::Fill)),
         None => {
             // Fetched once it shows (`Art::see`): a page wants far more than fits on screen.
             let frame = match url {
@@ -315,8 +311,8 @@ pub fn mosaic(s: &State, tracks: &[Track], width: f32) -> El {
     let pair = |a: &Track, b: &Track| {
         row()
             .gap(0.0)
-            .child(cover(s, a.thumbnail.as_deref(), half, 0.0, Size::Tile))
-            .child(cover(s, b.thumbnail.as_deref(), half, 0.0, Size::Tile))
+            .child(cover(s, a.thumbnail.as_deref(), half, 0.0, Size::Quarter))
+            .child(cover(s, b.thumbnail.as_deref(), half, 0.0, Size::Quarter))
     };
     el().size(width, width)
         .radius(16.0)

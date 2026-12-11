@@ -1726,6 +1726,7 @@ dependencies = [
 name = "musify-desktop"
 version = "0.1.0"
 dependencies = [
+ "image",
  "naga",
  "rune",
  "rune-media",

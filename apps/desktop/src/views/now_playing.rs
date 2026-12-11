@@ -105,12 +105,16 @@ fn backdrop(s: &State) -> El {
 
 // ---------------------------------------------------------------- the left column
 
+/// The player's column, and its artwork, at most (`max-w-md 2xl:max-w-xl`).
+fn column_max(window_w: f32) -> f32 {
+    if window_w >= 1536.0 { 576.0 } else { 448.0 }
+}
+
 fn controls(s: &State, track: &Track, window_w: f32) -> El {
     let t = &s.theme;
     let p = &s.playback;
-    // `max-w-md 2xl:max-w-xl`
-    let max_w = if window_w >= 1536.0 { 576.0 } else { 448.0 };
-    let max_art = if window_w >= 1536.0 { 576.0 } else { 448.0 };
+    let max_w = column_max(window_w);
+    let max_art = max_w;
     let top = row()
         .w_full()
         .h(44.0)
@@ -216,11 +220,7 @@ fn artwork(s: &State, track: &Track) -> El {
         .clip_rounded(32.0)
         .fill(t.field);
     match s.art.get(track.thumbnail.as_deref(), Size::Cover) {
-        Some(img) => frame.child(
-            el().w_full()
-                .h_full()
-                .pixels_fit(img.pixels(), SurfaceFit::Fill),
-        ),
+        Some(pixels) => frame.child(el().w_full().h_full().pixels_fit(pixels, SurfaceFit::Fill)),
         None => frame.center().child(icon(Icon::Note, 96.0, t.text3)),
     }
 }
@@ -1577,4 +1577,12 @@ fn glyph(which: Glyph, size: f32, color: Color) -> El {
         Glyph::MoonFilled => stroke(s.fill_svg(MOON, color), MOON),
     };
     canvas(shape).size(size, size).a11y_hidden()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_cover_size_is_as_large_as_the_player_artwork() {
+        assert!(crate::art::Size::Cover.points() >= super::column_max(f32::MAX));
+    }
 }
