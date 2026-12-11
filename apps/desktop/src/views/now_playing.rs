@@ -20,7 +20,7 @@ use crate::art::Size;
 use crate::glass::{Optics, Variant, mark};
 use crate::lyrics::Shown;
 use crate::now_playing::{self as np, Panel, QueueDrag};
-use crate::player::Repeat;
+use crate::player::{Repeat, Sharing};
 use crate::sleep::{self, Sleep};
 use crate::theme::{Theme, font, motion};
 use crate::ui::{Icon, cover, icon};
@@ -81,7 +81,9 @@ pub fn now_playing(s: &State, size: (f32, f32)) -> El {
                 .h(super::TITLEBAR)
                 .window_drag(),
         )
-        .child(content);
+        .child(content)
+        // Over the sheet a toast has to be the sheet's own (`views::view` leaves it out then).
+        .children(super::toast::toast(s));
     // The equalizer's dialog is drawn over the whole window (`views::view`): settings opens it
     // too.
     sheet
@@ -275,13 +277,22 @@ fn transport(s: &State) -> El {
     let t = &s.theme;
     let p = &s.playback;
     let failed = p.error.is_some();
+    // Following a room: skipping is the host's, and pausing is for oneself alone.
+    let following = p.sharing() == Sharing::Following;
     let label = if failed {
         "Thử lại"
     } else if p.is_playing() {
-        "Tạm dừng"
+        if following {
+            "Tạm dừng cho riêng bạn"
+        } else {
+            "Tạm dừng"
+        }
+    } else if following {
+        "Nghe cùng phòng"
     } else {
         "Phát"
     };
+    let skip_ink = if following { t.text3 } else { t.text };
     let state_icon = if p.is_loading() {
         spinner(32.0, t.on_accent)
     } else if failed {
@@ -332,13 +343,13 @@ fn transport(s: &State) -> El {
         .child(
             quiet("np-prev", "Bài trước", 56.0, t)
                 .on_press(|s: &mut State| s.previous())
-                .child(icon(Icon::Previous, 28.0, t.text)),
+                .child(icon(Icon::Previous, 28.0, skip_ink)),
         )
         .child(play)
         .child(
             quiet("np-next", "Bài tiếp theo", 56.0, t)
                 .on_press(|s: &mut State| s.next())
-                .child(icon(Icon::Next, 28.0, t.text)),
+                .child(icon(Icon::Next, 28.0, skip_ink)),
         )
         .child(
             quiet("np-repeat", repeat.label(), 44.0, t)
@@ -408,7 +419,8 @@ fn scrubber(s: &State) -> El {
     let duration = p.duration();
     let max = duration.max(1.0);
     let value = p.time().min(max);
-    let enabled = duration > 0.0;
+    // In a room only those who lead it may move the track.
+    let enabled = duration > 0.0 && p.sharing() != Sharing::Following;
     let slider = bar("np-scrubber", (value / max) as f32, enabled, t)
         .w_full()
         .role("slider")
@@ -428,7 +440,8 @@ fn scrubber(s: &State) -> El {
         .on_set_value(|s: &mut State, v: f64, _: &mut Tx| s.playback.seek(v))
         .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| {
             let duration = s.playback.duration();
-            if duration <= 0.0 || d.w <= 0.0 {
+            // The bar is not the follower's to move.
+            if duration <= 0.0 || d.w <= 0.0 || s.playback.sharing() == Sharing::Following {
                 return;
             }
             let at = f64::from((d.x / d.w).clamp(0.0, 1.0)) * duration;
@@ -971,6 +984,7 @@ fn panel(s: &State, window_h: f32) -> El {
     }
     let body = match current {
         Panel::Lyrics => lyrics(s, window_h),
+        Panel::Queue if s.playback.sharing() != Sharing::Off => shared_queue(s),
         Panel::Queue => queue(s),
     };
     let manual = s.now_playing.manual_scroll.clone();
@@ -1013,6 +1027,30 @@ fn panel(s: &State, window_h: f32) -> El {
                 }),
         )
         .child(scroller)
+}
+
+/// In a room the room's queue comes first; a leader's own queue follows it.
+fn shared_queue(s: &State) -> El {
+    let t = &s.theme;
+    let heading = |label: &str| {
+        text(label.to_owned())
+            .font(TextStyle::new(14.0, 600.0).lh(20.0))
+            .color(t.text2)
+            .role("heading")
+            .level(3)
+    };
+    let mut body = col()
+        .key("np-shared-queue")
+        .w_full()
+        .pt(40.0)
+        .child(heading("Hàng chờ chung của phòng").mb(8.0))
+        .child(super::rooms::room_queue(s, "np-room-queue"));
+    if s.playback.sharing() == Sharing::Leading && !s.playback.upcoming().is_empty() {
+        body = body
+            .child(heading("Sau đó, từ hàng chờ của bạn").mt(32.0).mb(8.0))
+            .child(up_next(s));
+    }
+    body
 }
 
 fn lyrics(s: &State, window_h: f32) -> El {

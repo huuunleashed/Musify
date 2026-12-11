@@ -57,6 +57,9 @@ impl ApiError {
 struct ErrorBody {
     error: Option<String>,
     code: Option<String>,
+    /// `POST /rooms` names the room a host already has open (`409`); it travels as the code.
+    #[serde(rename = "existingCode")]
+    existing_code: Option<String>,
 }
 
 // ---------------------------------------------------------------- shapes
@@ -952,7 +955,9 @@ fn read<T: DeserializeOwned>(mut resp: Response<ureq::Body>) -> Result<T, ApiErr
         return serde_json::from_str(&text).map_err(ApiError::decode);
     }
     let body: Option<ErrorBody> = serde_json::from_str(&text).ok();
-    let (message, code) = body.map(|b| (b.error, b.code)).unwrap_or((None, None));
+    let (message, code) = body
+        .map(|b| (b.error, b.code.or(b.existing_code)))
+        .unwrap_or((None, None));
     Err(ApiError {
         status,
         message: message.unwrap_or_else(|| fallback_message(status)),

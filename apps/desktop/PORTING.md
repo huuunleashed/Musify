@@ -221,3 +221,42 @@ made of elements, a poll that keeps running):
 - Glass marks: the home page's mood tiles take `GENRE_TILE + i` (100–111), so what shows over
   every page (the bell's list, the notice dialog) uses 120 and 121; a page's own are only seen on
   that page (Conclude's are 100–102).
+
+Learnt on Listen Together (a socket that outlives pages, a second person in the room, a player
+that something else steers):
+
+- A long-lived connection is a worker with an inbox, as a poll's HTTP is, but it also takes
+  frames from the window: `rooms/socket.rs` waits on the socket for a short tick and then sends
+  what the window queued through a channel. Every event carries the id of the connection it came
+  from, and `poll` drops what a replaced connection says. Reconnect timers, pings and the like
+  are `Option<Instant>`s the poll compares with now (`tx.wake_after` for the next one), not
+  threads.
+- When a feature must steer the player, do not teach the player the feature. `player/shared.rs`
+  is the pattern: the feature hands the player a small `Hold` it refreshes when its own state
+  changes, the player asks `Link::intercept` before an action and writes a `Note` after one, and
+  the feature reads the notes at the start of the next frame (`rooms::poll`). The instruction the
+  other way (`Playback::follow`) never writes a note, or the room would answer itself.
+- Parse everything that arrives from the network before trusting it (`rooms/protocol.rs`:
+  `serde_json::Value` readers that drop what does not hold up, the web's own cases as tests),
+  and port the pure state transitions (`rooms/state.rs`, `sync.rs`, `mentions.rs`) with their
+  tests before any view. A `TextEdit` keeps byte offsets: where the web's text code counts UTF-16
+  units, the port's tests need the byte positions ("ơi " is four bytes).
+- Text that wraps inside a `row()` needs `.shrink().min_w(0.0)`, or it runs past the row's edge
+  (a chat line with a long title was cut off on both sides). Rune has no text alignment: a centred
+  line is a `justify_center` row around the text.
+- A second member for a headless run: `apps/server/scripts/room-peer.mjs` reads the owner's
+  password from `backend/.env`, which the Rust server no longer uses (it is `apps/server/.env`), so
+  a run from a worktree needs a copy that reads that one. Start it, wait a moment (its control
+  port is not listening the instant it says "peer ready"), and `/quit` it at the end: it deletes
+  its account. Its start counts two sign-ins (the owner's and its own) against the server's 15 per
+  15 minutes, on top of the client's: plan the runs.
+- To drive both in one run, a small orchestrator starts the peer, fills the client's script (the
+  peer's room code becomes a key), starts the client with `--realtime` and a frame sequence,
+  reads the client's stderr as it comes and times the peer's actions from lines in it
+  (`musify: room joined AUR-123 … as a member` → pause the track two seconds later), and
+  collects the peer's `/state` at the moments that matter. The script's clock and the wall clock
+  differ by a second or two (start-up), so trigger on lines, not on seconds. A tap whose key is
+  not on screen ends the run: give each tap a `wait_s`, and build the run from keys you know (a
+  chart's first row is the leader's hero, `charts-play-lead`; the rows start at `charts-1-<id>`).
+- Debug builds print `musify: room …` lines (see README, "Listen Together"): a follower's every
+  step with where the room and this player were is the evidence for sync.

@@ -22,7 +22,18 @@ pub fn nav(s: &State) -> El {
     let t = &s.theme;
     let mut items = row().gap(4.0).center_y();
     for (route, label, which, key) in ITEMS {
-        items = items.child(item(s, route, label, which, key));
+        let stays_lit = route == Route::Charts;
+        items = items.child(item(s, route, label, move |c| icon(which, 16.0, c), key));
+        // Between the charts and the library, as the web lists it.
+        if stays_lit {
+            items = items.child(item(
+                s,
+                Route::Rooms,
+                "Nghe chung",
+                |c| super::rooms::radio_icon(16.0, c),
+                "nav-rooms",
+            ));
+        }
     }
     let mut capsule = glass_panel(mark::NAV, 26.0, Variant::Regular)
         .key("nav")
@@ -55,9 +66,17 @@ pub fn nav(s: &State) -> El {
     capsule
 }
 
-fn item(s: &State, route: Route, label: &'static str, which: Icon, key: &'static str) -> El {
+fn item(
+    s: &State,
+    route: Route,
+    label: &'static str,
+    glyph: impl Fn(Color) -> El,
+    key: &'static str,
+) -> El {
     let t = &s.theme;
-    let on = s.route == route;
+    // Pages opened from an item keep it lit (`end: false`): a room's own address too.
+    let is_rooms = route == Route::Rooms;
+    let on = s.route == route || (is_rooms && matches!(s.route, Route::Room(_)));
     let mut it = row()
         .key(key)
         .role("link")
@@ -83,12 +102,16 @@ fn item(s: &State, route: Route, label: &'static str, which: Icon, key: &'static
                 .fill(t.press),
         );
     }
-    it.child(icon(which, 16.0, if on { t.text } else { t.text2 }))
-        .child(
-            text(label)
-                .font(font::medium())
-                .color(if on { t.text } else { t.text2 }),
-        )
+    it = it.child(glyph(if on { t.text } else { t.text2 })).child(
+        text(label)
+            .font(font::medium())
+            .color(if on { t.text } else { t.text2 }),
+    );
+    // A dot while in a room, whichever page is open.
+    if is_rooms {
+        it = it.children(super::rooms::badge(s));
+    }
+    it
 }
 
 /// The account, at the end of the capsule where the web app keeps its settings button. Signed

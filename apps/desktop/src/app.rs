@@ -45,6 +45,10 @@ pub enum Route {
     Conclude(crate::conclude::At),
     /// Thông báo (`/notices`): the bell's list as a page.
     Notices,
+    /// Nghe chung (`/rooms`): the lobby, or the room this listener is in.
+    Rooms,
+    /// A room by its code (`/rooms/:code`): the room itself, or the invite to it.
+    Room(String),
 }
 
 /// A page left behind, to come back to, with what the search page was showing.
@@ -133,6 +137,8 @@ pub struct State {
     pub conclude: crate::conclude::Conclude,
     /// Thông báo: the unread notices and the maintenance banner (`notices.rs`).
     pub notices: crate::notices::Notices,
+    /// Nghe chung: the room this listener is in, its socket, the lobby (`rooms.rs`).
+    pub rooms: crate::rooms::Rooms,
     /// The line of feedback after an action (`views::toast`).
     pub toast: crate::toast::Toasts,
     /// What to play once the listener has signed in.
@@ -172,6 +178,7 @@ impl Default for State {
             admin: Default::default(),
             conclude: Default::default(),
             notices: Default::default(),
+            rooms: Default::default(),
             toast: Default::default(),
             pending: None,
             charter: Latest::default(),
@@ -196,6 +203,7 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.admin.setup(waker.clone());
     s.conclude.setup(waker.clone());
     s.notices.setup(waker.clone());
+    s.rooms.setup(waker.clone());
     s.login.set_waker(waker);
 }
 
@@ -363,7 +371,7 @@ impl State {
         }
     }
 
-    fn want_cover(&mut self, t: &Track) {
+    pub(crate) fn want_cover(&mut self, t: &Track) {
         let api = self.api.clone();
         self.art.want(&api, t.thumbnail.as_deref(), Size::Cover);
         self.art.want(&api, t.thumbnail.as_deref(), Size::Thumb);
@@ -500,6 +508,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= crate::admin::poll(s, tx);
     changed |= crate::conclude::poll(s, now, tx);
     changed |= crate::notices::poll(s, tx);
+    changed |= crate::rooms::poll(s, tx);
     changed |= s.toast.poll(tx);
 
     let api = s.api.clone();
