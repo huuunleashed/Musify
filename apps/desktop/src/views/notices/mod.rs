@@ -529,7 +529,8 @@ pub fn dialog(s: &State, window: (f32, f32)) -> Option<El> {
         );
     Some(
         // A new key per notice: each one springs in on its own.
-        el().key(format!("notice-dialog-layer-{}", notice.id))
+        crate::glass::host(el())
+            .key(format!("notice-dialog-layer-{}", notice.id))
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .center()
             .child(

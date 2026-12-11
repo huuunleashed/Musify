@@ -102,7 +102,7 @@ pub(super) fn menu(s: &State, window: (f32, f32)) -> Option<El> {
                 )),
         );
     Some(
-        row()
+        crate::glass::host(row())
             .key("settings-menu-layer")
             .pin(Some(0.0), Some(TOP), Some(0.0), None)
             .justify_center()

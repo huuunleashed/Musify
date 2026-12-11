@@ -67,6 +67,13 @@ starts from its web source, not from a blank page. Read `README.md` here first.
   seed `settings.json` in the scratch app data (`{"theme":{"mode":"paper"}}`) and render.
 - Glass takes the scheme, clarity and tier from `glass::Look`, so a glass surface needs
   nothing of its own. `views::glass_panel` reads the scheme for its shadow.
+- Nothing that holds glass may fade in as a group. Every element mounted after a click fades
+  in by default, a fading element is an isolated layer, and glass inside one sees only that
+  layer: every pane showed black for the length of the fade, then turned to glass. A page or
+  full screen is `glass::host_whole` (it lands whole, as the web swaps pages); a dialog's or
+  popover's layer is `glass::host` (`Transition::none()`), with the scrim beside the glass, not
+  around it, and the glass surface itself carrying the entrance (`lens` applies its own fade).
+  The Now Playing sheet only slides for the same reason.
 - A setting is a field of `settings::Settings` with a setter that counts as an edit, a line
   in `to_json`/`load`, and, if the web syncs it, a key in `to_doc`/`apply_doc`. The pure rule
   (parse, clamp, resolve) goes in the matching `settings/*.rs` with a test. A view changes a

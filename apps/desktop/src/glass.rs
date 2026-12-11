@@ -329,6 +329,25 @@ pub fn lens(surface: El, mark: u32, variant: Variant, optics: Optics) -> El {
         ])
 }
 
+/// A layer that holds glass without being glass itself (a dialog's full-window layer with its
+/// scrim, a popover's row), and appears on a click: it shows at once, and what it holds plays
+/// its own entrance. An element that fades in is an isolated layer, and glass inside one sees
+/// only what that layer has drawn, not the window: every pane in it showed black for the
+/// length of the fade, then turned to glass (owner, 2026-12-11). The glass surface's own fade
+/// is safe ([`lens`] applies it). Anything between such a layer and its glass that fades
+/// (a plain element mounting with it gets Rune's default fade) must not hold glass either.
+pub fn host(layer: El) -> El {
+    layer.transition(rune::Transition::none())
+}
+
+/// [`host`] for a page (or a screen such as Conclude's): it and everything in it land whole
+/// when it opens, as the web swaps pages at once. Its parts' plain fades would otherwise group
+/// it, a level down, into a fading layer over its glass (stat cards, mood tiles, the search
+/// field, "Phát tất cả"); entrances inside a page (track rows rising in) give way to that.
+pub fn host_whole(page: El) -> El {
+    host(page).instant_entrances()
+}
+
 /// Marks for the glass on screen: each surface that can show at once has its own.
 ///
 /// Blocks kept by feature modules for their own marks: 70–79 settings, 80–89 the admin page,

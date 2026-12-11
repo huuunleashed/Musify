@@ -1308,3 +1308,16 @@ Newest last. One entry per milestone or owner request.
   each import source; it put the QA listener's library back as it was afterwards. Its
   sign-ins left extra "Windows" device sessions on that account (`qa-accounts.mjs delete`
   clears them). Reviewed here from its frames.
+- 2026-12-11 — **Windows client: no black glass when a page or popup opens** (owner's report,
+  with screenshots from the installed 0.1.0: the home page's stat cards black for about a
+  second, then glass). Every element Rune mounts after a click fades in, and a fading element
+  is an isolated layer whose glass sees only that layer, not the window. Pages and Conclude's
+  screen now land whole (`glass::host_whole`: no fade, no entrances inside, as the web swaps
+  pages; the nav's highlight still flies); the layers of the settings popover and of the
+  equalizer, admin and notice dialogs no longer fade (`glass::host`), so only their glass and
+  scrim do; the sign-in and delete-account dialogs had their glass inside the fading scrim and
+  now sit beside it. Given up for it: track rows no longer rise in when a page opens or a list
+  is re-sorted. Checked headless at 30 fps: the new page's title is at full brightness on its
+  first frame (it climbed from 72 to 245 over 0.3 s before), the popover and the equalizer
+  still fade and scale in. The headless renderer draws glass without a backdrop, so the black
+  itself shows only on the GPU: not yet seen in a real window. The rule is in `PORTING.md`.

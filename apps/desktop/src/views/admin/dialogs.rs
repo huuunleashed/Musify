@@ -189,7 +189,8 @@ fn frame(
     if description.is_some() {
         panel = panel.described_by(description_key);
     }
-    el().key("admin-dialog-layer")
+    crate::glass::host(el())
+        .key("admin-dialog-layer")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .center()
         .child(

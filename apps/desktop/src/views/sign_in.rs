@@ -106,15 +106,22 @@ pub fn sign_in(s: &State, form: &SignInForm) -> El {
         .modal(true, |s: &mut State| s.close_sign_in())
         .shadow(18.0, 48.0, t.shadow)
         .child(body);
-    el().key("sign-in-backdrop")
+    // The scrim fades on its own beside the dialog: a fading scrim holding the dialog hid its
+    // glass behind black (`glass::host`).
+    crate::glass::host(el())
+        .key("sign-in-layer")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .center()
-        .fill(Color {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-            a: 0.42,
-        })
-        .transition(rune::Transition::opacity())
+        .child(
+            el().key("sign-in-backdrop")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .fill(Color {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.42,
+                })
+                .transition(rune::Transition::opacity()),
+        )
         .child(dialog)
 }

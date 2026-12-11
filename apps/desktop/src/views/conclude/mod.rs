@@ -60,7 +60,8 @@ pub fn stage(s: &State, window: (f32, f32)) -> El {
     let c = &s.conclude;
     let reduced = s.appearance.reduced;
     let width = window.0;
-    let mut stage = el()
+    // Lands whole, as a page does: its glass cards would show black while it faded in.
+    let mut stage = crate::glass::host_whole(el())
         .key("conclude")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         // The wheel turns pages: down or right is next, one flick one page.

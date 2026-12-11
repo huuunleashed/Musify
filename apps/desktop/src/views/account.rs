@@ -1585,16 +1585,22 @@ pub fn delete_dialog(s: &State) -> Option<El> {
         .modal(true, |s: &mut State| account::close_delete(s))
         .child(col().w_full().padding(28.0).child(head).child(body));
     Some(
-        el().key("account-delete-backdrop")
+        // The scrim fades beside the dialog, not around it (`glass::host`).
+        crate::glass::host(el())
+            .key("account-delete-layer")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .center()
-            .fill(Color {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: 0.42,
-            })
-            .transition(rune::Transition::opacity())
+            .child(
+                el().key("account-delete-backdrop")
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .fill(Color {
+                        r: 0.0,
+                        g: 0.0,
+                        b: 0.0,
+                        a: 0.42,
+                    })
+                    .transition(rune::Transition::opacity()),
+            )
             .child(panel),
     )
 }

@@ -100,7 +100,8 @@ pub fn dialog(s: &State, window: (f32, f32)) -> Option<El> {
         .transition(Transition::offset(0.0, 24.0).combined(Transition::scale(0.94)))
         .child(body);
     Some(
-        el().key("eq-layer")
+        crate::glass::host(el())
+            .key("eq-layer")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .center()
             .child(

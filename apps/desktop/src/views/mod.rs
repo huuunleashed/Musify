@@ -216,7 +216,8 @@ fn page(s: &State, width: f32) -> El {
         Route::Notices => "page-notices".to_owned(),
         Route::Conclude(_) => "page-conclude".to_owned(),
     };
-    col()
+    // Lands whole: a page that faded in hid its glass behind black (`glass::host_whole`).
+    glass::host_whole(col())
         .key(key)
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .min_h(0.0)
