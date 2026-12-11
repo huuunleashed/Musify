@@ -1337,8 +1337,11 @@ Newest last. One entry per milestone or owner request.
   now sit beside it. Given up for it: track rows no longer rise in when a page opens or a list
   is re-sorted. Checked headless at 30 fps: the new page's title is at full brightness on its
   first frame (it climbed from 72 to 245 over 0.3 s before), the popover and the equalizer
-  still fade and scale in. The headless renderer draws glass without a backdrop, so the black
-  itself shows only on the GPU: not yet seen in a real window. The rule is in `PORTING.md`.
+  still fade and scale in. The rule is in `PORTING.md`. In a real window (GPU), driven by
+  posted clicks (Xếp hạng, then Trang chủ) and grabbed with `PrintWindow` every 25–110 ms: the
+  installer's build (eb526c0) showed the first stat card at luminance 22 (black) from 0.17 s to
+  past 0.8 s after the click; this build shows it as glass (54, the backdrop through it) from
+  the first frame, 0.08 s after the click, with the title at full brightness.
 - 2026-12-11 — **Windows client: Listen Together merged** (sub-agent, Sonnet 5.5 xHigh;
   commits `87eb95c`, `9e36429`; the machine rebooted mid-run, the agent resumed from its
   worktree). What it is and where it differs is under "Missing in the Windows client". New
