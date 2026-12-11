@@ -80,6 +80,7 @@ pub(super) fn quiet(w: &Wx, words: &str) -> El {
             .font(TextStyle::new(14.0, 400.0).lh(20.0))
             .color(w.t().text2)
             .wrap()
+            .w_full()
             .align(rune::Align::Center),
     )
 }
