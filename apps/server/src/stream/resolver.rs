@@ -20,7 +20,10 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -127,9 +130,12 @@ pub trait AudioResolver: Send + Sync + 'static {
         urgency: &Urgency,
     ) -> impl Future<Output = Result<ResolvedAudio, ResolveError>> + Send;
 
-    /// The CDN refused an address this resolver gave: the way it was found
-    /// has stopped working for now.
+    /// The CDN refused an address this resolver gave. Once may be chance;
+    /// again in a row, the way it was found has stopped working for now.
     fn refused(&self, _audio: &ResolvedAudio) {}
+
+    /// The CDN served an address this resolver gave: its way works.
+    fn served(&self, _audio: &ResolvedAudio) {}
 }
 
 const UNPLAYABLE: &str = "Bài này không phát được trên YouTube (đã gỡ, riêng tư hoặc bị giới hạn).";
@@ -226,9 +232,23 @@ impl Pause {
     }
 
     pub fn paused(&self, now: Instant) -> bool {
+        self.until(now).is_some()
+    }
+
+    /// When the pause ends, if one is on.
+    pub fn until(&self, now: Instant) -> Option<Instant> {
         self.until
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .filter(|until| now < *until)
+    }
+
+    /// Ends the pause early; true when one was on.
+    pub fn clear(&self, now: Instant) -> bool {
+        self.until
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
             .is_some_and(|until| now < until)
     }
 
@@ -358,14 +378,34 @@ pub fn ways(
     ways
 }
 
-/// The order to try the ways in: those not set aside first, then the first
-/// set-aside one, once, in case it has recovered.
-pub fn order(set_aside: &[bool]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..set_aside.len()).filter(|&at| !set_aside[at]).collect();
-    if let Some(first) = (0..set_aside.len()).find(|&at| set_aside[at]) {
-        order.push(first);
-    }
+/// The order to try the ways in, given until when each is set aside: those
+/// not set aside, as configured, then the set-aside ones, the one whose pause
+/// ends first leading. Every way is tried: a lookup that skipped one gave up
+/// while it might still have answered (2026-12-10: once all three had been set
+/// aside, a bot check on the first had nothing to fall back on for minutes).
+pub fn order(set_aside_until: &[Option<Instant>]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..set_aside_until.len())
+        .filter(|&at| set_aside_until[at].is_none())
+        .collect();
+    let mut aside: Vec<(Instant, usize)> = set_aside_until
+        .iter()
+        .enumerate()
+        .filter_map(|(at, until)| until.map(|until| (until, at)))
+        .collect();
+    aside.sort();
+    order.extend(aside.into_iter().map(|(_, at)| at));
     order
+}
+
+/// Whether a Netscape cookies file holds a signed-in YouTube session. Signed
+/// out, the cookies earn nothing: the cookie way's addresses were refused by
+/// the CDN every time (2026-12-06 to 12-10) and each try cost four seconds.
+pub fn signed_in(cookies: &str) -> bool {
+    cookies.lines().any(|line| {
+        line.split('\t')
+            .nth(5)
+            .is_some_and(|name| matches!(name, "SID" | "__Secure-1PSID" | "LOGIN_INFO"))
+    })
 }
 
 /// Where yt-dlp is, and the options the operator set for it.
@@ -411,7 +451,17 @@ impl YtDlp {
             })?;
         let cookies = value("YTDLP_COOKIES")
             .map(PathBuf::from)
-            .filter(|path| path.is_file());
+            .filter(|path| path.is_file())
+            .filter(|path| {
+                let usable = std::fs::read_to_string(path).is_ok_and(|text| signed_in(&text));
+                if !usable {
+                    tracing::warn!(
+                        "yt-dlp: the YouTube cookies are not a signed-in session; \
+                         the way that uses them is left out until they are exported again"
+                    );
+                }
+                usable
+            });
         let pot_provider = value("POT_PROVIDER_URL");
         let ways = ways(
             value("YTDLP_PLAYER_CLIENTS"),
@@ -616,6 +666,7 @@ pub fn explain_stderr(stderr: &str) -> ResolveError {
     let text = stderr.to_ascii_lowercase();
     let unplayable = [
         "video unavailable",
+        "video is unavailable",
         "private video",
         "has been removed",
         "confirm your age",
@@ -636,6 +687,45 @@ pub fn explain_stderr(stderr: &str) -> ResolveError {
 
 /// How long a way that stopped working is set aside.
 const WAY_PAUSE: Duration = Duration::from_secs(15 * 60);
+/// Refusals in a row before the CDN's word sets a way aside. One is often
+/// chance: a fresh lookup the same way was served every time in the 2026-12
+/// logs, while setting a way aside at the first refusal emptied the list.
+const REFUSALS_TO_SET_ASIDE: u32 = 2;
+
+/// How one way of asking yt-dlp is doing.
+#[derive(Debug)]
+pub struct Health {
+    pause: Pause,
+    /// The CDN's refusals of this way's addresses since one was last served.
+    refusals: AtomicU32,
+}
+
+impl Health {
+    pub fn new() -> Self {
+        Self {
+            pause: Pause::new(WAY_PAUSE),
+            refusals: AtomicU32::new(0),
+        }
+    }
+
+    /// The CDN refused an address; true when that sets the way aside afresh.
+    pub fn refused(&self, now: Instant) -> bool {
+        let refusals = self.refusals.fetch_add(1, Ordering::Relaxed) + 1;
+        refusals >= REFUSALS_TO_SET_ASIDE && self.pause.start(now)
+    }
+
+    /// The CDN served an address; true when the way had been set aside.
+    pub fn served(&self, now: Instant) -> bool {
+        self.refusals.store(0, Ordering::Relaxed);
+        self.pause.clear(now)
+    }
+}
+
+impl Default for Health {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 pub struct Resolvers {
     innertube: RustyPipe,
@@ -643,7 +733,7 @@ pub struct Resolvers {
     ytdlp: Option<YtDlp>,
     ytdlp_slots: Slots,
     /// One per way of asking yt-dlp, in the same order.
-    way_pauses: Vec<Pause>,
+    health: Vec<Health>,
 }
 
 impl Resolvers {
@@ -669,27 +759,35 @@ impl Resolvers {
                  Install it or set YTDLP_PATH."
             ),
         }
-        let way_pauses = ytdlp.as_ref().map_or(0, |found| found.ways.len()).max(1);
+        let ways = ytdlp.as_ref().map_or(0, |found| found.ways.len()).max(1);
         Ok(Self {
             innertube,
             quick_pause: Pause::new(QUICK_PAUSE),
             ytdlp,
             ytdlp_slots: slots,
-            way_pauses: (0..way_pauses).map(|_| Pause::new(WAY_PAUSE)).collect(),
+            health: (0..ways).map(|_| Health::new()).collect(),
         })
+    }
+
+    fn label(&self, at: usize) -> Option<String> {
+        let way = self.ytdlp.as_ref()?.ways.get(at)?;
+        // With one way there is nothing to set aside or bring back.
+        (self.health.len() > 1).then(|| way.label())
     }
 
     /// Sets a way aside, saying so once.
     fn set_aside(&self, at: usize, why: &str) {
-        let Some(way) = self.ytdlp.as_ref().and_then(|found| found.ways.get(at)) else {
-            return;
-        };
-        if let Some(pause) = self.way_pauses.get(at)
-            && pause.start(Instant::now())
-            && self.way_pauses.len() > 1
+        if let Some(health) = self.health.get(at)
+            && health.pause.start(Instant::now())
         {
+            self.log_aside(at, why);
+        }
+    }
+
+    fn log_aside(&self, at: usize, why: &str) {
+        if let Some(way) = self.label(at) {
             tracing::info!(
-                way = %way.label(),
+                way,
                 why,
                 minutes = WAY_PAUSE.as_secs() / 60,
                 "yt-dlp way set aside"
@@ -753,7 +851,11 @@ impl AudioResolver for Resolvers {
             .map_err(|_| ResolveError::Temporary(UNREACHABLE.into()))?;
         let now = Instant::now();
         let queued = now.duration_since(asked);
-        let set_aside: Vec<bool> = self.way_pauses.iter().map(|p| p.paused(now)).collect();
+        let set_aside: Vec<Option<Instant>> = self
+            .health
+            .iter()
+            .map(|health| health.pause.until(now))
+            .collect();
         let mut last = ResolveError::Temporary(BLOCKED.into());
         // An answer that does not fit, kept in case no way does better.
         let mut fallback: Option<ResolvedAudio> = None;
@@ -806,8 +908,24 @@ impl AudioResolver for Resolvers {
     }
 
     fn refused(&self, audio: &ResolvedAudio) {
-        if let Some(at) = audio.way {
-            self.set_aside(at, "its address was refused by the CDN");
+        if let Some(at) = audio.way
+            && let Some(health) = self.health.get(at)
+            && health.refused(Instant::now())
+        {
+            self.log_aside(at, "its addresses were refused by the CDN twice in a row");
+        }
+    }
+
+    fn served(&self, audio: &ResolvedAudio) {
+        // A video file served says nothing about whether the way gives audio,
+        // which is what it was set aside for.
+        if !audio.video
+            && let Some(at) = audio.way
+            && let Some(health) = self.health.get(at)
+            && health.served(Instant::now())
+            && let Some(way) = self.label(at)
+        {
+            tracing::info!(way, "yt-dlp way works again; back in its place");
         }
     }
 }
@@ -961,12 +1079,74 @@ mod tests {
     }
 
     #[test]
-    fn tries_the_ways_not_set_aside_then_one_that_was() {
-        assert_eq!(order(&[false, false, false]), [0, 1, 2]);
-        assert_eq!(order(&[true, false, false]), [1, 2, 0]);
-        assert_eq!(order(&[true, true, false]), [2, 0]);
-        assert_eq!(order(&[true, true, true]), [0]);
-        assert_eq!(order(&[false]), [0]);
+    fn tries_every_way_those_set_aside_last() {
+        let now = Instant::now();
+        let soon = Some(now + Duration::from_secs(60));
+        let later = Some(now + Duration::from_secs(600));
+        assert_eq!(order(&[None, None, None]), [0, 1, 2]);
+        assert_eq!(order(&[later, None, None]), [1, 2, 0]);
+        assert_eq!(order(&[later, soon, None]), [2, 1, 0]);
+        // All set aside: still all of them, the nearest to coming back first.
+        assert_eq!(order(&[later, soon, later]), [1, 0, 2]);
+        assert_eq!(order(&[soon]), [0]);
+        assert!(order(&[]).is_empty());
+    }
+
+    #[test]
+    fn one_refusal_by_the_cdn_is_chance_two_in_a_row_set_a_way_aside() {
+        let now = Instant::now();
+        let health = Health::new();
+        assert!(!health.refused(now));
+        assert!(!health.pause.paused(now));
+        // A served address in between starts the count again.
+        assert!(!health.served(now));
+        assert!(!health.refused(now));
+        assert!(health.refused(now));
+        assert!(health.pause.paused(now + Duration::from_secs(60)));
+        // Refused again while aside: the pause goes on, but it is not news.
+        assert!(!health.refused(now));
+        // Served while aside (tried last, and it worked): back in its place.
+        assert!(health.served(now));
+        assert!(!health.pause.paused(now));
+        assert!(!health.refused(now));
+    }
+
+    #[test]
+    fn a_pause_says_when_it_ends_and_can_end_early() {
+        let pause = Pause::new(Duration::from_secs(600));
+        let now = Instant::now();
+        assert_eq!(pause.until(now), None);
+        assert!(!pause.clear(now));
+        pause.start(now);
+        assert_eq!(pause.until(now), Some(now + Duration::from_secs(600)));
+        assert_eq!(pause.until(now + Duration::from_secs(600)), None);
+        assert!(pause.clear(now));
+        assert!(!pause.paused(now));
+        // A pause that has run out is not "on" when cleared.
+        pause.start(now);
+        assert!(!pause.clear(now + Duration::from_secs(700)));
+    }
+
+    #[test]
+    fn tells_a_signed_in_cookies_file_from_a_signed_out_one() {
+        let row = |name: &str| format!(".youtube.com\tTRUE\t/\tTRUE\t1893456000\t{name}\tvalue");
+        let signed_out = format!(
+            "# Netscape HTTP Cookie File\n{}\n{}\n",
+            row("VISITOR_INFO1_LIVE"),
+            row("YSC")
+        );
+        assert!(!signed_in(&signed_out));
+        assert!(!signed_in(""));
+        for name in ["SID", "__Secure-1PSID", "LOGIN_INFO"] {
+            assert!(signed_in(&format!("{signed_out}{}\n", row(name))), "{name}");
+        }
+        // HttpOnly rows carry a prefix on the domain, not the name.
+        assert!(signed_in(
+            "#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t1893456000\t__Secure-1PSID\tvalue\n"
+        ));
+        // A name that only contains one of them is not it.
+        assert!(!signed_in(&format!("{}\n", row("SIDCC"))));
+        assert!(!signed_in("SID is mentioned in a comment\n"));
     }
 
     #[test]
@@ -984,6 +1164,12 @@ mod tests {
         ));
         assert!(matches!(
             explain_stderr("ERROR: [youtube] abc: Sign in to confirm your age"),
+            ResolveError::Unplayable(_)
+        ));
+        // yt-dlp 2026.11.23's words for an id that names no video: not worth
+        // asking again.
+        assert!(matches!(
+            explain_stderr("ERROR: [youtube] aaaaaaaaaaa: This video is unavailable"),
             ResolveError::Unplayable(_)
         ));
         assert!(matches!(

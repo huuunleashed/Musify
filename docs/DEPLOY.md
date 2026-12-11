@@ -103,20 +103,32 @@ The start script writes the variable to `/data/secrets/youtube-cookies.txt`, whi
 yt-dlp keeps up to date, and starts the PO token provider that the image carries
 (bgutil, on `127.0.0.1:4416`, quiet because its log prints tokens).
 
-The server keeps three ways of asking yt-dlp and tries them in order: `visionos`
-without cookies (no token needed, under two seconds), `web_music` without cookies
-but with a PO token, and `YTDLP_COOKIE_CLIENTS` (default `web_music,web_creator`)
-with the cookies. A way that YouTube refuses, or whose address the CDN cuts off,
-is set aside for 15 minutes and the next one is used; the log says so ("yt-dlp way
-set aside") and every lookup names its way. With a signed-in session yt-dlp skips
-`visionos` (that client takes no cookies), which is why the cookies go with the web
-clients. The Rust quick start cannot use cookies, so on a refusing host songs
-start through yt-dlp, in a few seconds instead of under one.
+The server keeps up to three ways of asking yt-dlp: `visionos` without cookies
+(no token needed, under two seconds), `web_music` without cookies but with a PO
+token, and `YTDLP_COOKIE_CLIENTS` (default `web_music,web_creator`) with the
+cookies. The last only while the cookies are a signed-in session: signed out they
+earned nothing (from 2026-12-06 to 12-10 the CDN refused every address that way
+gave, at four seconds a try), so the server leaves the way out and says so at
+start ("the YouTube cookies are not a signed-in session"). With a signed-in session
+yt-dlp skips `visionos` (that client takes no cookies), which is why the cookies go
+with the web clients.
+
+Every lookup tries every way. A way that YouTube refuses, that offers only a video
+file, or whose addresses the CDN refuses twice in a row is set aside for 15
+minutes, which moves it to the end of the list rather than off it ("yt-dlp way set
+aside"); once one of its addresses is served it takes its place again ("yt-dlp way
+works again"). Every lookup names its way. When no way offers the audio alone, the
+last resort is the 360p video file (itag 18): several times the bytes, but it
+plays. A track already begun from the quick start in another encoding cannot carry
+on from it, so it stops with "Nguồn âm thanh đổi giữa chừng"; the web player asks
+again at once and picks the song up from the video file where the listener was.
+The Rust quick start cannot use cookies, so on a refusing host songs start
+through yt-dlp, in a few seconds instead of under one.
 
 YouTube can end the session behind the cookies: it did within an hour on
 2026-11-29, and yt-dlp wrote the signed-out cookies back to the file. The start
-log then says "not a signed-in session". Export again (above) only if the other
-ways are being refused too.
+log then says "not a signed-in session" and the cookie way stays out until they
+are exported again (above).
 
 ### The owner's password
 
@@ -266,7 +278,11 @@ What to look for, most telling first:
 
 - `audio download failed` and `cdn refused the whole-file address`: songs that
   stopped part-way. A run of them is YouTube changing something; see which way the
-  lookups took (`yt-dlp lookup ... way=`) and whether one was set aside.
+  lookups took (`yt-dlp lookup ... way=`) and whether one was set aside. Each
+  refusal says `issued_apart`: `true` means the address was handed to a different
+  outgoing address of the server than the quick start's, which would explain a
+  refusal (an address serves only the one it was issued to). Compare with
+  `audio carried on from the whole-file address`, one line per join that worked.
 - `yt-dlp was refused` (YouTube's reason) and `innertube refuses this server`.
 - `yt-dlp lookup` lines: `ms` is the lookup itself (about 2–3 s), `queued_ms` the
   wait for a slot; plays (`now=true`) waiting often means `YTDLP_CONCURRENCY` is low.
@@ -294,7 +310,14 @@ stderr for warnings.
   `visionos` and `web_music` both worked without cookies. What gets past it when
   it is on: a signed-in cookie export (`YTDLP_COOKIES_TXT`, above) and PO tokens
   from the provider in the image, with the `web_music`/`web_creator` clients. The
-  server moves between these by itself (the three ways, above). If YouTube changes
+  server moves between these by itself (the three ways, above). From 2026-12-05
+  `web_music` offers only the 360p video file, PO token or not (most likely
+  YouTube's SABR streaming for web clients, which yt-dlp cannot fetch as a file),
+  and the cookies had been signed out, so while `visionos` was bot-checked
+  (minutes at a time on 2026-12-08 and 12-10) only that video file was left. Tried from a home
+  connection on 2026-12-11 with yt-dlp 2026.11.23: `android_vr` and `android` offer
+  the same video file and nothing else, `tv` "needs to be reloaded", the other
+  clients offered nothing without a JavaScript runtime; none is worth a way. If YouTube changes
   the rule again, the log says so ("yt-dlp was refused" with YouTube's reason, and
   "yt-dlp way set aside"). WARP gets past the refusal from a home connection, but
   from Railway Cloudflare answers the tunnel's handshake and then carries no data

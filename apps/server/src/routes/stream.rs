@@ -122,12 +122,7 @@ pub async fn stream(
     };
     let meta = match handle.meta().await {
         Ok(meta) => meta,
-        Err(reason) => {
-            state
-                .stream
-                .remember_failure(&id, quality, container, &reason);
-            return unavailable(reason);
-        }
+        Err(reason) => return unavailable(reason),
     };
     let cached = matches!(handle, Handle::Entry(_));
     let head = method == Method::HEAD;
@@ -232,11 +227,6 @@ pub async fn resolve(
             "ext": extension(&meta.content_type),
         }))
         .into_response(),
-        Err(reason) => {
-            state
-                .stream
-                .remember_failure(&id, quality, container, &reason);
-            failed(reason)
-        }
+        Err(reason) => failed(reason),
     }
 }

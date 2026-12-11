@@ -355,8 +355,9 @@ Features:
 
 ## Next up
 
-1. Audio on the live server: cookies set and the client fixed (log, 2026-11-29);
-   confirm, signed in, that whole songs play to the end.
+1. Audio on the live server: deploy the lookup fixes of 2026-12-11 (log) and export
+   the YouTube cookies again while signed in; then confirm, signed in, that whole
+   songs play to the end, and read `issued_apart` on the CDN's refusals.
 2. Make yt-dlp's time limit a setting and give the quick start more room on slow
    hosts (at 0.1 CPU yt-dlp needs about 60 s against a fixed 25 s), so a free
    0.1-CPU host becomes an option again.
@@ -939,3 +940,43 @@ Newest last. One entry per milestone or owner request.
   174.3 MiB on the first launch (CPU still 0.62 %, the page not at rest) and 135.5 MiB on the
   second. Every high reading so far came on a first launch after a pause: worth finding out
   what is still loading then (open).
+
+- 2026-12-11 — **Songs that stop: the server's audio lookups, from the production logs.** The
+  owner had reports of playback stopping. The live server's log (2026-12-06 to 12-11) shows
+  songs stopping after their quick opening whenever yt-dlp could not give the whole file:
+  `visionos` was bot-checked for minutes at a time (12-08 13:18, 12-10 13:22 and 14:00),
+  `web_music` offered only the 360p video file, and the cookies were signed out (every start
+  said so), so the CDN refused every address the cookie way gave. Four things in the server
+  made that worse; all changed (`apps/server/src/stream`):
+  - One CDN refusal at the join set a way aside for 15 minutes, and once all three were aside
+    a lookup tried only the first, so a bot check on it had nothing to fall back on. Every
+    lookup now tries every way, set-aside ones last; the CDN sets a way aside only at its second
+    refusal in a row, and a served address brings the way back. The join asks up to three
+    fresh addresses (in the logs a fresh one was served every time). Last resort when no way
+    offers the audio alone: the video file, which a track not begun in another encoding plays
+    whole; a begun one stops with "Nguồn âm thanh đổi giữa chừng" and the web player picks it
+    up from the video file where the listener was.
+  - A failed lookup ended its download. One that failed for a reason that may pass is now
+    asked once more after 3 s, well inside the opening's minute.
+  - Each browser retry after a song broke off started a new download and asked YouTube again
+    (about 30 lookups in two minutes on 12-10, which can only prolong a refusal). The audio
+    cache now keeps why a download failed for 20 s, before or after its first bytes, and both
+    audio routes answer with it, except after the two-files case (the next download goes
+    another way). This replaces the routes' own memory of failures before the first bytes.
+  - The cookie way is left out, with a warning at start, while the cookies are not a
+    signed-in session.
+  New log lines: `audio carried on from the whole-file address` for each join that works, and
+  `issued_apart` on each refusal (whether the address went to a different outgoing address of
+  the server than the quick start's; Railway sending from several would explain refusals by
+  chance). Tried locally (yt-dlp 2026.11.23, no JavaScript runtime) which other player
+  clients could be ways: only `android_vr` and `android` answered, with the same video file,
+  so none was added. yt-dlp's "This video is unavailable" now counts as unplayable (it was
+  taken for a refusal and asked again). Verified: checks pass (Rust 256, web 372, Express 5);
+  a fresh local server with its own database and cache, given a signed-out cookies file,
+  warned and left that way out, played two songs it had never fetched to the last byte through
+  the quick start and the join (about 4 s each, both joins logged), and answered a video that
+  does not exist after one lookup (3.2 s), then again in 3 ms without asking YouTube. Not
+  verified: a bot check or a CDN refusal for real (neither can be had from here; both paths are
+  unit-tested). Not deployed. Owner: export the YouTube cookies again while signed in
+  (DEPLOY.md, "YouTube cookies"), then deploy. The player-side half (moving on to the next
+  song when one cannot play, rather than stopping) is not done.

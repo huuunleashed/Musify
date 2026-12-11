@@ -336,9 +336,12 @@ source has been found:
 ```
 
 `disk`: complete. `progressive`: being fetched, playable now. `warming`: this
-request started it; `ext` is `webm` or `m4a`. The last is `503`. A failure is
-remembered for 20 s, so asking why right after a failed stream does not start
-another attempt; after that, asking starts one.
+request started it; `ext` is `webm` or `m4a`. The last is `503`. A failed
+download is remembered for 20 s, before or after its first bytes: asking why, or
+the browser asking for the rest of the file, gets the reason at once and does not
+start another attempt (each one asks YouTube again); after that, asking starts
+one. The exception is "Nguồn âm thanh đổi giữa chừng": the next request fetches the
+track from one address, so it starts at once.
 
 The web player uses it two ways: to have the next track in the queue fetched
 30 s before the current one ends, and after an audio error to get the reason. If the answer is `ok`, the stream broke off

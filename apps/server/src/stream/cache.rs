@@ -32,6 +32,7 @@ use tokio::{
 };
 
 use super::mp4::{SCAN_LIMIT, patch_fragmented_mp4};
+use crate::cache::TtlCache;
 
 pub type ByteStream = Pin<Box<dyn Stream<Item = io::Result<Bytes>> + Send>>;
 
@@ -274,10 +275,18 @@ struct State {
     clock: u64,
 }
 
+/// How long the reason a download failed is kept. A listener's player asks
+/// again at once (the browser on its own, then to learn why), and each fresh
+/// download asked yt-dlp anew: 30 lookups in two minutes on 2026-12-10, which
+/// can only have prolonged YouTube's refusal.
+pub const FAILURE_MEMORY: Duration = Duration::from_secs(20);
+
 pub struct AudioCache {
     dir: PathBuf,
     max_bytes: u64,
     state: Mutex<State>,
+    /// Why recent downloads failed, by key.
+    failures: TtlCache<String, String>,
 }
 
 /// The cache keys are built from validated ids; this guards the file names anyway.
@@ -350,6 +359,7 @@ impl AudioCache {
             dir,
             max_bytes,
             state: Mutex::new(state),
+            failures: TtlCache::new(FAILURE_MEMORY, 512),
         });
         cache.evict(None);
         Ok(cache)
@@ -463,11 +473,18 @@ impl AudioCache {
     }
 
     fn abandon(&self, ingest: &Ingest, reason: String) {
+        // Kept before anyone is told, so whoever asks again on hearing it finds it.
+        self.failures.insert(ingest.key.clone(), reason.clone());
         self.state().ingests.remove(&ingest.key);
         let _ = std::fs::remove_file(&ingest.path);
         ingest
             .progress
             .send_modify(|progress| progress.state = IngestState::Failed(reason));
+    }
+
+    /// Why this track's download failed, if it did in the last `FAILURE_MEMORY`.
+    pub fn failure(&self, key: &str) -> Option<String> {
+        self.failures.get(&key.to_owned())
     }
 
     /// Deletes the least recently used tracks until the cache fits, sparing `keep`.
@@ -828,15 +845,15 @@ mod tests {
                 })
             })
         });
+        assert_eq!(cache.failure("best_eeeeeeeeeee"), None);
         assert_eq!(handle.meta().await.unwrap_err(), "Bài này không phát được.");
+        // The reason is kept by the time anyone hears of the failure.
+        assert_eq!(
+            cache.failure("best_eeeeeeeeeee").as_deref(),
+            Some("Bài này không phát được.")
+        );
         assert!(collect(handle.read(0, None)).await.is_err());
-        // Nothing is left behind, and the next request may try again.
-        for _ in 0..100 {
-            if cache.peek("best_eeeeeeeeeee").is_none() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        // Nothing is left behind; whether to try again is the caller's to decide.
         assert!(cache.peek("best_eeeeeeeeeee").is_none());
         assert!(!dir.join("best_eeeeeeeeeee.bin").exists());
         clear(&dir);
