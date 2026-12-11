@@ -237,9 +237,9 @@ pages are ported; where they still differ:
   shelf as it was.
 - **The mix page** has no "Lưu vào thư viện" (see below); "Phát" and "Trộn bài" switch the
   player's shuffle off and on as the web's do.
-- **The track menu** holds the library's entries only (favourite, add to a playlist, leave
-  this playlist); its queue, download, room and "Đến nghệ sĩ" entries are not ported, so
-  `State::open_artist_named` and the `/artist/name` lookup wait for the last one.
+- **The track menu** holds the library's entries (favourite, add to a playlist, leave this
+  playlist) and "Đến nghệ sĩ" (the web's `leadArtist`, `catalog::lead_artist`); its queue,
+  download and room entries are not ported.
 - **"Lưu vào thư viện"** on playlist and album pages is not built yet.
 - **"Trộn bài"** plays a shuffled copy of the list: the player has no shuffle mode to switch on
   as the web's collection page does.
@@ -1083,4 +1083,6 @@ Newest last. One entry per milestone or owner request.
   The web's toasts are in at the matching actions: the track menu's favourite, "Thêm vào
   playlist", a new playlist with the track and "Xóa khỏi playlist này"; deleting a playlist
   and clearing the history; and the sleep timer started, turned off and stopping playback.
-  167 desktop tests (two new); a menu favourite rendered mid-entrance and settled.
+  167 desktop tests (two new); a menu favourite rendered mid-entrance and settled. The track
+  menu gained "Đến nghệ sĩ" (lead artist as the web reads a credit; it closes the sheet and
+  opens the artist by name): one more test, and Wham!'s page opened from a library row.

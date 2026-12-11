@@ -827,6 +827,35 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
 // ---------------------------------------------------------------- what pages call
 
+/// The lead artist of a credit line such as "MIN, Trúc Nhân" or "A ft. B" (`leadArtist` in
+/// `TrackMenu.tsx`): what comes before the first `,`, `&`, `ft`, `feat` or a lone `x`, read as
+/// the web's regex reads them (`\bft\.?`, `\bfeat\.?`, `\bx\b`, ASCII word boundaries, any
+/// case).
+pub fn lead_artist(credit: &str) -> String {
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    let chars: Vec<(usize, char)> = credit.char_indices().collect();
+    let mut cut = credit.len();
+    for (k, &(at, c)) in chars.iter().enumerate() {
+        let before = k.checked_sub(1).map(|p| chars[p].1);
+        let after = |n: usize| chars.get(k + n).map(|&(_, c)| c);
+        let starts = |w: &str| {
+            w.chars()
+                .enumerate()
+                .all(|(n, wc)| after(n).is_some_and(|c| c.eq_ignore_ascii_case(&wc)))
+        };
+        let boundary = !word(before) && word(Some(c));
+        let splits = c == ','
+            || c == '&'
+            || (boundary && (starts("ft") || starts("feat")))
+            || (boundary && c.eq_ignore_ascii_case(&'x') && !word(after(1)));
+        if splits {
+            cut = at;
+            break;
+        }
+    }
+    credit[..cut].trim().to_owned()
+}
+
 impl State {
     pub fn open_artist(&mut self, id: impl Into<String>) {
         self.visit(Route::Artist(id.into()));
@@ -1029,6 +1058,21 @@ fn seed() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_lead_artist_is_the_first_name_in_the_credit() {
+        assert_eq!(lead_artist("MIN, Trúc Nhân"), "MIN");
+        assert_eq!(lead_artist("Osad & Hà An Huy"), "Osad");
+        assert_eq!(lead_artist("Sơn Tùng M-TP ft. Snoop Dogg"), "Sơn Tùng M-TP");
+        assert_eq!(lead_artist("A feat B"), "A");
+        assert_eq!(lead_artist("Đen x Chi Pu"), "Đen");
+        assert_eq!(lead_artist("Wham!"), "Wham!");
+        // `x` and `ft` only on their own, as the web's word boundaries have them.
+        assert_eq!(lead_artist("Xuân Mai"), "Xuân Mai");
+        assert_eq!(lead_artist("Lexx"), "Lexx");
+        assert_eq!(lead_artist("Soft Cell"), "Soft Cell");
+        assert_eq!(lead_artist(", nobody"), "");
+    }
 
     fn track(id: &str, duration: f64) -> Track {
         Track {

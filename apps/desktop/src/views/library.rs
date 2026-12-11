@@ -57,6 +57,7 @@ enum Glyph {
     Back,
     Heart,
     HeartOff,
+    UserRound,
 }
 
 fn glyph(which: Glyph, size: f32, color: Color) -> El {
@@ -79,6 +80,7 @@ fn glyph(which: Glyph, size: f32, color: Color) -> El {
         Glyph::SortDown => "M3 16l4 4 4-4M7 20V4M11 4h4M11 8h7M11 12h10",
         Glyph::Chevron => "M6 9l6 6 6-6",
         Glyph::ListPlus => "M11 12H3M16 6H3M16 18H3M18 9v6M21 12h-6",
+        Glyph::UserRound => "M12 13a5 5 0 1 0 0-10a5 5 0 1 0 0 10M20 21a8 8 0 0 0-16 0",
         Glyph::Back => "M12 19l-7-7 7-7M19 12H5",
         Glyph::Heart => {
             "M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"
@@ -1391,6 +1393,19 @@ pub fn track_menu(s: &State) -> Option<El> {
                     }
                 }),
             );
+        let artist = crate::catalog::lead_artist(&track.artist);
+        if !artist.is_empty() {
+            let label = format!("Đến nghệ sĩ {artist}");
+            items = items.child(
+                menu_item(t, "track-menu-artist", Glyph::UserRound, &label, false).on_press(
+                    move |s: &mut State| {
+                        s.library.menu = None;
+                        crate::now_playing::close(s);
+                        s.open_artist_named(artist.clone());
+                    },
+                ),
+            );
+        }
         if let Some(pid) = m.playlist.clone() {
             let id = track.id.clone();
             items = items.child(
