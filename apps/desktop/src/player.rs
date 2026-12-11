@@ -6,6 +6,7 @@
 use rune::Waker;
 
 use crate::api::{Api, Track};
+use crate::audio::spectrum::{Reading, Spectrum};
 use crate::audio::{Engine, Failure, Input, Mix};
 use crate::downloads::Local;
 use crate::equalizer::Equalizer;
@@ -77,6 +78,8 @@ pub struct Playback {
     link: shared::Link,
     /// The generation whose first audible moment has been seen.
     started: u64,
+    /// The levels of what is being heard, for the visuals that follow the music.
+    spectrum: Spectrum,
     ahead_for: Option<String>,
     /// While the listener drags the position, what the bar shows.
     pub scrub: Option<f64>,
@@ -105,6 +108,7 @@ impl Default for Playback {
             waker: None,
             link: shared::Link::default(),
             started: 0,
+            spectrum: Spectrum::default(),
             ahead_for: None,
             scrub: None,
             last_seen: (0.0, false, 0),
@@ -459,6 +463,14 @@ impl Playback {
         }
         let Some(e) = &self.engine else { return 0.0 };
         e.time().clamp(0.0, self.duration().max(0.0))
+    }
+
+    /// The levels of what the speakers are playing at `now` (seconds on the frame clock), as the
+    /// web's analyser gives them: bytes, 0 to 255, each `bin_hz` wide. Silence while paused,
+    /// loading or ended. One reading a frame however many visuals ask.
+    pub fn spectrum(&mut self, now: f64) -> Reading<'_> {
+        let engine = self.engine.as_ref();
+        self.spectrum.read(now, |into| engine?.heard(into))
     }
 
     /// The track's length: the file's own index, else the catalogue's.

@@ -86,6 +86,7 @@ pub(super) fn menu(s: &State, window: (f32, f32)) -> Option<El> {
                 // then "Quản trị" for admins.
                 .children(super::notices::menu_link(s))
                 .children(super::admin::menu_link(s))
+                .child(relax_row(t))
                 .child(transparency)
                 .child(clarity)
                 .child(lens)
@@ -108,6 +109,48 @@ pub(super) fn menu(s: &State, window: (f32, f32)) -> Option<El> {
             .justify_center()
             .child(panel),
     )
+}
+
+/// "Chế độ thư giãn": the screen of widgets, which opens as a circle from this row. The key that
+/// does the same is shown at its end.
+fn relax_row(t: &Theme) -> El {
+    row()
+        .key("settings-menu-relax")
+        .role("button")
+        .label("Chế độ thư giãn")
+        .focusable(true)
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .w_full()
+        .min_h(44.0)
+        .px(12.0)
+        .gap(12.0)
+        .center_y()
+        .radius(16.0)
+        .fill(t.hover)
+        .hover_fill(t.press)
+        .on_press(|s: &mut State| {
+            s.appearance.menu = false;
+            let origin = s.relax.origin();
+            crate::relax::enter(s, origin);
+        })
+        .child(symbol(Sym::Sofa, 16.0, t.text2))
+        .child(
+            text("Chế độ thư giãn")
+                .font(sm_medium())
+                .color(t.text)
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        // `kbd`: `rounded-md bg-wash px-1.5 text-xs text-ink-3`.
+        .child(
+            el().px(6.0)
+                .radius(6.0)
+                .fill(t.hover)
+                .a11y_hidden()
+                .child(text("T").font(xs()).color(t.text3)),
+        )
 }
 
 /// `flex min-h-11 items-center gap-3 rounded-2xl bg-wash px-3 text-sm font-medium`.

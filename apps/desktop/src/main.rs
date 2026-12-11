@@ -27,6 +27,7 @@ mod notices;
 mod now_playing;
 mod os;
 mod player;
+mod relax;
 mod rooms;
 mod session;
 mod settings;

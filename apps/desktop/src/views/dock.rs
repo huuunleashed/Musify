@@ -125,7 +125,9 @@ pub fn dock(s: &State, window_w: f32) -> El {
                 .child(
                     control("dock-next", "Bài tiếp theo", Icon::Next, false, t)
                         .on_press(|s: &mut State| s.next()),
-                ),
+                )
+                // The way into relax mode (`title="Chế độ thư giãn (T)"`).
+                .child(relax_button(t)),
         )
         .child(progress(s, t));
     el().key("dock-wrap")
@@ -158,6 +160,32 @@ fn control(key: &'static str, label: &'static str, which: Icon, primary: bool, t
             which,
             20.0,
             if primary { t.on_accent } else { t.text },
+        ))
+}
+
+/// The way into relax mode, quiet beside the transport (`text-ink-2`).
+fn relax_button(t: &Theme) -> El {
+    el().key("dock-relax")
+        .role("button")
+        .label("Chế độ thư giãn")
+        .help("Chế độ thư giãn (T)")
+        .focusable(true)
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .size(40.0, 40.0)
+        .radius(20.0)
+        .center()
+        .hover_fill(t.press)
+        .press_scale(0.9)
+        .press_motion(motion::snappy(), motion::snappy())
+        .on_press(|s: &mut State| {
+            let origin = s.relax.origin();
+            crate::relax::enter(s, origin);
+        })
+        .child(super::controls::symbol(
+            super::controls::Sym::Sofa,
+            20.0,
+            t.text2,
         ))
 }
 

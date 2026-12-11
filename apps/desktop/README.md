@@ -59,10 +59,12 @@ share it, and signing out (or in as someone else) in one signs the other out too
 | `src/app.rs` | `State` (one per window, Rune's model), `poll` (takes what workers finished, moves playback on), the actions views call. |
 | `src/api.rs` | The server's HTTP API (`docs/api-contract.md`), blocking, on workers. Shapes as serde types. |
 | `src/stream.rs` | Audio over HTTP `Range`, with the session as a Bearer header. |
-| `src/audio/` | Playback's audio path: the M4A's fragments (`mp4.rs`), AAC decoding (`aac.rs`), the decoded music waiting for the device (`ring.rs`), the equalizer's filters and the volume (`filter.rs`), and the track playing through Rune's `AudioOutput` (`engine.rs`). See "Playback" below. |
+| `src/audio/` | Playback's audio path: the M4A's fragments (`mp4.rs`), AAC decoding (`aac.rs`), the decoded music waiting for the device (`ring.rs`), the equalizer's filters and the volume (`filter.rs`), the track playing through Rune's `AudioOutput` (`engine.rs`), a wait-free tap on what the device is about to play (`tap.rs`) and the spectrum analyser that reads it (`spectrum.rs`). See "Playback" and "The analyser" below. |
 | `src/player.rs` | The queue, the current track's engine, moving through the queue, fetching ahead; the web's queue edits, shuffle, repeat and volume curve. |
 | `src/equalizer.rs` | The equalizer as numbers (bands, presets, RBJ coefficients, the response curve, the preamp that keeps it from clipping) and its settings, kept in `%APPDATA%\Musify\equalizer.json`. |
-| `src/now_playing.rs` | The Now Playing sheet's state: open, panel, the lit lyric, a queue drag, the sleep timer, the backdrop painter. |
+| `src/now_playing.rs` | The Now Playing sheet's state: open, panel, the lit lyric, a queue drag, the sleep timer, the backdrop painter (its four styles, "Theo nhịp" reading the analyser). Relax mode's backdrop is a second painter of the same kind. |
+| `src/relax.rs`, `src/relax/` | Relax mode, "Chế độ thư giãn": the state (on, the circle that opens it, arranging, the menus, a drag, idle, each widget's own state) and what keeps it alive from `app::poll` (`relax.rs`); then the pure parts, each with the web's tests: the grid, widgets and presets (`layout.rs`), where cells are in the window and what a drag means (`geometry.rs`), the layout per window shape kept in `%APPDATA%\Musify\relax.json` (`store.rs`), the time in a zone and in words (`clock.rs`, `clock_words.rs`), the lunar calendar (`lunar.rs`), the month grid (`calendar.rs`), the breathing guide and focus timer (`rhythm.rs`), today's tally (`today.rs`), the wave's maths (`wave.rs`), its CPU painter (`paint.rs`) and one widget's drawing and pacing (`wave_widget.rs`), the focus timer's chime (`chime.rs`). |
+| `src/views/relax/` | The screen: the scene, backdrop, grid, widget frames and arranging controls (`mod.rs`), the toolbar in the titlebar band (`toolbar.rs`), the add, preset and option menus (`menus.rs`), the widgets of time (`time.rs`) and of music (`music.rs`), and the Lucide icons they use (`icons.rs`, generated from `lucide-react`'s data). |
 | `src/lyrics.rs` | Lyrics per track from `/lyrics`, the LRC parser, the line being sung. |
 | `src/sleep.rs` | The sleep timer and its arithmetic (wheel, labels, clock). |
 | `src/art.rs` | Artwork: fetched on workers, decoded at the size it is drawn. |
@@ -182,6 +184,24 @@ added to the exe, but a COM byte stream to write and MF's own reading of these f
 for start-up and seeking), and symphonia's own MP4 reader (it scans every box of a seekable
 file before the first frame, which over HTTP means the whole file, and does not use the `sidx`
 to seek).
+
+### The analyser
+
+`src/audio/spectrum.rs` gives the visuals what the web's `AnalyserNode` gives them (`audioGraph.ts`: `fftSize` 2048, `smoothingTimeConstant` 0.82, the default -100 to -30 dB): 1024 bytes, 0 to 255, each the level of a band `rate / 2048` Hz wide, so `features/relax/wave.ts`'s `bandLevel` and the player backdrop's pulse are ported with their maths unchanged. It follows the Web Audio spec's recipe (Blackman window, α = 0.16, magnitude over N, smoothed in the linear domain, `20·log10`, `floor(255 / 70 · (dB + 100))`).
+
+- **Where it listens.** `Feed::render` (the device's render callback) writes what it hands out, after the equalizer, the volume and the fades, mixed to one channel, into `audio::tap::Tap`: 16384 atomic words and one atomic counter. The callback never locks or allocates for it, and nothing in the callback waits for anyone. The tap is numbered by the output's own frame index (`AudioRenderInfo::frame_index`), the count `AudioPosition::heard_frames` uses, so reading "the 2048 frames before what was heard" reads what the speakers play now, the device's 50 ms buffer left out, and a pause's rollback writes the same frames in the same places.
+- **Where it computes.** On the window's thread, when a visual asks (`Playback::spectrum(now)`, one reading a frame however many ask, like the web's analyser within a render quantum): a 2048-point transform is some 40 µs, and while no visual is up nothing is computed. The web smooths once per read at 60 a second; reads here are 30 or fewer a second, so the smoothing is scaled to the time between reads (`0.82^(seconds × 60)`), and the time constant is the same at any rate. Paused, loading or ended it reads silence and the levels fall away as the web's do, to exactly zero within about a second and a half.
+- **The FFT** is a hand-written radix-2 (a table and a forty-line loop, checked against a direct transform in the tests) rather than `rustfft`/`realfft`: the size is fixed, the whole cost is tens of microseconds, the exe and `Cargo.lock` grow by nothing, and `Cargo.toml` stays untouched for the other branches.
+- **Checking it.** Debug builds print `musify: spectrum at … s: bass …, voice …, highs …, loudest bin …` once a second while a wave widget is on the screen: headless runs play on Rune's silent output, whose render callback still runs, so the numbers move with the real music and fall to zero a second after a pause.
+
+### Relax mode
+
+`apps/web/src/features/relax` and `design/relax.ts`, ported. The page is not drawn while it is on (the web hides it with CSS; here `State` keeps everything, and the page's own scroll offset is kept by its viewport and given back). It opens and closes as the web's circular reveal: while it runs, both scenes are drawn (`views::view`), the upper one with a round hole growing in it (`El::cutout_circle`, which draws that subtree in an isolated layer, so its glass sees the layer's own aurora).
+
+- **What repaints, and how often.** The clocks' seconds once a second (once a minute when no widget shows seconds); the backdrop's picture 6 times a second while it drifts and 30 while it follows the music; a wave widget's 30 a second while it moves (the orb's 15, at one pixel to a point; 8 with motion reduced), and none once it has settled to its still line; the breathing guide when its count turns over (its circle is a `Sequence`, with no view to rebuild); a thin clock's colon and the vinyl are sequences at 6 and 15 frames a second. A wave is a CPU picture (`paint.rs`, additive blending, gradients along a stroke: things Rune's vector shapes do not do) shown as `Pixels`, so painting it rebuilds nothing. While the window is not the one in front the backdrop, the waves and the pulse hold where they are; the clocks go on, and so does the app's own aurora behind the screen, which holds while the screen's backdrop covers it (`Relax::covers_field`).
+- **One grid for the pictures.** Every frame redraws all the glass (about 7 ms of the process's CPU with a screen of widgets, whatever little changed), and Rune polls the window 30 to 150 times a second, far more often than it draws. So a picture is made once per cell of a clock (`wave_widget::due`, `Backdrop::cells`: a new cell has begun since the last picture), the cells of the slow ones begin on the lines of the fast ones' (1/30 s), and the frame is asked for just after a line (`relax::next_cell`): the backdrop's sixth of a second is made in a poll that makes a wave's picture too, and costs no frame of its own. Asking "a tick after the last picture" instead gave 40 frames a second for a 30-a-second wave.
+- **Marks.** 430–439: the toolbar, the menus, and the widgets' glass (eight marks shared by up to sixteen widgets: `glass.rs` does not look at marks, they are Rune's names for slots).
+- **Not synced.** The layout and the backdrop choice are per computer (`relax.json`), as on the web.
 
 ### Downloads
 
@@ -348,6 +368,18 @@ Script, subset to Latin and Vietnamese like the others) and 0.74 MB of wallpaper
 pictures and their small versions, as WebP); the rest is code (the settings, the schemes'
 tokens, the page and its controls, the JPEG encoder for the listener's own picture). Memory
 at rest was not measured again.
+
+Relax mode and the analyser (2026-12-11), the release exe (`cargo build --release`) in a real 1280×820 window on the 2560×1440 display at 100 %, signed in to the local server, volume low, 15 s samples of the process's CPU (percent of one core, all threads) after a 30 to 50 s settle, by a script that clicks through the window's UI Automation tree (every element's key is its `AutomationId`: `settings-button`, `rx-*`); another window maximised over it for "behind":
+
+| State | CPU (desk layout) | CPU (all the wave styles at once) |
+| --- | --- | --- |
+| relax mode, nothing playing, in front | 4.2–4.7 % | 4.0 % |
+| the same behind another window | 0.1 % | 0.0 % |
+| a track playing, in front, pointer still | 15.7–19.9 % | 40.6 % |
+| the same behind another window | 4.8–5.6 % (the playback itself) | 2.9 % |
+| paused, in front | 4.2 % | 3.7 % |
+
+Before the pictures were put on a grid and the covered aurora held, the same layout read 11.9 % (nothing playing), 23.3 % (playing) and 11.9 % (paused), and 13.3 / 29.5 % under `frame-profile`. A frame costs about 3 to 4 ms of the window's thread (most of it encoding the glass) and some 4 ms more in other threads (the GPU driver's), so the playing figure is the 30 pictures a second; the layout with every style at once is five moving widgets and nine pieces of glass. Painting a picture takes (610×150 point widget, release, 1 pixel to a point) 0.4 ms for the wave and silk, 0.6 for the mirror, 1.0 for the bars and 2.5 for the orb, which is why the orb is drawn at half the rate; at 2 pixels to a point the others cost 4 times that. The same exe without `src/relax*`, `src/audio/spectrum.rs` and `tap.rs` is 44,291,584 B; with them 45,509,632 B (+1.2 MB, no new dependency, no new file embedded: the lunar tables and the icons' outlines are code).
 
 ## Bumping Rune
 

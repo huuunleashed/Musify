@@ -252,9 +252,10 @@ made of elements, a poll that keeps running):
 - Polling that outlives pages (`notices::poll`): one timer per feed (`due`), asked only while the
   window is in front and at once when it comes back, an answer tagged with the account it was
   asked for, a failed poll saying nothing.
-- Glass marks: the home page's mood tiles take `GENRE_TILE + i` (100–111), so what shows over
-  every page (the bell's list, the notice dialog) uses 120 and 121; a page's own are only seen on
-  that page (Conclude's are 100–102).
+- Glass marks: the mood and genre tiles take `GENRE_TILE` plus 0, 100 and 200 (100–399), so
+  every feature takes its own block of ten above them (Conclude 400–409, notices 410–419,
+  Listen Together 420–429, relax mode 430–439; the list is on `glass::mark`). Two features
+  that shared numbers would trade their glass.
 
 Learnt on Listen Together (a socket that outlives pages, a second person in the room, a player
 that something else steers):
@@ -278,9 +279,8 @@ that something else steers):
 - Text that wraps inside a `row()` needs `.shrink().min_w(0.0)`, or it runs past the row's edge
   (a chat line with a long title was cut off on both sides). Rune has no text alignment: a centred
   line is a `justify_center` row around the text.
-- A second member for a headless run: `apps/server/scripts/room-peer.mjs` reads the owner's
-  password from `backend/.env`, which the Rust server no longer uses (it is `apps/server/.env`), so
-  a run from a worktree needs a copy that reads that one. Start it, wait a moment (its control
+- A second member for a headless run: `apps/server/scripts/room-peer.mjs` (it reads the owner's
+  password from `apps/server/.env`). Start it, wait a moment (its control
   port is not listening the instant it says "peer ready"), and `/quit` it at the end: it deletes
   its account. Its start counts two sign-ins (the owner's and its own) against the server's 15 per
   15 minutes, on top of the client's: plan the runs.
@@ -294,3 +294,57 @@ that something else steers):
   chart's first row is the leader's hero, `charts-play-lead`; the rows start at `charts-1-<id>`).
 - Debug builds print `musify: room …` lines (see README, "Listen Together"): a follower's every
   step with where the room and this player were is the evidence for sync.
+
+Learnt on relax mode and the analyser:
+
+- A second whole screen is a `Scene` (`relax.rs`), not a page: `views::view` draws the page, the
+  screen, or both while a reveal runs. The round reveal is the upper scene wrapped in
+  `El::cutout_circle` (it draws that subtree in an isolated layer with a hole in it), so each
+  scene must carry its own backdrop: glass in an isolated layer sees only that layer.
+  Pin both scenes over the window: `el()` is a row, so unpinned they sit side by side, and the
+  one that stays slides across as the other comes or goes. A scene that mounts again under the
+  circle (the page, on the way out) mounts whole (`glass::host_whole`), or it fades in from
+  black.
+- The rule on glass in a fading group ("Settings, colour and the look") holds here too: the
+  screen's root is `glass::host`, its backdrop and grid land whole (`instant_entrances`), and a
+  glass surface that must move in carries its own entrance
+  (`.transition(Transition::offset(..).fade_last(0.01))`).
+- What repaints is a decision. `Pixels::set` repaints without rebuilding the view, and
+  `Tx::wake_after` asks for the next picture: a painter that moves slowly (a drifting
+  backdrop) should be asked a few times a second, not every frame, and stop while the window is
+  not the one in front (`s.window_active`). Count the work per second per widget before adding a
+  `Sequence`; a `Sequence` runs for as long as the element is on the screen.
+- The window is polled far more often than it draws (30 to 150 polls a second here), so "paint when a
+  tick has passed since the last picture" paints at whatever poll comes next, and two painters
+  with different ticks each add frames. Paint once per cell of a shared clock instead (a new cell
+  began since the last picture), with the cells of the slow painter beginning on lines of the
+  fast one's, and ask for the frame just after a line (`relax::next_cell`). Count frames from
+  the `frame-profile` log (`wakers`, `asked`, `dt` between frames) before and after: a frame
+  that glass is drawn in costs 7 ms of the process whatever changed in it. A page that is hidden
+  behind another screen must stop its own animations (the app's aurora does while relax mode's
+  backdrop covers it).
+- Pictures that do things Rune's shapes do not (a stroke with a gradient along it, additive
+  blending) are drawn on the CPU into a buffer and shown as `Pixels`; size the buffer to the
+  widget, not the window.
+- Sound-driven visuals read the analyser (`Playback::spectrum(now)`, see "The analyser" in the
+  README) once per frame and ask for a frame only while music plays: paused or silent, the levels
+  fall to zero and the visual stops asking.
+- Keys that must work "anywhere nothing takes them" (`T`, `Esc`) go through `views::on_key`, which
+  runs only when no text field has focus, so a script that types a `t` before anything is
+  focused opens relax mode: focus a field first, or sign in with the relax screen's own
+  "Phát Yêu thích".
+- An idle screen hides its toolbar and pointer: a scripted run must `move` the pointer before it
+  taps a toolbar key.
+- Real-window checks without a mouse: the window's elements are in the UI Automation tree with
+  their key as `AutomationId` (`rx-arrange`, `settings-button`, ...). A script finds one, takes
+  the centre of its `BoundingRectangle` and clicks there (`SetCursorPos` + `mouse_event`), after
+  making sure the window is in front: not every element offers the Invoke pattern, and the
+  tree is slow to appear on a fresh window, so look again for a few seconds. To leave the
+  owner's cursor alone, post `WM_MOUSEMOVE`, `WM_LBUTTONDOWN` and `WM_LBUTTONUP` to the window
+  instead, and grab frames with `PrintWindow(hwnd, hdc, 2)`. Posted key presses do not reach
+  the app's keys. An idle relax screen takes the first click to wake its toolbar. To measure a window
+  "behind another", open a maximised form from another process and kill it by its id.
+- `musify.exe` built with Rune's `frame-profile` feature (add it to the `rune` line of
+  `Cargo.toml` for a measuring build, in its own `CARGO_TARGET_DIR`, and do not commit it) writes
+  each frame's stages and the places that asked for it to the file named by `RUNE_FRAME_LOG`, and
+  switches on `--window-script` for a real window.

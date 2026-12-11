@@ -212,7 +212,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     let shown = s.appearance.backdrop.shown().is_some();
     // The lights breathe while someone can see them: they hold while the window is in the
-    // background or the sheet, opaque, covers them, and rest while motion is reduced.
+    // background or the sheet, opaque, or relax mode's own backdrop covers them, and rest while
+    // motion is reduced.
     let motion = s.settings.motion.app_backdrop(s.appearance.reduced);
     let breath = if s.settings.theme.aurora == AuroraLevel::Off
         || motion == BackdropMotion::Still
@@ -221,6 +222,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         Breath::Rest
     } else if s.settings.theme.aurora == AuroraLevel::Subtle
         || s.now_playing.open
+        || s.relax.covers_field()
         || !s.window_active
     {
         Breath::Hold

@@ -257,6 +257,12 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         np.backdrop.cover = cover;
     }
     let look = Look::of(&s.settings.motion, s.appearance.reduced, s.theme.tone);
+    if look.kind == Kind::Pulse {
+        // "Theo nhịp": the blobs swell with what is playing, and settle when it stops.
+        let reading = s.playback.is_playing().then(|| s.playback.spectrum(now));
+        let heard = reading.as_ref().map(|r| (r.bytes, r.bin_hz));
+        np.backdrop.listen(now, heard, look.strength);
+    }
     if np.backdrop.step(now, s.theme.bg, look) {
         tx.wake_after(BACKDROP_TICK);
     }
@@ -282,8 +288,7 @@ pub struct Look {
     pub light: bool,
 }
 
-/// The styles this client draws. "Theo nhịp" needs the music's spectrum, which the client does
-/// not analyse; a choice synced from the web that asks for it is drawn as "Hào quang".
+/// The styles this client draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// The colours of the cover, not moving.
@@ -292,6 +297,8 @@ pub enum Kind {
     Aurora,
     /// A slow swirl of the four colours under blobs that only drift.
     Flow,
+    /// Blobs that drift and swell with the music's bass and voice ("Theo nhịp").
+    Pulse,
 }
 
 impl Default for Look {
@@ -312,7 +319,8 @@ impl Look {
             kind: match motion.player_backdrop(reduced) {
                 PlayerBackdrop::Still => Kind::Still,
                 PlayerBackdrop::Flow => Kind::Flow,
-                PlayerBackdrop::Aurora | PlayerBackdrop::Pulse => Kind::Aurora,
+                PlayerBackdrop::Aurora => Kind::Aurora,
+                PlayerBackdrop::Pulse => Kind::Pulse,
             },
             speed: motion.speed,
             strength: motion.strength,
@@ -340,6 +348,62 @@ pub struct Backdrop {
     clock: f64,
     last: Option<f64>,
     painted_size: (f32, f32),
+    /// Seconds between pictures while the lights move.
+    pub tick: f64,
+    /// Paint once per `tick`-long cell of the clock (a new cell begins), rather than once a
+    /// `tick` after the last picture: a screen that draws several pictures puts them in the same
+    /// frames this way.
+    pub cells: bool,
+    /// What the music is doing to the blobs ("Theo nhịp").
+    pulse: Pulse,
+}
+
+/// How hard the bass and the voice are playing, eased, and the scale each blob stands at
+/// (`usePulse` in `PlayerBackdrop.tsx`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Pulse {
+    bass: f32,
+    mid: f32,
+    at: Option<f64>,
+    scales: [f32; 5],
+}
+
+impl Default for Pulse {
+    fn default() -> Self {
+        Self {
+            bass: 0.0,
+            mid: 0.0,
+            at: None,
+            scales: [REST_SCALE; 5],
+        }
+    }
+}
+
+/// A blob's size with nothing playing: the web's `0.9 + energy × …` at energy 0.
+const REST_SCALE: f32 = 0.9;
+
+/// The bass and the middle of the spectrum, 0 to 1: the average level up to 160 Hz and from
+/// there to 2 kHz, skipping the first bin (the web's `average(1, bassEnd)` and
+/// `average(bassEnd, midEnd)`).
+pub fn pulse_levels(bytes: &[u8], bin_hz: f32) -> (f32, f32) {
+    let bass_end = ((160.0 / bin_hz).round() as usize).max(2);
+    let mid_end = ((2000.0 / bin_hz).round() as usize).max(bass_end + 2);
+    let average = |from: usize, to: usize| {
+        let to = to.min(bytes.len());
+        if to <= from {
+            return 0.0;
+        }
+        let sum: f32 = bytes[from..to].iter().map(|b| f32::from(*b)).sum();
+        sum / ((to - from) as f32 * 255.0)
+    };
+    (average(1, bass_end), average(bass_end, mid_end))
+}
+
+/// Toward `next`: `rise` is how much of the old level stays when it goes up, `fall` when it
+/// goes down, each per read at 60 a second; `reads` is how many such reads have gone by.
+fn follow(prev: f32, next: f32, (rise, fall): (f32, f32), reads: f32) -> f32 {
+    let keep = if next > prev { rise } else { fall }.powf(reads);
+    next * (1.0 - keep) + prev * keep
 }
 
 impl Default for Backdrop {
@@ -358,12 +422,46 @@ impl Default for Backdrop {
             clock: 0.0,
             last: None,
             painted_size: (0.0, 0.0),
+            tick: BACKDROP_TICK.as_secs_f64(),
+            cells: false,
+            pulse: Pulse::default(),
         }
     }
 }
 
 impl Backdrop {
-    fn set(&mut self, colors: [Color; 4], now: f64) {
+    /// Reads the music: `heard` is the spectrum and a bin's width, or `None` while nothing
+    /// plays. Quick to rise and slower to fall, as a meter is, and each blob's size follows with
+    /// the 180 ms ease the web gives its `scale`.
+    pub(crate) fn listen(&mut self, now: f64, heard: Option<(&[u8], f32)>, strength: f32) {
+        let dt = self.pulse.at.map_or(0.0, |at| (now - at).clamp(0.0, 0.25)) as f32;
+        self.pulse.at = Some(now);
+        let (bass, mid) = heard.map_or((0.0, 0.0), |(bytes, hz)| pulse_levels(bytes, hz));
+        let reads = dt * 60.0;
+        self.pulse.bass = follow(self.pulse.bass, bass, (0.4, 0.9), reads);
+        self.pulse.mid = follow(self.pulse.mid, mid, (0.5, 0.92), reads);
+        let ease = 1.0 - (-dt / 0.07).exp();
+        for (i, scale) in self.pulse.scales.iter_mut().enumerate() {
+            let energy = if i % 2 == 0 {
+                self.pulse.bass
+            } else {
+                self.pulse.mid
+            };
+            let target = REST_SCALE + energy * (0.55 + strength * 0.45);
+            *scale += (target - *scale) * ease;
+        }
+    }
+
+    /// Whether the music still moves the blobs.
+    #[cfg(test)]
+    fn pulsing(&self) -> bool {
+        self.pulse
+            .scales
+            .iter()
+            .any(|s| (s - REST_SCALE).abs() > 0.004)
+    }
+
+    pub(crate) fn set(&mut self, colors: [Color; 4], now: f64) {
         if colors == self.to {
             return;
         }
@@ -373,14 +471,16 @@ impl Backdrop {
     }
 
     /// The sheet went down: the lights stop where they are.
-    fn pause(&mut self) {
+    pub(crate) fn pause(&mut self) {
         self.last = None;
+        self.pulse.at = None;
     }
 
     /// Repaints for `now`, at most every `BACKDROP_TICK`: each new picture wakes a frame. Returns
     /// whether it needs stepping again: the lights move, or a fade is running. A still backdrop
     /// is painted when something changes and not otherwise.
-    fn step(&mut self, now: f64, canvas: Color, look: Look) -> bool {
+    pub(crate) fn step(&mut self, now: f64, canvas: Color, look: Look) -> bool {
+        // The music moves the blobs even while the lights are held still.
         let moving = look.kind != Kind::Still;
         let dt = self.last.map_or(0.0, |at| (now - at).clamp(0.0, 0.25));
         self.last = Some(now);
@@ -389,7 +489,11 @@ impl Backdrop {
         }
         let restyled = look != self.look || self.size != self.painted_size;
         let animating = moving || self.started.is_some();
-        let due = now - self.painted >= BACKDROP_TICK.as_secs_f64() * 0.9;
+        let due = if self.cells {
+            (now / self.tick).floor() > (self.painted / self.tick).floor()
+        } else {
+            now - self.painted >= self.tick * 0.9
+        };
         if !restyled && self.pixels.size() != (0, 0) && (!due || !animating) {
             return animating;
         }
@@ -408,7 +512,14 @@ impl Backdrop {
                 }
             }
         }
-        let (w, h, rgba) = paint(canvas, &self.shown, self.clock, self.size, &look);
+        let (w, h, rgba) = paint(
+            canvas,
+            &self.shown,
+            self.clock,
+            self.size,
+            &look,
+            &self.pulse.scales,
+        );
         self.pixels.set(w, h, rgba);
         moving || self.started.is_some()
     }
@@ -594,6 +705,7 @@ pub fn paint(
     t: f64,
     size: (f32, f32),
     look: &Look,
+    pulse: &[f32; 5],
 ) -> (u32, u32, Vec<u8>) {
     let size = if size.0 > 0.0 && size.1 > 0.0 {
         size
@@ -610,7 +722,8 @@ pub fn paint(
     // Each blob's centre, radius (all in vmax) and colour now.
     let blobs: Vec<([f32; 3], f32, f32, f32, f32)> = BLOBS
         .iter()
-        .map(|b| {
+        .enumerate()
+        .map(|(i, b)| {
             let (left, top) = (b.place)(w, h, b.size);
             // Still: `animation: none`, so no drift and no swell. Flow: drift only.
             let (dx, dy) = if look.kind == Kind::Still {
@@ -620,11 +733,12 @@ pub fn paint(
                 let d = alternate(t, b.drift, b.drift_delay);
                 (-6.0 + 16.0 * d, -4.0 + 12.0 * d)
             };
-            // `np-swell`: scale from 0.85 to 1.35, about the blob's centre.
-            let scale = if look.kind == Kind::Aurora {
-                0.85 + 0.5 * alternate(t, b.swell, b.swell_delay)
-            } else {
-                1.0
+            // `np-swell`: scale from 0.85 to 1.35, about the blob's centre. The pulse sets its
+            // own from the music in place of the swell.
+            let scale = match look.kind {
+                Kind::Aurora => 0.85 + 0.5 * alternate(t, b.swell, b.swell_delay),
+                Kind::Pulse => pulse[i],
+                Kind::Still | Kind::Flow => 1.0,
             };
             // The swirl does the lighting in "Lưu chuyển": its blobs are fainter.
             let weight = if look.kind == Kind::Flow {
@@ -704,6 +818,7 @@ mod tests {
             0.0,
             (1600.0, 1000.0),
             &Look::default(),
+            &[REST_SCALE; 5],
         );
         assert_eq!((w, h), (200, 125));
         assert_eq!(px.len(), 200 * 125 * 4);
@@ -716,6 +831,10 @@ mod tests {
     }
 
     fn painted(kind: Kind, t: f64, strength: f32) -> Vec<u8> {
+        painted_with(kind, t, strength, &[REST_SCALE; 5])
+    }
+
+    fn painted_with(kind: Kind, t: f64, strength: f32, pulse: &[f32; 5]) -> Vec<u8> {
         let colours = [
             oklch(0.62, 0.2, 25.0),
             oklch(0.62, 0.2, 145.0),
@@ -733,6 +852,7 @@ mod tests {
             t,
             (1600.0, 1000.0),
             &look,
+            pulse,
         )
         .2
     }
@@ -764,7 +884,7 @@ mod tests {
                 .map(|p| u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2]))
                 .sum::<u64>()
         };
-        for kind in [Kind::Still, Kind::Aurora, Kind::Flow] {
+        for kind in [Kind::Still, Kind::Aurora, Kind::Flow, Kind::Pulse] {
             assert!(
                 sum(&painted(kind, 2.0, 1.0)) > sum(&painted(kind, 2.0, 0.3)),
                 "{kind:?}"
@@ -810,10 +930,117 @@ mod tests {
         motion.speed = 1.5;
         let look = Look::of(&motion, false, Tone::Light);
         assert_eq!((look.kind, look.speed, look.light), (Kind::Flow, 1.5, true));
-        // Reduced motion holds it still; "Theo nhịp", not drawn here, is drawn as the default.
+        // Reduced motion holds it still, "Theo nhịp" too.
         assert_eq!(Look::of(&motion, true, Tone::Dark).kind, Kind::Still);
         motion.player = PlayerBackdrop::Pulse;
-        assert_eq!(Look::of(&motion, false, Tone::Dark).kind, Kind::Aurora);
+        assert_eq!(Look::of(&motion, false, Tone::Dark).kind, Kind::Pulse);
+        assert_eq!(Look::of(&motion, true, Tone::Dark).kind, Kind::Still);
+    }
+
+    /// A spectrum of a flat `level` across `bins` bins.
+    fn flat(level: u8) -> Vec<u8> {
+        vec![level; 1024]
+    }
+
+    #[test]
+    fn reads_the_bass_and_the_middle_as_the_web_slices_them() {
+        // 23.4 Hz a bin: the bass is bins 1 to 7 (160 Hz), the middle 7 to 85 (2 kHz).
+        let mut bytes = vec![0u8; 1024];
+        bytes[1..7].fill(255);
+        let (bass, mid) = pulse_levels(&bytes, 23.4375);
+        assert!((bass - 1.0).abs() < 1e-6, "{bass}");
+        assert_eq!(mid, 0.0);
+        bytes.fill(0);
+        bytes[7..85].fill(255);
+        let (bass, mid) = pulse_levels(&bytes, 23.4375);
+        assert_eq!(bass, 0.0);
+        assert!((mid - 1.0).abs() < 1e-6, "{mid}");
+        // A short spectrum does not panic.
+        assert_eq!(pulse_levels(&[], 23.4375), (0.0, 0.0));
+    }
+
+    #[test]
+    fn the_blobs_swell_with_the_music_and_settle_when_it_stops() {
+        let mut b = Backdrop::default();
+        assert!(!b.pulsing());
+        let loud = flat(255);
+        for step in 0..30 {
+            b.listen(f64::from(step) / 30.0, Some((&loud, 23.4375)), 0.8);
+        }
+        // `0.9 + 1 × (0.55 + 0.8 × 0.45)` = 1.81.
+        assert!(
+            (b.pulse.scales[0] - 1.81).abs() < 0.03,
+            "{:?}",
+            b.pulse.scales
+        );
+        assert!(b.pulsing());
+        for step in 30..120 {
+            b.listen(f64::from(step) / 30.0, None, 0.8);
+        }
+        assert!(!b.pulsing(), "{:?}", b.pulse.scales);
+    }
+
+    #[test]
+    fn the_bass_blobs_follow_the_bass_and_the_others_the_voice() {
+        let mut b = Backdrop::default();
+        let mut bytes = vec![0u8; 1024];
+        bytes[1..7].fill(255);
+        for step in 0..30 {
+            b.listen(f64::from(step) / 30.0, Some((&bytes, 23.4375)), 0.8);
+        }
+        let s = b.pulse.scales;
+        assert!(s[0] > 1.5 && s[2] > 1.5 && s[4] > 1.5, "{s:?}");
+        assert!(s[1] < 1.0 && s[3] < 1.0, "{s:?}");
+    }
+
+    #[test]
+    fn the_music_reads_the_same_at_any_frame_rate() {
+        let loud = flat(255);
+        let mut slow = Backdrop::default();
+        let mut quick = Backdrop::default();
+        // A second of music, read thirty or sixty times, then a tenth of a second of silence.
+        for step in 0..=30 {
+            slow.listen(f64::from(step) / 30.0, Some((&loud, 23.4375)), 0.8);
+        }
+        for step in 0..=60 {
+            quick.listen(f64::from(step) / 60.0, Some((&loud, 23.4375)), 0.8);
+        }
+        for step in 1..=3 {
+            slow.listen(1.0 + f64::from(step) / 30.0, None, 0.8);
+        }
+        for step in 1..=6 {
+            quick.listen(1.0 + f64::from(step) / 60.0, None, 0.8);
+        }
+        // The fall is 0.9 a read at sixty a second: six reads in, 53 % is left.
+        assert!(
+            (slow.pulse.bass - 0.53).abs() < 0.03 && (quick.pulse.bass - 0.53).abs() < 0.03,
+            "{} and {}",
+            slow.pulse.bass,
+            quick.pulse.bass
+        );
+    }
+
+    #[test]
+    fn a_pulsing_backdrop_is_drawn_with_the_blobs_the_music_has_made_bigger() {
+        let rest = painted_with(Kind::Pulse, 3.0, 0.8, &[REST_SCALE; 5]);
+        let big = painted_with(Kind::Pulse, 3.0, 0.8, &[1.8; 5]);
+        assert_ne!(rest, big);
+        let sum = |px: &[u8]| {
+            px.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2]))
+                .sum::<u64>()
+        };
+        assert!(
+            sum(&big) > sum(&rest),
+            "bigger blobs light more of the picture"
+        );
+        // The other styles do not read the pulse.
+        assert_eq!(
+            painted_with(Kind::Aurora, 3.0, 0.8, &[1.8; 5]),
+            painted_with(Kind::Aurora, 3.0, 0.8, &[REST_SCALE; 5])
+        );
     }
 
     #[test]
