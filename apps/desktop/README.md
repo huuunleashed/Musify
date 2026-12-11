@@ -195,7 +195,8 @@ to seek).
 
 `apps/web/src/features/relax` and `design/relax.ts`, ported. The page is not drawn while it is on (the web hides it with CSS; here `State` keeps everything, and the page's own scroll offset is kept by its viewport and given back). It opens and closes as the web's circular reveal: while it runs, both scenes are drawn (`views::view`), the upper one with a round hole growing in it (`El::cutout_circle`, which draws that subtree in an isolated layer, so its glass sees the layer's own aurora).
 
-- **What repaints, and how often.** The clocks' seconds once a second (once a minute when no widget shows seconds); the backdrop's picture 12 times a second while it drifts and 30 while it follows the music; a wave widget's 30 while it moves (8 with motion reduced), and none once it has settled to its still line; the breathing guide when its count turns over (its circle is a `Sequence`, with no view to rebuild); a thin clock's colon and the vinyl are sequences at 6 and 15 frames a second. A wave is a CPU picture (`paint.rs`, additive blending, gradients along a stroke: things Rune's vector shapes do not do) shown as `Pixels`, so painting it rebuilds nothing. While the window is not the one in front the backdrop, the waves and the pulse hold where they are; the clocks go on.
+- **What repaints, and how often.** The clocks' seconds once a second (once a minute when no widget shows seconds); the backdrop's picture 6 times a second while it drifts and 30 while it follows the music; a wave widget's 30 a second while it moves (the orb's 15, at one pixel to a point; 8 with motion reduced), and none once it has settled to its still line; the breathing guide when its count turns over (its circle is a `Sequence`, with no view to rebuild); a thin clock's colon and the vinyl are sequences at 6 and 15 frames a second. A wave is a CPU picture (`paint.rs`, additive blending, gradients along a stroke: things Rune's vector shapes do not do) shown as `Pixels`, so painting it rebuilds nothing. While the window is not the one in front the backdrop, the waves and the pulse hold where they are; the clocks go on, and so does the app's own aurora behind the screen, which holds while the screen's backdrop covers it (`Relax::covers_field`).
+- **One grid for the pictures.** Every frame redraws all the glass (about 7 ms of the process's CPU with a screen of widgets, whatever little changed), and Rune polls the window 30 to 150 times a second, far more often than it draws. So a picture is made once per cell of a clock (`wave_widget::due`, `Backdrop::cells`: a new cell has begun since the last picture), the cells of the slow ones begin on the lines of the fast ones' (1/30 s), and the frame is asked for just after a line (`relax::next_cell`): the backdrop's sixth of a second is made in a poll that makes a wave's picture too, and costs no frame of its own. Asking "a tick after the last picture" instead gave 40 frames a second for a 30-a-second wave.
 - **Marks.** 430–439: the toolbar, the menus, and the widgets' glass (eight marks shared by up to sixteen widgets: `glass.rs` does not look at marks, they are Rune's names for slots).
 - **Not synced.** The layout and the backdrop choice are per computer (`relax.json`), as on the web.
 
@@ -327,6 +328,18 @@ Script, subset to Latin and Vietnamese like the others) and 0.74 MB of wallpaper
 pictures and their small versions, as WebP); the rest is code (the settings, the schemes'
 tokens, the page and its controls, the JPEG encoder for the listener's own picture). Memory
 at rest was not measured again.
+
+Relax mode and the analyser (2026-12-11), the release exe (`cargo build --release`) in a real 1280×820 window on the 2560×1440 display at 100 %, signed in to the local server, volume low, 15 s samples of the process's CPU (percent of one core, all threads) after a 30 to 50 s settle, by a script that clicks through the window's UI Automation tree (every element's key is its `AutomationId`: `settings-button`, `rx-*`); another window maximised over it for "behind":
+
+| State | CPU (desk layout) | CPU (all the wave styles at once) |
+| --- | --- | --- |
+| relax mode, nothing playing, in front | 4.2–4.7 % | 4.0 % |
+| the same behind another window | 0.1 % | 0.0 % |
+| a track playing, in front, pointer still | 15.7–19.9 % | 40.6 % |
+| the same behind another window | 4.8–5.6 % (the playback itself) | 2.9 % |
+| paused, in front | 4.2 % | 3.7 % |
+
+Before the pictures were put on a grid and the covered aurora held, the same layout read 11.9 % (nothing playing), 23.3 % (playing) and 11.9 % (paused), and 13.3 / 29.5 % under `frame-profile`. A frame costs about 3 to 4 ms of the window's thread (most of it encoding the glass) and some 4 ms more in other threads (the GPU driver's), so the playing figure is the 30 pictures a second; the layout with every style at once is five moving widgets and nine pieces of glass. Painting a picture takes (610×150 point widget, release, 1 pixel to a point) 0.4 ms for the wave and silk, 0.6 for the mirror, 1.0 for the bars and 2.5 for the orb, which is why the orb is drawn at half the rate; at 2 pixels to a point the others cost 4 times that. The same exe without `src/relax*`, `src/audio/spectrum.rs` and `tap.rs` is 44,291,584 B; with them 45,509,632 B (+1.2 MB, no new dependency, no new file embedded: the lunar tables and the icons' outlines are code).
 
 ## Bumping Rune
 

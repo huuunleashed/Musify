@@ -265,6 +265,15 @@ Learnt on relax mode and the analyser:
   backdrop) should be asked a few times a second, not every frame, and stop while the window is
   not the one in front (`s.window_active`). Count the work per second per widget before adding a
   `Sequence`; a `Sequence` runs for as long as the element is on the screen.
+- The window is polled far more often than it draws (30 to 150 polls a second here), so "paint when a
+  tick has passed since the last picture" paints at whatever poll comes next, and two painters
+  with different ticks each add frames. Paint once per cell of a shared clock instead (a new cell
+  began since the last picture), with the cells of the slow painter beginning on lines of the
+  fast one's, and ask for the frame just after a line (`relax::next_cell`). Count frames from
+  the `frame-profile` log (`wakers`, `asked`, `dt` between frames) before and after: a frame
+  that glass is drawn in costs 7 ms of the process whatever changed in it. A page that is hidden
+  behind another screen must stop its own animations (the app's aurora does while relax mode's
+  backdrop covers it).
 - Pictures that do things Rune's shapes do not (a stroke with a gradient along it, additive
   blending) are drawn on the CPU into a buffer and shown as `Pixels`; size the buffer to the
   widget, not the window.
