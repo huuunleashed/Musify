@@ -42,9 +42,9 @@ apps/desktop/target/debug/musify.exe --window-script s.json     # a real window,
 
 A script is `{"events":[{"t":3.5,"type":"tap","key":"<element key>","hold":0.03},
 {"t":4,"type":"type","text":"…"},{"t":5,"type":"key","name":"Enter"}]}`. Headless runs make
-no sound and Rune's player time does not run there; play audio in a real window
-(`--window-script`). `RUNE_VIDEO_LOG=1` prints the media player's phases. Debug builds print
-`musify: player …` lines on every state change and every 3 s of playback.
+no sound: Rune gives them a silent audio output whose clock runs, so the bar moves there too;
+hear it in a real window (`--window-script`). Debug builds print `musify: player …` lines on
+every state change and every 3 s of playback, and `musify: audio …` for the output's events.
 
 To keep a test run off the installed app's library, point `APPDATA` and `LOCALAPPDATA` at a
 scratch folder. The session is not in those: Credential Manager keeps one device cookie per
@@ -58,8 +58,10 @@ share it, and signing out (or in as someone else) in one signs the other out too
 | `src/main.rs` | The app: window, own titlebar, the glass compositor, hooks. |
 | `src/app.rs` | `State` (one per window, Rune's model), `poll` (takes what workers finished, moves playback on), the actions views call. |
 | `src/api.rs` | The server's HTTP API (`docs/api-contract.md`), blocking, on workers. Shapes as serde types. |
-| `src/stream.rs` | Audio over HTTP `Range` for Rune's player, with the session as a Bearer header. |
-| `src/player.rs` | The queue, the clip, moving through the queue, fetching ahead, its own clock; the web's queue edits, shuffle, repeat and volume curve. |
+| `src/stream.rs` | Audio over HTTP `Range`, with the session as a Bearer header. |
+| `src/audio/` | Playback's audio path: the M4A's fragments (`mp4.rs`), AAC decoding (`aac.rs`), the decoded music waiting for the device (`ring.rs`), the equalizer's filters and the volume (`filter.rs`), and the track playing through Rune's `AudioOutput` (`engine.rs`). See "Playback" below. |
+| `src/player.rs` | The queue, the current track's engine, moving through the queue, fetching ahead; the web's queue edits, shuffle, repeat and volume curve. |
+| `src/equalizer.rs` | The equalizer as numbers (bands, presets, RBJ coefficients, the response curve, the preamp that keeps it from clipping) and its settings, kept in `%APPDATA%\Musify\equalizer.json`. |
 | `src/now_playing.rs` | The Now Playing sheet's state: open, panel, the lit lyric, a queue drag, the sleep timer, the backdrop painter. |
 | `src/lyrics.rs` | Lyrics per track from `/lyrics`, the LRC parser, the line being sung. |
 | `src/sleep.rs` | The sleep timer and its arithmetic (wheel, labels, clock). |
@@ -106,12 +108,38 @@ shader with naga, so a WGSL mistake fails there, not on screen.
 
 ### Playback
 
-`stream::open` (on a worker) makes an `HttpRangeStream` over ureq; `player.rs` turns it into
-a Rune audio clip (Media Foundation decodes, WASAPI plays). Two things learnt the hard way:
-handing Media Foundation the URL directly never played the fragmented MP4 the server sends,
-and Rune reports a Windows audio clip's position only when the file states its length, which
-the server zeroes in YouTube's M4A headers. So the stream goes through Rune's range reader,
-and `player.rs` keeps its own clock.
+The client decodes the music itself, so it can go through the equalizer (`src/audio/`):
+
+- `stream::open` (on a worker) makes Rune's `HttpRangeStream` over ureq: HTTP `Range` requests
+  with the session as a Bearer header, 64 KiB chunks read four ahead, the whole track kept in
+  memory (12 MiB cap) for seeking back. The local server is reached over IPv4: it listens on
+  IPv4 only, and Windows takes two seconds to give up on `localhost`'s first address, `::1`,
+  which made every track start two seconds late in development (the API's client still pays
+  it once per connection).
+- `audio::mp4` reads the server's `?fmt=m4a` file, YouTube's DASH audio: a fragmented MP4 whose
+  header (`ftyp`, `moov`, `sidx`) is about a kilobyte, then a `moof` + `mdat` per ten seconds.
+  Playback starts once the first fragment is in. A seek goes straight to the fragment the `sidx`
+  names, by byte range; without a `sidx` it reads fragment headers on from the nearest one read.
+  The server zeroes the lengths in the header; the `sidx` gives the exact length, which the bar
+  uses (the catalogue's until it is read).
+- `audio::aac` decodes AAC-LC with `symphonia-codec-aac` (pure Rust, stereo out).
+- `audio::ring` holds about six seconds of decoded music ahead of the device, numbered by frame.
+  While it is full, the decoder thread fetches up to 1 MiB of the file ahead.
+- `audio::engine` plays it through Rune's `AudioOutput` in pull mode (WASAPI, 50 ms device
+  buffer): the device's render callback takes frames from the ring at its own frame index and
+  runs them through `audio::filter` (the equalizer's biquads, the preamp, volume and mute, every
+  change gliding over 20 ms) on the way. The bar's time is the frame a seek landed on plus the
+  frames Rune says were heard (`AudioPosition::heard_frames`, latency-adjusted), so it holds while
+  bytes are late and stops when the music stops.
+
+Rune's media `Player`, used before 2026-12-11, decoded with Media Foundation and played inside
+Rune: no sample could be reached for an equalizer, and its position needed the file's length,
+which the server zeroes (the app kept its own clock). Two other ways were weighed: Media
+Foundation's source reader through the `windows` crate (system decoders, HE-AAC too, nothing
+added to the exe, but a COM byte stream to write and MF's own reading of these files to trust
+for start-up and seeking), and symphonia's own MP4 reader (it scans every box of a seekable
+file before the first frame, which over HTTP means the whole file, and does not use the `sidx`
+to seek).
 
 ## Windows integration and packaging
 
@@ -201,10 +229,22 @@ On a 200 % display a card holds 480 px, larger than before and sharp at the wide
 What remains is mostly out of the app's hands: the D3D12/wgpu driver heaps (device,
 swapchain, Rune's glyph and image atlases, retained allocator blocks).
 
-While playing (debug build, before the artwork change, sampled 13–17 s into a window run):
-340.7 MiB private and 6.6 % of one core; steady-state playing memory in a release build has
-not been measured yet. `measure.ps1 -Play` presses play on the media session, and on a fresh
-launch nothing is queued, so that sample stayed at rest (0 % CPU, same memory).
+While playing (release builds, 2026-12-11, a chart card pressed through UI Automation, the
+Now Playing sheet closed again, sampled 12 s after the press, three runs each, alternating):
+
+| | exe size | private memory playing | threads |
+| --- | --- | --- | --- |
+| the client decoding the music itself (this build), equalizer off | 39,586,304 B (37.8 MiB) | 155.5–161.9 MiB | 34–38 |
+| the same, equalizer on (Rock) | same | 157.8–163.5 MiB | 34–36 |
+| Rune's media player (5816a5e, before) | 38,807,552 B (37.0 MiB) | 159.0–162.4 MiB | 39–41 |
+
+CPU read 4.7–14.3 % of one core across all nine runs, too noisy to tell them apart; the
+equalizer's arithmetic is about 4.4 million multiply-adds a second (ten biquads, two
+channels, 44.1 kHz). The decoder and the equalizer added 0.74 MiB to the exe. From the press
+to the first sound on a track the server has cached: about 0.1 s (stream 2 ms, header 5 ms,
+the device 51 ms, from the debug log), where both builds took about 2.2 s before the IPv4 fix
+above. `measure.ps1 -Play` presses play on the media session, and on a fresh launch nothing
+is queued, so that sample stays at rest.
 
 ## Bumping Rune
 

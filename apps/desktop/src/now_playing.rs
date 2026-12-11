@@ -57,6 +57,8 @@ pub struct NowPlaying {
     /// The sleep timer's popover, and the wheel's position in it.
     pub sleep_open: bool,
     pub sleep_index: usize,
+    /// The equalizer's dialog (`views::equalizer`).
+    pub equalizer_open: bool,
     /// The countdown's second last drawn.
     sleep_shown: u64,
     pub drag: Option<QueueDrag>,
@@ -88,6 +90,7 @@ pub fn open(s: &mut State, tx: &mut Tx) {
 pub fn close(s: &mut State) {
     s.now_playing.open = false;
     s.now_playing.sleep_open = false;
+    s.now_playing.equalizer_open = false;
     s.now_playing.drag = None;
 }
 

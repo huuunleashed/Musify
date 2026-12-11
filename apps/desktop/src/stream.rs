@@ -1,18 +1,25 @@
-//! Audio over HTTP `Range`, for Rune's player.
+//! Audio over HTTP `Range`, for the player's demuxer (`audio::mp4`).
 //!
-//! Handing Media Foundation the address directly left the clip "playing" at 0:00 (it never
-//! read the fragmented MP4 the server sends) and Rune cannot pass request headers to it on
-//! Windows. Rune's `HttpRangeStream` reads through a transport the app supplies instead: this
-//! one is ureq, so the session travels as a Bearer header, and Rune does the chunk cache,
-//! seeking, look-ahead and reconnecting.
+//! Rune's `HttpRangeStream` reads through a transport the app supplies: this one is ureq, so the
+//! session travels as a Bearer header, and Rune does the chunk cache, look-ahead and
+//! reconnecting. Its chunks are a quarter of Rune's default, so the first request (the header
+//! and the first ten-second fragment, about 160 KB) comes back sooner on a slow line.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use rune_media::{
-    FetchError, FetchMethod, FetchRequest, FetchResponse, HttpRangeStream, RangeFetcher, UrlPolicy,
+    ChunkCacheConfig, FetchError, FetchMethod, FetchRequest, FetchResponse, HttpRangeStream,
+    PrefetchConfig, RangeFetcher, UrlPolicy,
 };
+
+/// A chunk is the smallest range asked for; reading on in order asks for `LOOKAHEAD` more.
+const CHUNK: usize = 64 << 10;
+const LOOKAHEAD: usize = 4;
+/// A track at 128 kbit/s is about 4 MB: a whole one stays in memory, for seeking back.
+const CACHE: usize = 12 << 20;
 use ureq::Agent;
+use ureq::config::IpFamily;
 
 struct Ureq {
     agent: Agent,
@@ -69,7 +76,13 @@ fn fetch_error(e: ureq::Error) -> FetchError {
 /// Opens a track's audio. Blocks (it asks the server for the file's size first): call it on
 /// a worker.
 pub fn open(url: &str, token: Option<&str>) -> Result<HttpRangeStream, String> {
-    let agent = Agent::config_builder()
+    let mut config = Agent::config_builder();
+    if url.starts_with("http://localhost:") {
+        // The local server listens on IPv4 only, and Windows takes two seconds to give up on
+        // `localhost`'s first address, ::1: every track would start two seconds late.
+        config = config.ip_family(IpFamily::Ipv4Only);
+    }
+    let agent = config
         .http_status_as_error(false)
         .max_redirects(0)
         .timeout_connect(Some(Duration::from_secs(10)))
@@ -91,6 +104,17 @@ pub fn open(url: &str, token: Option<&str>) -> Result<HttpRangeStream, String> {
     }
     let mut builder = HttpRangeStream::builder(url, Arc::new(Ureq { agent }))
         .url_policy(policy)
+        .cache_config(ChunkCacheConfig {
+            chunk_size: CHUNK,
+            max_memory_bytes: CACHE,
+            max_chunks: CACHE / CHUNK,
+            ..ChunkCacheConfig::default()
+        })
+        .prefetch_config(PrefetchConfig {
+            lookahead_chunks: LOOKAHEAD,
+            max_coalesce_chunks: LOOKAHEAD + 1,
+            ..PrefetchConfig::default()
+        })
         .mime("audio/mp4")
         .ext("m4a");
     if let Some(t) = token {

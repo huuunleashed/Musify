@@ -9,6 +9,7 @@ mod back;
 mod charts;
 mod collection;
 mod dock;
+mod equalizer;
 mod home;
 mod library;
 mod mix;

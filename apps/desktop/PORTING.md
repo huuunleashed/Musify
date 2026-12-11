@@ -46,11 +46,15 @@ starts from its web source, not from a blank page. Read `README.md` here first.
   page a press opens, `tx.focus_when_shown(key, false)` in that handler (`.autofocus()` did
   not take there). A field whose state is an `Option` (a dialog, an in-place editor) binds
   with `on_edit_opt`, so an edit arriving as it closes does not bring it back.
-- Toasts: the account page has the web's (`AccountPage::toast`, shown window-wide by
-  `views::account::toast`). Lift them into a module of their own when another feature needs
-  them, rather than calling into the account page.
+- Toasts: `s.toast.show(…)` (`src/toast.rs`, drawn by `views::toast`). Code that holds only
+  part of the state (the account page's outcomes) leaves its message for its poll to hand on.
 - Files: Rune's `native-file-dialog` feature is on (Windows' own Open dialog):
   `tx.open_file(FileDialogOptions { … }.filter(…), |s, result, tx| …)`.
+- Sound: the client decodes and plays the music itself (`src/audio/`, README "Playback"), so a
+  feature that changes what is heard or reads it (the equalizer, a visualiser that wants the
+  spectrum, crossfades) works there. The device's render callback (`Feed::render`) runs on
+  Rune's audio thread: hold locks briefly, allocate nothing, and let changes glide
+  (`audio::filter`). The player's state for the views stays in `Playback`.
 
 ## Rules
 

@@ -58,7 +58,8 @@ pub fn now_playing(s: &State, size: (f32, f32)) -> El {
         .gap(64.0)
         .child(controls(s, track, w))
         .child(panel(s, h));
-    el().key("now-playing")
+    let sheet = el()
+        .key("now-playing")
         .role("dialog")
         .label("Đang phát")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -80,7 +81,11 @@ pub fn now_playing(s: &State, size: (f32, f32)) -> El {
                 .h(super::TITLEBAR)
                 .window_drag(),
         )
-        .child(content)
+        .child(content);
+    match super::equalizer::dialog(s, size) {
+        Some(dialog) => sheet.child(dialog),
+        None => sheet,
+    }
 }
 
 /// The artwork's colours, and the grain over them (`PlayerBackdrop`).
@@ -124,6 +129,7 @@ fn controls(s: &State, track: &Track, window_w: f32) -> El {
         .child(
             row()
                 .center_y()
+                .child(super::equalizer::button(s))
                 .child(sleep_button(s))
                 .child(crate::ui::more_button(s, "np-more", track, None)),
         );
@@ -366,7 +372,7 @@ fn spinner(size: f32, color: Color) -> El {
 
 /// The web's `.scrubber`: a 6 pt track filled in ink to the value, on a 20 pt hit area; its
 /// thumb shows on hover and focus.
-fn bar(key: &str, frac: f32, enabled: bool, t: &Theme) -> El {
+pub(super) fn bar(key: &str, frac: f32, enabled: bool, t: &Theme) -> El {
     let frac = frac.clamp(0.0, 1.0);
     el().key(key)
         .h(20.0)

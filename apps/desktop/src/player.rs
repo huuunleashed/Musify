@@ -1,16 +1,13 @@
-//! What plays: the queue, the current clip (Rune's `Player`: Media Foundation decodes, WASAPI
-//! plays), moving through the queue, and asking the server for the next track ahead of time.
-//! Volume, shuffle, repeat and the queue's edits follow the web player (`apps/web/src/player/
-//! store.ts`, `queue.ts`, `volume.ts`).
+//! What plays: the queue, the current track's audio (`audio::Engine`: decoded here, through the
+//! equalizer, out through Rune's `AudioOutput`), moving through the queue, and asking the server
+//! for the next track ahead of time. Volume, shuffle, repeat and the queue's edits follow the web
+//! player (`apps/web/src/player/store.ts`, `queue.ts`, `volume.ts`).
 
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
-
-use rune::{Player, PlayerState, Waker};
-use rune_media::HttpRangeStream;
+use rune::Waker;
 
 use crate::api::{Api, Track};
-use crate::stream;
+use crate::audio::{Engine, Failure, Mix};
+use crate::equalizer::Equalizer;
 
 /// The server is asked to fetch the next track once this much of the current one has played,
 /// as the web player does, so yt-dlp has minutes to get it ready.
@@ -49,10 +46,13 @@ impl Repeat {
 pub struct Playback {
     pub queue: Vec<Track>,
     pub index: Option<usize>,
-    clip: Option<Player>,
+    /// The current track's audio, from the moment it is asked for.
+    engine: Option<Engine>,
     /// Slider position, 0..1. What is heard is `volume::amplitude_for` of it.
     volume: f32,
     muted: bool,
+    /// The equalizer's settings, applied to whatever plays.
+    equalizer: Equalizer,
     pub shuffle: bool,
     pub repeat: Repeat,
     /// The order the queue had before shuffle was switched on.
@@ -61,7 +61,7 @@ pub struct Playback {
     /// này"). Cleared when it fires; `take_slept` tells the timer.
     pub stop_at_end: bool,
     slept: bool,
-    /// The clip's end has been acted on, so a clip that stays `Ended` is not acted on again.
+    /// The track's end has been acted on, so a track that stays ended is not acted on again.
     ended: bool,
 
     pub error: Option<String>,
@@ -70,50 +70,19 @@ pub struct Playback {
     /// While the listener drags the position, what the bar shows.
     pub scrub: Option<f64>,
     last_seen: (f64, bool, u8),
-    /// A worker opening the current track: its number, so an answer for a track the listener
-    /// has already moved past is dropped.
-    opening: Option<u64>,
-    opened: Arc<Mutex<Option<Opened>>>,
     generation: u64,
-    clock: Clock,
     rng: u64,
 }
-
-/// Where the track is, kept here as well: Rune reports a Windows audio clip's position only
-/// when the file states its length, and the server zeroes the length in YouTube's fragmented
-/// MP4 headers (they are wrong on Apple devices). So the bar follows this clock, which runs
-/// while the clip plays and stops while it pauses, loads or seeks.
-#[derive(Clone, Copy, Debug, Default)]
-struct Clock {
-    base: f64,
-    since: Option<Instant>,
-}
-
-impl Clock {
-    fn now(&self) -> f64 {
-        self.base + self.since.map_or(0.0, |s| s.elapsed().as_secs_f64())
-    }
-    fn set(&mut self, at: f64, running: bool) {
-        self.base = at;
-        self.since = running.then(Instant::now);
-    }
-    fn run(&mut self, running: bool) {
-        if running != self.since.is_some() {
-            self.set(self.now(), running);
-        }
-    }
-}
-
-type Opened = (u64, Result<HttpRangeStream, String>);
 
 impl Default for Playback {
     fn default() -> Self {
         Self {
             queue: Vec::new(),
             index: None,
-            clip: None,
+            engine: None,
             volume: volume::DEFAULT_VOLUME,
             muted: false,
+            equalizer: Equalizer::default(),
             shuffle: false,
             repeat: Repeat::Off,
             unshuffled: None,
@@ -125,29 +94,28 @@ impl Default for Playback {
             ahead_for: None,
             scrub: None,
             last_seen: (0.0, false, 0),
-            opening: None,
-            opened: Arc::new(Mutex::new(None)),
             generation: 0,
-            clock: Clock::default(),
             rng: seed(),
         }
     }
 }
 
-fn state_tag(s: &PlayerState) -> u8 {
-    match s {
-        PlayerState::Loading => 1,
-        PlayerState::Ready => 2,
-        PlayerState::Playing => 3,
-        PlayerState::Ended => 4,
-        PlayerState::Failed(_) => 5,
-        _ => 0,
-    }
+/// Where a track is, for noticing changes and for the debug log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Idle = 0,
+    Loading = 1,
+    Paused = 2,
+    Playing = 3,
+    Ended = 4,
+    Failed = 5,
 }
 
 impl Playback {
+    /// Takes the waker, and the equalizer's saved settings.
     pub fn setup(&mut self, waker: Waker) {
         self.waker = Some(waker);
+        self.equalizer = Equalizer::load();
     }
 
     pub fn current(&self) -> Option<&Track> {
@@ -192,96 +160,73 @@ impl Playback {
         }
     }
 
-    /// Opens the current track on a worker (the stream asks the server for the file first);
-    /// `poll` makes the clip when it is ready.
+    /// Plays the current track from the start.
     fn open(&mut self, api: &Api) {
+        self.open_at(api, 0.0);
+    }
+
+    /// Opens the current track at `at` seconds; the engine's worker asks the server for the
+    /// file and starts it once the first fragment is in.
+    fn open_at(&mut self, api: &Api, at: f64) {
         self.error = None;
         self.scrub = None;
         self.ahead_for = None;
         self.ended = false;
-        if let Some(old) = self.clip.take() {
-            old.pause();
-        }
+        // Dropping the old track stops it at once.
+        self.engine = None;
         let Some(id) = self.current_id() else {
             return;
         };
-        self.clock.set(0.0, false);
         self.generation += 1;
-        let generation = self.generation;
-        self.opening = Some(generation);
-        let (url, token) = (api.stream_url(&id), api.token().map(str::to_owned));
-        let (slot, waker) = (self.opened.clone(), self.waker.clone());
-        let spawned = rune::task::spawn("musify-open", move || {
-            let result = stream::open(&url, token.as_deref());
-            if let Ok(mut s) = slot.lock() {
-                *s = Some((generation, result));
-            }
-            if let Some(w) = waker {
-                w();
-            }
-        });
-        if spawned.is_err() {
-            self.opening = None;
-            self.error = Some("Không mở được bài này.".into());
-        }
+        self.engine = Some(Engine::open(
+            api.stream_url(&id),
+            api.token().map(str::to_owned),
+            at,
+            self.mix(),
+            true,
+            self.waker.clone(),
+        ));
     }
 
-    /// Makes the clip once its stream is open. True when something changed.
-    fn take_opened(&mut self) -> bool {
-        let Some((generation, result)) = self.opened.lock().ok().and_then(|mut s| s.take()) else {
-            return false;
-        };
-        if self.opening != Some(generation) {
-            return false;
-        }
-        self.opening = None;
-        match result {
-            Ok(stream) => {
-                let clip = stream.audio_player();
-                if let Some(w) = &self.waker {
-                    clip.set_waker(w.clone());
-                }
-                clip.set_volume(volume::amplitude_for(self.volume));
-                clip.set_muted(self.muted);
-                clip.play();
-                self.clip = Some(clip);
-            }
-            Err(why) => {
-                eprintln!("musify: could not open the stream: {why}");
-                self.error = Some("Không tải được bài này. Thử lại hoặc chọn bài khác.".into());
-            }
-        }
-        true
+    /// The current track again from the start, without fetching it again (repeat one, or play
+    /// pressed on a track that has ended).
+    fn restart(&mut self) {
+        let Some(e) = &self.engine else { return };
+        e.seek(0.0);
+        e.play();
+        self.generation += 1;
+        self.ended = false;
+        self.ahead_for = None;
+        self.error = None;
     }
 
     pub fn is_playing(&self) -> bool {
-        self.clip.as_ref().is_some_and(Player::is_playing)
+        self.engine.as_ref().is_some_and(Engine::is_playing)
     }
 
     pub fn is_loading(&self) -> bool {
-        self.opening.is_some()
-            || self
-                .clip
-                .as_ref()
-                .is_some_and(|c| matches!(c.state(), PlayerState::Loading))
+        self.engine.as_ref().is_some_and(Engine::is_loading)
     }
 
     pub fn toggle(&mut self, api: &Api) {
-        match &self.clip {
-            Some(c) if c.is_playing() => c.pause(),
-            // Pressing play on a finished track plays it again, as an audio element does.
-            Some(c) if matches!(c.state(), PlayerState::Failed(_) | PlayerState::Ended) => {
-                self.open(api)
+        match &self.engine {
+            // "Thử lại" picks up where it broke off.
+            Some(e) if e.failure().is_some() => {
+                let at = e.time();
+                self.open_at(api, if at < 1.0 { 0.0 } else { at });
             }
-            Some(c) => c.play(),
-            None if self.current().is_some() && self.opening.is_none() => self.open(api),
+            // Pressing play on a finished track plays it again, as an audio element does.
+            Some(e) if e.ended() => self.restart(),
+            Some(e) if e.is_playing() => e.pause(),
+            Some(e) => e.play(),
+            None if self.current().is_some() => self.open(api),
             None => {}
         }
     }
 
     pub fn pause(&mut self) {
-        if let Some(c) = &self.clip {
-            c.pause();
+        if let Some(e) = &self.engine {
+            e.pause();
         }
     }
 
@@ -314,49 +259,31 @@ impl Playback {
 
     pub fn seek(&mut self, seconds: f64) {
         let to = seconds.clamp(0.0, self.duration().max(0.0));
-        if let Some(c) = &self.clip {
-            c.seek(to);
-            self.clock.set(to, false);
+        if let Some(e) = &self.engine {
+            e.seek(to);
+            self.ended = false;
         }
     }
 
+    /// Where the track is: what the device has played of it, or where the listener drags to.
     pub fn time(&self) -> f64 {
         if let Some(t) = self.scrub {
             return t;
         }
-        let Some(clip) = &self.clip else { return 0.0 };
-        self.clip_time(clip).clamp(0.0, self.duration().max(0.0))
+        let Some(e) = &self.engine else { return 0.0 };
+        e.time().clamp(0.0, self.duration().max(0.0))
     }
 
-    /// Where the clip is. Rune reads an audio clip's position off its own clock only when it
-    /// knows the file's length; otherwise its `time` stays wherever the last seek put it, and a
-    /// seek froze the bar there (2026-12-11). A length that is not the track's (see
-    /// `rune_length`) would pin the bar too. Anything else follows `clock`.
-    fn clip_time(&self, clip: &Player) -> f64 {
-        if self.rune_length().is_some() {
-            clip.time()
-        } else {
-            self.clock.now()
-        }
-    }
-
-    /// The clip's length as Rune reads it from the file, when it is the track's. The server
-    /// zeroes the lengths in YouTube's fragmented MP4 headers and leaves the fragment index, and
-    /// a length read off part of a file would clamp the bar near its start while the music
-    /// played on, so it has to agree with the catalogue's.
-    fn rune_length(&self) -> Option<f64> {
-        let read = self.clip.as_ref().and_then(Player::duration);
-        trusted_length(read, self.current().map_or(0.0, |t| t.duration))
-    }
-
-    /// The track's length: the file's when it agrees with the catalogue, else the catalogue's.
+    /// The track's length: the file's own index, else the catalogue's.
     pub fn duration(&self) -> f64 {
-        self.rune_length()
+        self.engine
+            .as_ref()
+            .and_then(Engine::duration)
             .or_else(|| self.current().map(|t| t.duration).filter(|d| *d > 0.0))
             .unwrap_or(0.0)
     }
 
-    // ------------------------------------------------------------ volume
+    // ------------------------------------------------------------ volume and equalizer
 
     /// The slider's position, 0..1.
     pub fn volume(&self) -> f32 {
@@ -375,16 +302,37 @@ impl Playback {
             0.0
         };
         self.muted = false;
-        if let Some(c) = &self.clip {
-            c.set_volume(volume::amplitude_for(self.volume));
-            c.set_muted(false);
-        }
+        self.apply_mix();
     }
 
     pub fn toggle_muted(&mut self) {
         self.muted = !self.muted;
-        if let Some(c) = &self.clip {
-            c.set_muted(self.muted);
+        self.apply_mix();
+    }
+
+    pub fn equalizer(&self) -> &Equalizer {
+        &self.equalizer
+    }
+
+    /// Changes the equalizer's settings (saved as they change) and what is heard.
+    pub fn equalize(&mut self, change: impl FnOnce(&mut Equalizer)) {
+        change(&mut self.equalizer);
+        self.apply_mix();
+    }
+
+    fn mix(&self) -> Mix {
+        let (gains, preamp_db) = self.equalizer.settings.heard();
+        Mix {
+            gains,
+            preamp_db,
+            volume: volume::amplitude_for(self.volume),
+            muted: self.muted,
+        }
+    }
+
+    fn apply_mix(&self) {
+        if let Some(e) = &self.engine {
+            e.set_mix(self.mix());
         }
     }
 
@@ -470,44 +418,46 @@ impl Playback {
     /// Moves on at the end of a track, reports a failure, fetches ahead. Returns whether the
     /// bar should redraw, and whether to keep ticking (something is playing or loading).
     pub fn poll(&mut self, api: &Api) -> (bool, bool) {
-        let opened = self.take_opened();
-        let Some(clip) = self.clip.clone() else {
-            return (opened, self.opening.is_some());
+        let Some(engine) = &self.engine else {
+            return (false, false);
         };
-        let state = clip.state();
-        match &state {
-            PlayerState::Ended if !self.ended => {
-                self.ended = true;
-                let reached = self.clip_time(&clip);
-                if reached < 1.0 {
-                    // It never really played: moving on would run through the whole queue
-                    // in a moment.
-                    eprintln!("musify: the track ended without playing");
-                    self.error =
-                        Some("Không phát được bài này. Thử lại hoặc chọn bài khác.".into());
-                } else if self.stop_at_end {
-                    self.stop_at_end = false;
-                    self.slept = true;
-                } else if self.repeat == Repeat::One {
-                    self.open(api);
-                    return (true, true);
-                } else if let Some(i) = self
-                    .index
-                    .and_then(|i| queue::index_after(self.queue.len(), i, self.repeat))
-                {
-                    self.index = Some(i);
-                    self.open(api);
-                    return (true, true);
-                }
-            }
-            PlayerState::Failed(why) if self.error.is_none() => {
-                eprintln!("musify: playback failed: {why}");
+        engine.poll();
+        let failure = engine.failure();
+        let ended = engine.ended();
+        if ended && !self.ended {
+            self.ended = true;
+            let reached = self.time();
+            if reached < 1.0 {
+                // It never really played: moving on would run through the whole queue in a
+                // moment.
+                eprintln!("musify: the track ended without playing");
                 self.error = Some("Không phát được bài này. Thử lại hoặc chọn bài khác.".into());
+            } else if self.stop_at_end {
+                self.stop_at_end = false;
+                self.slept = true;
+            } else if self.repeat == Repeat::One {
+                self.restart();
+                return (true, true);
+            } else if let Some(i) = self
+                .index
+                .and_then(|i| queue::index_after(self.queue.len(), i, self.repeat))
+            {
+                self.index = Some(i);
+                self.open(api);
+                return (true, true);
             }
-            _ => {}
         }
-        self.clock
-            .run(matches!(state, PlayerState::Playing) && !clip.is_seeking());
+        if let Some(failure) = failure
+            && self.error.is_none()
+        {
+            self.error = Some(
+                match failure {
+                    Failure::Open(_) => "Không tải được bài này. Thử lại hoặc chọn bài khác.",
+                    Failure::Play(_) => "Không phát được bài này. Thử lại hoặc chọn bài khác.",
+                }
+                .into(),
+            );
+        }
         let time = self.time();
         if time >= AHEAD_AFTER
             && self.repeat != Repeat::One
@@ -522,34 +472,29 @@ impl Playback {
             let (api, id) = (api.clone(), next.id.clone());
             let _ = rune::task::spawn("musify-ahead", move || api.resolve_ahead(&id));
         }
-        let seen = (
-            (time * 4.0).floor() / 4.0,
-            clip.is_playing(),
-            state_tag(&state),
-        );
+        let phase = self.phase();
+        let seen = ((time * 4.0).floor() / 4.0, self.is_playing(), phase as u8);
         if cfg!(debug_assertions)
             && (seen.2 != self.last_seen.2 || (seen.0 as i64 / 3 != self.last_seen.0 as i64 / 3))
         {
-            eprintln!("musify: player {state:?} at {time:.1} s");
+            eprintln!("musify: player {phase:?} at {time:.1} s");
         }
-        let changed = opened || seen != self.last_seen;
+        let changed = seen != self.last_seen;
         self.last_seen = seen;
-        let busy =
-            matches!(state, PlayerState::Playing | PlayerState::Loading) || clip.is_seeking();
+        let busy = matches!(phase, Phase::Playing | Phase::Loading);
         (changed, busy)
     }
-}
 
-/// How far a file's length may stray from the catalogue's and still be the same recording.
-const LENGTH_SLACK: f64 = 5.0;
-
-/// `read`, the length Rune found in the file, if it is one Rune follows (positive) and the
-/// catalogue's `listed` length, when there is one, agrees with it.
-fn trusted_length(read: Option<f64>, listed: f64) -> Option<f64> {
-    let read = read.filter(|d| d.is_finite() && *d > 0.0)?;
-    let agrees = !(listed.is_finite() && listed > 0.0)
-        || (read - listed).abs() <= LENGTH_SLACK.max(listed * 0.05);
-    agrees.then_some(read)
+    fn phase(&self) -> Phase {
+        match &self.engine {
+            None => Phase::Idle,
+            Some(e) if e.failure().is_some() || self.error.is_some() => Phase::Failed,
+            Some(e) if e.ended() => Phase::Ended,
+            Some(e) if e.is_loading() => Phase::Loading,
+            Some(e) if e.is_playing() => Phase::Playing,
+            Some(_) => Phase::Paused,
+        }
+    }
 }
 
 /// A seed for shuffling: the clock's nanoseconds, never zero (xorshift's one dead state).
@@ -894,33 +839,36 @@ mod tests {
     }
 
     #[test]
-    fn the_files_length_is_used_only_when_it_is_the_tracks() {
-        // Nothing read, or nothing Rune follows: the catalogue's and the app's own clock.
-        assert_eq!(trusted_length(None, 180.0), None);
-        assert_eq!(trusted_length(Some(0.0), 180.0), None);
-        assert_eq!(trusted_length(Some(f64::NAN), 180.0), None);
-        // The same recording, a second or two apart.
-        assert_eq!(trusted_length(Some(179.4), 180.0), Some(179.4));
-        assert_eq!(trusted_length(Some(279.0), 282.0), Some(279.0));
-        // A length read off part of the file would pin the bar near the start.
-        assert_eq!(trusted_length(Some(9.8), 180.0), None);
-        assert_eq!(trusted_length(Some(360.0), 180.0), None);
-        // No catalogue length to check against: the file's is all there is.
-        assert_eq!(trusted_length(Some(212.4), 0.0), Some(212.4));
+    fn with_nothing_open_the_bar_rests_at_zero_with_the_catalogue_length() {
+        let mut p = Playback {
+            queue: tracks("a"),
+            index: Some(0),
+            ..Playback::default()
+        };
+        p.queue[0].duration = 200.0;
+        assert_eq!((p.time(), p.duration()), (0.0, 200.0));
+        p.seek(30.0);
+        assert_eq!(p.time(), 0.0);
+        assert!(!p.is_playing() && !p.is_loading());
+        assert_eq!(
+            p.poll(&Api::new("http://localhost:9".into())),
+            (false, false)
+        );
     }
 
     #[test]
-    fn the_clock_runs_from_a_seek_while_playing_and_holds_while_not() {
-        let mut clock = Clock::default();
-        clock.set(42.0, false);
-        assert_eq!(clock.now(), 42.0);
-        clock.run(true);
-        std::thread::sleep(std::time::Duration::from_millis(30));
-        let moved = clock.now();
-        assert!(moved > 42.0 && moved < 43.0, "{moved}");
-        clock.run(false);
-        let held = clock.now();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        assert_eq!(clock.now(), held);
+    fn the_equalizer_and_the_volume_make_what_is_heard() {
+        use crate::equalizer::FLAT;
+        let mut p = Playback::default();
+        assert_eq!(p.mix().gains, FLAT);
+        p.equalize(|eq| eq.apply_preset("rock"));
+        p.set_volume(0.5);
+        let mix = p.mix();
+        assert_eq!((mix.gains[0], mix.preamp_db), (5.0, -3.0));
+        assert!((mix.volume - 0.25).abs() < 1e-6);
+        p.equalize(|eq| eq.set_enabled(false));
+        assert_eq!((p.mix().gains, p.mix().preamp_db), (FLAT, 0.0));
+        p.toggle_muted();
+        assert!(p.mix().muted);
     }
 }
