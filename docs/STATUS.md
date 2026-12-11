@@ -209,7 +209,8 @@ Each of these was made on purpose. Change one only with a reason, and record it 
 
 To port, with the web app as the reference: Listen Together, settings and
 appearance (schemes, accents, wallpapers, glass clarity), Conclude, relax mode, notices,
-downloads, import and export.
+downloads, import and export, and the admin page (overview, users, registration requests,
+announcements, server settings, sending Conclude). The web's glass lab is a tool, not ported.
 
 The account page ("Tài khoản", built 2026-12-11, `src/account.rs`, `src/views/account.rs`) is
 ported; where it differs from the web:
@@ -253,8 +254,8 @@ pages are ported; where they still differ:
 
 The library is ported, without what depends on parts not built yet: the "Đã tải" tab, "Tải
 tất cả" and the "Đã tải về" filter (downloads), "Gửi vào phòng" (rooms), "Nhập playlist"
-(import), the track menu's queue, download, room and artist entries, and the settings
-document of the sync (no appearance settings yet). "Phát tất cả" is tinted
+(import), the track menu's download and room entries, and the settings document of the sync
+(no appearance settings yet). "Phát tất cả" is tinted
 glass in the artwork's accent, as the web's. A playlist open in the library closes with the
 titlebar's back, as the browser's back does on the web; a playlist page has a back button the
 web leaves to the browser.
