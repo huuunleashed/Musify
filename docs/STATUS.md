@@ -931,3 +931,11 @@ Newest last. One entry per milestone or owner request.
   fitted by their long side, so a card stretched 225 px of height). Exe +0.4 MiB. Verified:
   checks pass (143 tests), headless renders at 1× and 2× fill and read sharp. Not verified: a
   window moved to a display of higher scale (the refetch on a scale increase has not run).
+
+- 2026-12-11 — **Windows client: installer rebuilt at 4a0c74e** (cropped artwork at the window's
+  scale) for the owner: 30.3 MiB dist exe, 12.3 MiB `Musify-Setup-0.1.0.exe` (SHA-256
+  4A14F676289F70B4C159151495531A3D8D22EF5F48A79DD2D820134A9EFFEC6B). A silent install carried
+  the same exe, it opened in 157–225 ms, and the silent uninstall left nothing. Memory read
+  174.3 MiB on the first launch (CPU still 0.62 %, the page not at rest) and 135.5 MiB on the
+  second. Every high reading so far came on a first launch after a pause: worth finding out
+  what is still loading then (open).

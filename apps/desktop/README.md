@@ -155,10 +155,14 @@ Output: `installer/output/Musify-Setup-<version>.exe` (git-ignored).
 Measured on this machine (RTX 3050 Laptop GPU, a 2560×1440 display at 100 %), local server,
 signed in, home page loaded, with `scripts/measure.ps1` and 5 s samples. Single runs of the
 same exe vary by tens of MiB (the shipped build below read 196.3, 184.6, then 139–146 MiB within
-an hour), so compare builds alternately, several runs each.
+an hour), so compare builds alternately, several runs each. The high readings have come on
+the first launch after a pause, with the CPU still above 0 % at the sample: the page was not
+yet at rest.
 
 | | exe size | private memory at rest |
 | --- | --- | --- |
+| dist from `Musify-Setup-0.1.0.exe` (4a0c74e), installed, 45 s settle, two runs | 31,784,448 B (30.3 MiB) | 174.3 MiB (0.62 % CPU, first launch), then 135.5 MiB |
+| installer (`Musify-Setup-0.1.0.exe`, 4a0c74e) | 12,932,369 B (12.3 MiB) | — |
 | release, artwork cropped and decoded at the window's scale (2026-12-11), 45 s settle, three runs alternating with the next row | 38,792,192 B (37.0 MiB) | 133.9–135.1 MiB (0 % CPU) |
 | dist from `Musify-Setup-0.1.0.exe` (16c4550), same runs | 31,625,728 B (30.2 MiB) | 139.4–144.7 MiB |
 | installer (`Musify-Setup-0.1.0.exe`, 16c4550) | 12,880,538 B (12.3 MiB) | — |
