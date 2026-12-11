@@ -325,18 +325,34 @@ impl Playback {
             return t;
         }
         let Some(clip) = &self.clip else { return 0.0 };
-        let rune = clip.time();
-        let t = if rune > 0.0 { rune } else { self.clock.now() };
-        t.clamp(0.0, self.duration().max(0.0))
+        self.clip_time(clip).clamp(0.0, self.duration().max(0.0))
     }
 
-    /// The clip's own length once known, else the catalogue's.
+    /// Where the clip is. Rune reads an audio clip's position off its own clock only when it
+    /// knows the file's length; otherwise its `time` stays wherever the last seek put it, and a
+    /// seek froze the bar there (2026-12-11). A length that is not the track's (see
+    /// `rune_length`) would pin the bar too. Anything else follows `clock`.
+    fn clip_time(&self, clip: &Player) -> f64 {
+        if self.rune_length().is_some() {
+            clip.time()
+        } else {
+            self.clock.now()
+        }
+    }
+
+    /// The clip's length as Rune reads it from the file, when it is the track's. The server
+    /// zeroes the lengths in YouTube's fragmented MP4 headers and leaves the fragment index, and
+    /// a length read off part of a file would clamp the bar near its start while the music
+    /// played on, so it has to agree with the catalogue's.
+    fn rune_length(&self) -> Option<f64> {
+        let read = self.clip.as_ref().and_then(Player::duration);
+        trusted_length(read, self.current().map_or(0.0, |t| t.duration))
+    }
+
+    /// The track's length: the file's when it agrees with the catalogue, else the catalogue's.
     pub fn duration(&self) -> f64 {
-        self.clip
-            .as_ref()
-            .and_then(Player::duration)
-            .filter(|d| *d > 0.0)
-            .or_else(|| self.current().map(|t| t.duration))
+        self.rune_length()
+            .or_else(|| self.current().map(|t| t.duration).filter(|d| *d > 0.0))
             .unwrap_or(0.0)
     }
 
@@ -462,11 +478,7 @@ impl Playback {
         match &state {
             PlayerState::Ended if !self.ended => {
                 self.ended = true;
-                let reached = if clip.time() > 0.0 {
-                    clip.time()
-                } else {
-                    self.clock.now()
-                };
+                let reached = self.clip_time(&clip);
                 if reached < 1.0 {
                     // It never really played: moving on would run through the whole queue
                     // in a moment.
@@ -526,6 +538,18 @@ impl Playback {
             matches!(state, PlayerState::Playing | PlayerState::Loading) || clip.is_seeking();
         (changed, busy)
     }
+}
+
+/// How far a file's length may stray from the catalogue's and still be the same recording.
+const LENGTH_SLACK: f64 = 5.0;
+
+/// `read`, the length Rune found in the file, if it is one Rune follows (positive) and the
+/// catalogue's `listed` length, when there is one, agrees with it.
+fn trusted_length(read: Option<f64>, listed: f64) -> Option<f64> {
+    let read = read.filter(|d| d.is_finite() && *d > 0.0)?;
+    let agrees = !(listed.is_finite() && listed > 0.0)
+        || (read - listed).abs() <= LENGTH_SLACK.max(listed * 0.05);
+    agrees.then_some(read)
 }
 
 /// A seed for shuffling: the clock's nanoseconds, never zero (xorshift's one dead state).
@@ -867,5 +891,36 @@ mod tests {
         assert_eq!(Repeat::Off.cycled(), Repeat::All);
         assert_eq!(Repeat::All.cycled(), Repeat::One);
         assert_eq!(Repeat::One.cycled(), Repeat::Off);
+    }
+
+    #[test]
+    fn the_files_length_is_used_only_when_it_is_the_tracks() {
+        // Nothing read, or nothing Rune follows: the catalogue's and the app's own clock.
+        assert_eq!(trusted_length(None, 180.0), None);
+        assert_eq!(trusted_length(Some(0.0), 180.0), None);
+        assert_eq!(trusted_length(Some(f64::NAN), 180.0), None);
+        // The same recording, a second or two apart.
+        assert_eq!(trusted_length(Some(179.4), 180.0), Some(179.4));
+        assert_eq!(trusted_length(Some(279.0), 282.0), Some(279.0));
+        // A length read off part of the file would pin the bar near the start.
+        assert_eq!(trusted_length(Some(9.8), 180.0), None);
+        assert_eq!(trusted_length(Some(360.0), 180.0), None);
+        // No catalogue length to check against: the file's is all there is.
+        assert_eq!(trusted_length(Some(212.4), 0.0), Some(212.4));
+    }
+
+    #[test]
+    fn the_clock_runs_from_a_seek_while_playing_and_holds_while_not() {
+        let mut clock = Clock::default();
+        clock.set(42.0, false);
+        assert_eq!(clock.now(), 42.0);
+        clock.run(true);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let moved = clock.now();
+        assert!(moved > 42.0 && moved < 43.0, "{moved}");
+        clock.run(false);
+        let held = clock.now();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(clock.now(), held);
     }
 }

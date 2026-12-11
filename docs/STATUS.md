@@ -228,9 +228,10 @@ pages are ported; where they still differ:
 - **"Lưu vào thư viện"** on playlist and album pages is not built yet.
 - **"Trộn bài"** plays a shuffled copy of the list: the player has no shuffle mode to switch on
   as the web's collection page does.
-- **Glass:** the mood and genre tiles on the search page are tinted panes with a lit rim over
-  their light, not glass (the home page's are glass), since each pane of glass copies the
-  frame; the search field uses the default optics (the web asks for a smaller bezel there).
+- **Glass:** the mood and genre tiles on the search page are dark panes with a top-lit rim,
+  their light cut off at the tile's corners and softened by extra gradient stops, not glass
+  (the home page's are glass), since each pane of glass copies the frame; the search field
+  uses the default optics (the web asks for a smaller bezel there).
 - **Type:** Inter stands in for Bricolage Grotesque in headings, so they set wider; page titles
   use the desktop's 30 pt rather than the web's fluid 40–80 pt.
 - **Shelves** scroll sideways with Shift and the wheel or a trackpad, without snapping.
@@ -980,3 +981,30 @@ Newest last. One entry per milestone or owner request.
   unit-tested). Not deployed. Owner: export the YouTube cookies again while signed in
   (DEPLOY.md, "YouTube cookies"), then deploy. The player-side half (moving on to the next
   song when one cannot play, rather than stopping) is not done.
+
+- 2026-12-11 — **Windows client: the owner's first feedback on the installed app.** Four
+  reports: the timer did not move while music played, popups showed something wrong before
+  they showed right, the search page's colour blobs looked bad, and the app lacks the
+  equalizer, the account page and the web's polish.
+  - **Popups** (`src/glass.rs`, `views::glass_panel`): a surface that fades is an isolated layer
+    in Rune, and the pane of glass inside it read an empty backdrop until the fade ended, so
+    every popup opened (and closed) as a dark slab with no rim and then turned to glass. The
+    panel is now the lens itself (`glass::lens`, with `effect_applies_opacity`), the shader
+    fades the lens with the panel's opacity, and `pane_with` is gone. Recorded at 60 fps in a
+    real window: the account menu fades in with its glass and rim from the first frame.
+  - **Search tiles** (`views/search.rs`): the light now sits inside a dark pane clipped to its
+    corners, with more gradient stops for the edge the web's lens blurs, a top-lit rim, and the
+    web's hover drift (one scale about a pivot that lands where `translate -38% 18%; scale
+    1.45 1.25` does, 600 ms `ease-out-soft`). It no longer sticks out above the tile.
+  - **The timer** (`src/player.rs`): not reproduced. Against the local server the installed
+    build's exe (dist profile, through UI Automation) and a release build kept time through
+    play, pause, resume and a seek, also behind a proxy that throttled audio to 40 KB/s (the
+    track took 16 s to open there, then kept time). Railway's log for the owner's play
+    (lMQH_xmx1zE, 03:14 UTC) shows one HEAD and three 206s and no error. Two causes the code
+    allows are closed: Rune keeps an audio clip's `time` where the last seek put it when it does
+    not know the file's length (a seek froze the bar), and a length read off part of a file
+    would clamp the bar near the start. The bar now reads Rune only when the file's length
+    agrees with the catalogue's (within 5 s or 5 %), and otherwise the app's own clock, which
+    runs while Rune says Playing; `duration()` takes the catalogue's in that case. Open: if the
+    owner sees it again, what the bar shows (0:00 or a fixed time, and the total).
+  Verified: 145 desktop tests (two new), fmt and clippy clean, headless and real-window renders.

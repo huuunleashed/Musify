@@ -179,7 +179,8 @@ pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 /// A glass surface: the lens first, then the content over it, with the web glass's shadow
 /// (`.lg`: `0 1px 1px` black at 25 %, `0 14px 44px -14px` black at 60 %; a sunken well has only
 /// its inner shade). The shadow stays outside the box as CSS keeps it, or the lens would copy
-/// it from under the glass and darken the surface.
+/// it from under the glass and darken the surface. The panel is the lens itself
+/// (`glass::lens`), so a `transition` on it fades the glass with the content.
 pub fn glass_panel(mark: u32, radius: f32, variant: Variant) -> El {
     glass_panel_with(mark, radius, variant, Optics::DEFAULT)
 }
@@ -187,7 +188,9 @@ pub fn glass_panel(mark: u32, radius: f32, variant: Variant) -> El {
 /// [`glass_panel`] with a surface's own optics, where the web passes `optics={{ … }}`.
 pub fn glass_panel_with(mark: u32, radius: f32, variant: Variant, optics: Optics) -> El {
     let black = |a: f32| rune::oklcha(0.0, 0.0, 0.0, a);
-    let panel = el().radius(radius).shadow_outside();
+    let panel = glass::lens(el(), mark, variant, optics)
+        .radius(radius)
+        .shadow_outside();
     let panel = if variant == Variant::Sunken {
         panel
     } else {
@@ -206,7 +209,7 @@ pub fn glass_panel_with(mark: u32, radius: f32, variant: Variant, optics: Optics
                 ..Default::default()
             })
     };
-    let mut panel = panel.child(glass::pane_with(mark, radius, variant, optics));
+    let mut panel = panel;
     if variant == Variant::Sunken {
         // `inset 0 1px 3px` black at 40 %, drawn over the lens.
         panel = panel.child(

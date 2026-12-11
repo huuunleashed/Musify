@@ -23,10 +23,10 @@
 use std::collections::HashMap;
 use std::num::NonZeroU64;
 
+use rune::El;
 use rune::compose::{Compositor, DeviceKey, Frame};
 use rune::render::{EffectPhase, EffectSite};
 use rune::wgpu;
-use rune::{El, effect};
 
 /// The lens: how wide the bevel is, how far its rim moves the backdrop, and how much red and
 /// blue part at the rim. Points, as the web's `GlassOptics`.
@@ -162,21 +162,25 @@ fn encode(c: rune::Color) -> [f32; 3] {
     [e(c.r), e(c.g), e(c.b)]
 }
 
-/// A glass pane filling its parent, to put first among the parent's children (see
-/// `views::glass_panel`). `mark` must be unique among the glass on screen at once; `radius`
-/// matches the parent's; `optics` is `Optics::DEFAULT` unless the web passes its own.
-pub fn pane_with(mark: u32, radius: f32, variant: Variant, optics: Optics) -> El {
-    effect(mark)
+/// Makes `surface` itself glass (see `views::glass_panel`): the lens is drawn first, over the
+/// real backdrop, then the surface's own fill, border and children; the lens takes the
+/// surface's rounded corners. `mark` must be unique among the glass on screen at once;
+/// `optics` is `Optics::DEFAULT` unless the web passes its own.
+///
+/// The surface's fade is the lens's to apply (`effect_applies_opacity`). A surface that fades
+/// is an isolated layer, and a pane of glass inside one saw an empty backdrop until the fade
+/// ended: a popup opened as a blank slab and only then showed its glass (2026-12-11).
+pub fn lens(surface: El, mark: u32, variant: Variant, optics: Optics) -> El {
+    surface
+        .effect(mark)
         .effect_backdrop(true)
+        .effect_applies_opacity(true)
         .effect_data([
             variant.index(),
             optics.bezel,
             optics.refraction,
             optics.dispersion,
         ])
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .radius(radius)
-        .a11y_hidden()
 }
 
 /// Marks for the glass on screen: each surface that can show at once has its own.
@@ -243,7 +247,7 @@ struct Slot {
     tint: vec4f,      // straight sRGB rgb, alpha
     light: vec4f,     // light x, y (towards the light), specular strength, profile peak
     clip: vec4f,      // scissor x, y, w, h in device px
-    flags: vec4f,     // 1 when the target stores linear light (an sRGB view)
+    flags: vec4f,     // x: 1 when the target stores linear light (an sRGB view); y: opacity
 }
 @group(0) @binding(0) var<uniform> u: Slot;
 @group(0) @binding(1) var backdrop: texture_2d<f32>;
@@ -384,7 +388,9 @@ fn fs(in: V) -> @location(0) vec4f {
     }
 
     let out = select(col, to_linear(col), u.flags.x > 0.5);
-    return vec4f(out * coverage, coverage);
+    // The surface's fade (`flags.y`): the lens fades with it, premultiplied.
+    let a = coverage * u.flags.y;
+    return vec4f(out * a, a);
 }
 "#;
 
@@ -561,7 +567,7 @@ impl<S: 'static> Compositor<S> for Glass {
                     m.tint,
                     [light[0], light[1], SPECULAR, peak],
                     clip,
-                    [linear, 0.0, 0.0, 0.0],
+                    [linear, s.opacity.clamp(0.0, 1.0), 0.0, 0.0],
                 ];
                 let bytes: Vec<u8> = slot
                     .iter()

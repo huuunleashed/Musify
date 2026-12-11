@@ -96,6 +96,10 @@ pub mod motion {
     pub fn rise() -> Spring {
         Spring::new(0.38, 0.06)
     }
+    /// A slow settle for light that drifts on hover (`600ms var(--ease-out-soft)`).
+    pub fn soft() -> rune::Curve {
+        rune::Curve::tween(0.6, rune::Easing::cubic(0.22, 1.0, 0.36, 1.0))
+    }
 }
 
 /// The aurora's four lights before any artwork has played (`aurora.css` initial values).

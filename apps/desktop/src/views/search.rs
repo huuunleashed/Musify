@@ -345,15 +345,19 @@ fn tiles(s: &State, key: &str, title: &str, list: &[GenreChip], tile_w: f32) -> 
         .child(grid)
 }
 
-/// A mood or genre with its colour lit behind it. The web makes each tile a pane of glass that
-/// bends the light at its rim; glass costs a copy of the frame per pane, so here the tile is a
-/// tinted pane with a lit rim over the same light, and the light brightens on hover.
+/// A mood or genre with its colour lit inside it. The web makes each tile a pane of glass whose
+/// light sits under it, cut off at the tile's edge and softened by the lens. Glass costs a copy
+/// of the frame per pane and this page has dozens, so here the tile is a dark pane, clipped to
+/// its corners, over a softer light, with the top-lit rim the glass has. On hover the light
+/// spreads down and to the left, as `.genre-tile:hover .genre-light` does.
 fn genre_tile(s: &State, g: &GenreChip, w: f32, key: String) -> El {
     let t = &s.theme;
     const H: f32 = 72.0;
+    const RADIUS: f32 = 22.0;
     let hue = rune::color::hex(&g.color).unwrap_or(t.accent);
     let id = g.id.clone();
-    // `.genre-light`: `inset: -18% -4% 34% 44%`, a radial glow out to its closest sides.
+    // `.genre-light`: `inset: -18% -4% 34% 44%`, a radial glow out to its closest sides. The
+    // web's lens blurs it; the extra stops give the same soft edge without one.
     let (lw, lh) = (w * 0.60, H * 0.84);
     let light = el()
         .absolute(w * 0.44, -H * 0.18)
@@ -361,9 +365,20 @@ fn genre_tile(s: &State, g: &GenreChip, w: f32, key: String) -> El {
         .radial_gradient(
             [0.5, 0.5],
             [lw / 2.0, lh / 2.0],
-            [(0.0, hue), (0.5, hue.alpha(0.55)), (1.0, hue.alpha(0.0))],
+            [
+                (0.0, hue.alpha(0.95)),
+                (0.3, hue.alpha(0.7)),
+                (0.6, hue.alpha(0.28)),
+                (0.85, hue.alpha(0.06)),
+                (1.0, hue.alpha(0.0)),
+            ],
         )
+        // Hover: `translate: -38% 18%; scale: 1.45 1.25`. One scale about a pivot right of the
+        // light lands its centre where that translate and scale put it.
+        .origin(1.59, -0.01)
+        .group_scale(1.35)
         .group_opacity(0.8, 1.0)
+        .group_motion(motion::soft(), motion::soft())
         .a11y_hidden();
     el().key(key)
         .role("link")
@@ -372,6 +387,9 @@ fn genre_tile(s: &State, g: &GenreChip, w: f32, key: String) -> El {
         .press_on_return()
         .cursor(Cursor::Pointer)
         .size(w, H)
+        .radius(RADIUS)
+        .clip_rounded(RADIUS)
+        .fill(oklcha(0.13, 0.015, 265.0, 0.62))
         .hover_group()
         .press_scale(0.97)
         .press_motion(motion::snappy(), motion::snappy())
@@ -380,9 +398,9 @@ fn genre_tile(s: &State, g: &GenreChip, w: f32, key: String) -> El {
         .child(
             row()
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .radius(22.0)
-                .fill(oklcha(0.22, 0.02, 265.0, 0.22))
-                .border(1.0, Color::WHITE.alpha(0.12))
+                .radius(RADIUS)
+                .fill(oklcha(0.18, 0.02, 265.0, 0.18))
+                .border_gradient(1.0, Color::WHITE.alpha(0.34), Color::WHITE.alpha(0.08))
                 .px(16.0)
                 .pb(12.0)
                 .gap(8.0)
