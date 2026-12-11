@@ -1190,6 +1190,16 @@ Newest last. One entry per milestone or owner request.
   (4.7 %). The lights now also hold where they are while the window is behind another one
   (`App::on_focus`, `aurora::Breath::Hold`) and pick up from there on their own clock rather
   than jump; Reduce Motion still rests them. A test keeps a 10 Hz step under one level per
-  pixel (5 Hz would step two). Release build, home page: 2.7 % of a core in front, 0.2 %
-  behind a Notepad window, 153 MiB private. Headless with the window blurred, the field
+  pixel (5 Hz would step two). Release build, home page: 2.7 % of a core in front signed
+  out, 6.5–10 % signed in (the four glass stat cards redraw with every breath), 0.2 % behind
+  a Notepad window, 153 MiB private. Headless with the window blurred, the field
   stood still from 14 s to 20 s. 215 desktop tests (two new).
+- 2026-12-11 — **Windows client: installer rebuilt at eb526c0** for the owner to try the
+  equalizer, the account page, the client's own playback and the web's look:
+  `scripts/package.ps1` gave a 31.2 MiB dist exe and a 12.5 MiB `Musify-Setup-0.1.0.exe`
+  (SHA-256 `14BA74BE5CB5895710F345625A19BAA2C5F630525890EA70FA6451981FD40921`), with the
+  fonts' OFL licences in `{app}\licenses`. The dist exe, against the local server with scratch
+  app data, opened signed in on the home page; at rest 6.6 % of a core in front and 0.16 %
+  behind another window, 151–157 MiB private. Not played in the dist build (it would sound on
+  the owner's speakers at 60 %); the playback code has no `unsafe`, and the release build
+  played in a real window.
