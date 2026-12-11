@@ -51,7 +51,7 @@ How the live service is set up (project `musify`, service `musify`, environment
 | Setting | Value | Why |
 | --- | --- | --- |
 | Source | GitHub `huuunleashed/Musify`, branch `main` | Redeploys on push once Railway's GitHub app can see the repository (below); until then, `railway redeploy --service musify --from-source --yes` deploys the latest commit. |
-| Watch paths | `apps/server/**`, `apps/web/**`, `backend/**`, `deploy/**`, `Dockerfile`, `.dockerignore`, `package.json`, `package-lock.json` | A docs-only push does not rebuild. |
+| Watch paths | `apps/server/**`, `apps/web/**`, `backend/**`, `deploy/**`, `Dockerfile`, `.dockerignore`, `package.json`, `package-lock.json` | A docs-only push does not rebuild. Railway seems to judge a push by its newest commit alone: on 2026-12-11 a push of 24 commits whose last touched only `apps/desktop` deployed nothing, server changes and all. After such a push, run `railway redeploy --service musify --from-source --yes`. |
 | Builder | `Dockerfile` | |
 | Region | Singapore (`asia-southeast1-eqsg3a`), one replica | Closest to Vietnam. A volume allows only one replica. |
 | Health check | `/api/health`, 300 s | A new deployment takes over only once the server answers. |

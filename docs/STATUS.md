@@ -356,9 +356,9 @@ Features:
 
 ## Next up
 
-1. Audio on the live server: deploy the lookup fixes of 2026-12-11 (log) and export
-   the YouTube cookies again while signed in; then confirm, signed in, that whole
-   songs play to the end, and read `issued_apart` on the CDN's refusals.
+1. Audio on the live server: the lookup fixes of 2026-12-11 are deployed (log); store
+   the signed-in cookie export on Railway, then confirm, signed in, that whole songs
+   play to the end, and read `issued_apart` on the CDN's refusals.
 2. Make yt-dlp's time limit a setting and give the quick start more room on slow
    hosts (at 0.1 CPU yt-dlp needs about 60 s against a fixed 25 s), so a free
    0.1-CPU host becomes an option again.
@@ -978,9 +978,13 @@ Newest last. One entry per milestone or owner request.
   the quick start and the join (about 4 s each, both joins logged), and answered a video that
   does not exist after one lookup (3.2 s), then again in 3 ms without asking YouTube. Not
   verified: a bot check or a CDN refusal for real (neither can be had from here; both paths are
-  unit-tested). Not deployed. Owner: export the YouTube cookies again while signed in
-  (DEPLOY.md, "YouTube cookies"), then deploy. The player-side half (moving on to the next
-  song when one cannot play, rather than stopping) is not done.
+  unit-tested). Pushed with the Windows client's 23 unpushed commits (`5544aae..5816a5e`) and
+  deployed on Railway as `cece1b4d` (03:57 UTC; the push itself deployed nothing, see the
+  watch paths in DEPLOY.md): health 200, and the start log leaves the cookie way out
+  (`ways=visionos; web_music`) because the live cookies are still signed out. A signed-in
+  export is ready on the owner's machine; storing it on Railway is the owner's step. The
+  player-side half (moving on to the next song when one cannot play, rather than stopping)
+  is not done.
 
 - 2026-12-11 — **Windows client: the owner's first feedback on the installed app.** Four
   reports: the timer did not move while music played, popups showed something wrong before
