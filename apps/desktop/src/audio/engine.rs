@@ -23,6 +23,8 @@ use super::filter::{Chain, Mix};
 use super::local::LocalFile;
 use super::mp4::{Demuxer, Source};
 use super::ring::{self, Ring};
+use super::spectrum::FFT_SIZE;
+use super::tap::Tap;
 use crate::stream;
 
 /// How far ahead of the device the decoder runs. Bytes the network is late with eat into this
@@ -57,6 +59,8 @@ struct Feed {
     starved: AtomicBool,
     /// Every frame of the track has been handed to the device.
     drained: AtomicBool,
+    /// What went out, mixed to one channel, for the spectrum analyser to read.
+    tap: Tap,
     waker: Option<Waker>,
 }
 
@@ -88,6 +92,10 @@ impl Feed {
         let n = ring.render(info.frame_index(), out, &mut |s| chain.process(s));
         let (done, exhausted) = (ring.is_done(), ring.exhausted());
         drop(ring);
+        // What the speakers are about to play, for the analyser: wait-free, so it cannot hold
+        // the callback up.
+        self.tap
+            .write(info.frame_index(), &out[..n * aac::CHANNELS], aac::CHANNELS);
         self.wake.notify_one();
         if n < want && !done {
             if !self.starved.swap(true, Ordering::AcqRel) {
@@ -156,6 +164,7 @@ impl Engine {
             mix: Mutex::new(Some(mix)),
             starved: AtomicBool::new(false),
             drained: AtomicBool::new(false),
+            tap: Tap::default(),
             waker,
         });
         let shared = Arc::new(Shared {
@@ -243,6 +252,20 @@ impl Engine {
             }
             _ => c.start_at,
         }
+    }
+
+    /// Fills `into` (at most `FFT_SIZE` frames) with the mono mix of the frames just before the
+    /// one the speakers are playing now, oldest first, and says the sample rate; `None` while
+    /// nothing is playing, or the callback got ahead of the read (the next frame reads again).
+    pub fn heard(&self, into: &mut [f32]) -> Option<u32> {
+        debug_assert!(into.len() <= FFT_SIZE);
+        let c = self.control();
+        let (rate, out) = (c.rate?, c.output.as_ref()?);
+        if !c.playing || c.ended {
+            return None;
+        }
+        let heard = out.position().heard_frames();
+        self.shared.feed.tap.read(heard, into).then_some(rate)
     }
 
     /// The length the file's index gives.
@@ -631,6 +654,7 @@ mod tests {
             mix: Mutex::new(None),
             starved: AtomicBool::new(false),
             drained: AtomicBool::new(false),
+            tap: Tap::default(),
             waker: None,
         });
         let epoch = lock(&feed.ring).reset(0);
@@ -696,5 +720,40 @@ mod tests {
             after > paused + u64::from(RATE) / 10,
             "{paused} then {after}"
         );
+    }
+    #[test]
+    fn the_tap_holds_what_the_device_plays_for_the_analyser() {
+        use super::super::spectrum::Analyser;
+        let (feed, output, epoch) = playing_feed();
+        // Two seconds of a 1 kHz tone, quiet, in both channels.
+        let tone: Vec<f32> = (0..RATE as usize * 2)
+            .flat_map(|i| {
+                let v = 0.01 * (std::f32::consts::TAU * 1000.0 * i as f32 / RATE as f32).sin();
+                [v, v]
+            })
+            .collect();
+        lock(&feed.ring).push(epoch, 0, &tone);
+        output.play();
+        sleep(Duration::from_millis(600));
+        let heard = output.position().heard_frames();
+        assert!(heard > u64::from(RATE) / 4, "heard {heard}");
+        let mut window = vec![0.0; FFT_SIZE];
+        assert!(feed.tap.read(heard, &mut window));
+        let mut analyser = Analyser::default();
+        let bytes = analyser.analyse(&window, 5.0);
+        let (bin, level) = bytes
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, b)| **b)
+            .expect("a spectrum");
+        // 1 kHz is bin 42.7 of 23.4 Hz; the level is what a 0.01 tone gives (about −54 dB).
+        assert!((42..=43).contains(&bin), "peak in bin {bin}");
+        assert!((120..=175).contains(level), "level {level}");
+        // The pause: the callback stops, and the window holds what was last heard.
+        output.pause();
+        sleep(Duration::from_millis(100));
+        let held = output.position().heard_frames();
+        sleep(Duration::from_millis(200));
+        assert_eq!(output.position().heard_frames(), held);
     }
 }

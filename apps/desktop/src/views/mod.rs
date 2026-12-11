@@ -24,6 +24,7 @@ mod mix;
 mod nav;
 mod notices;
 mod now_playing;
+mod relax;
 mod search;
 mod settings;
 mod settings_menu;
@@ -46,12 +47,64 @@ pub const PAGE_PAD: f32 = 40.0;
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let (w, h) = cx.window_size();
     s.appearance.see(cx);
+    // The page, relax mode's screen, or both while the circle that opens and closes it runs:
+    // one over the other, the upper with a hole growing in it (`design/reveal.ts`).
+    let stack = el().key("stack").w_full().h_full().on_pointer_move_local(
+        |s: &mut State, p: rune::PointerEvent, tx: &mut Tx| {
+            s.relax.pointer = Some((p.window_x, p.window_y));
+            // Moving wakes the toolbar; nothing on the screen needs building for it.
+            tx.live_only();
+            if s.relax.is_on() {
+                s.relax.touch();
+                tx.request_poll();
+            }
+        },
+    );
+    match s.relax.scene() {
+        crate::relax::Scene::App => stack.child(app(s, (w, h))),
+        crate::relax::Scene::Relax => stack.child(relax_scene(s, (w, h))),
+        crate::relax::Scene::Reveal(r) => {
+            let radius = r.progress * crate::relax::covering_radius(r.origin, (w, h));
+            let hole = [r.origin.0, r.origin.1];
+            let (page, screen) = (app(s, (w, h)), relax_scene(s, (w, h)));
+            if r.entering {
+                stack
+                    .child(screen)
+                    .child(page.cutout_circle(hole, radius, radius))
+            } else {
+                stack
+                    .child(page)
+                    .child(screen.cutout_circle(hole, radius, radius))
+            }
+        }
+    }
+}
+
+/// Relax mode's screen, with what can open over it: the player's sheet and its equalizer, the
+/// sign-in, the toast.
+fn relax_scene(s: &State, (w, h): (f32, f32)) -> El {
+    let mut root = relax::screen(s, (w, h)).child(now_playing::now_playing(s, (w, h)));
+    if let Some(dialog) = equalizer::dialog(s, (w, h)) {
+        root = root.child(dialog);
+    }
+    if let Some(form) = &s.sign_in {
+        root = root.child(sign_in::sign_in(s, form));
+    }
+    if let Some(toast) = toast::toast(s) {
+        root = root.child(toast);
+    }
+    root
+}
+
+/// The page, with the chrome over it and every dialog.
+fn app(s: &State, cx: (f32, f32)) -> El {
+    let (w, h) = cx;
     let mut root = el()
         .key("root")
         .w_full()
         .h_full()
         .fill(s.theme.bg)
-        .child(aurora(s))
+        .child(aurora(s, false))
         .child(if matches!(s.route, Route::Conclude(_)) {
             // The deck takes the whole window, not the padded column the other pages scroll in.
             conclude::stage(s, (w, h))
@@ -116,7 +169,9 @@ const DRIFT_ORIGIN: (f32, f32) = (0.5 + 0.015 / 0.07, 0.5 + 0.01 / 0.07);
 
 /// The field behind everything: the aurora picture stretched over the window, and grain; or
 /// the listener's wallpaper under a scrim of the canvas colour (`AuroraField`).
-fn aurora(s: &State) -> El {
+/// `lighter`: relax mode's wallpaper, whose scrim is nearly gone, with no page text to keep
+/// readable.
+fn aurora(s: &State, lighter: bool) -> El {
     let field = el()
         .key("aurora")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -124,6 +179,7 @@ fn aurora(s: &State) -> El {
     if let Some(id) = s.appearance.backdrop.shown() {
         // A new picture is a new element, so it fades in rather than snapping.
         let dim = s.settings.dim(s.theme.tone);
+        let dim = if lighter { dim.min(0.15) } else { dim };
         let picture = el()
             .key(format!("wallpaper-{id}"))
             .w_full()
@@ -216,12 +272,20 @@ fn page(s: &State, width: f32) -> El {
         Route::Notices => "page-notices".to_owned(),
         Route::Conclude(_) => "page-conclude".to_owned(),
     };
+    // Where it is scrolled, for relax mode to give back (the web hides the page and keeps it).
+    let scrolled = s.relax.page_scroll.clone();
+    let scroll_key = key.clone();
     col()
         .key(key)
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .min_h(0.0)
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
+        })
+        .on_scroll_offset(move |at: rune::ScrollPos| {
+            if let Ok(mut saved) = scrolled.lock() {
+                *saved = (scroll_key.clone(), at.offset[1]);
+            }
         })
         .child(
             col()
@@ -245,6 +309,10 @@ fn is_back_key(ev: &KeyEvent) -> bool {
 /// Keys that work anywhere a text field is not taking them (`player/useShortcuts.ts`).
 pub fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     use rune::{Key, MediaKey};
+    // T opens relax mode and Escape leaves it.
+    if crate::relax::on_key(s, ev, tx) {
+        return true;
+    }
     if now_playing::on_key(s, ev, tx) {
         return true;
     }

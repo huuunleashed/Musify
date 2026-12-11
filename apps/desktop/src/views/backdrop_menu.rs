@@ -15,10 +15,10 @@ use crate::theme::{Theme, font, motion};
 /// `sm:w-[23rem]`: a wide popover.
 const WIDTH: f32 = 368.0;
 
-/// The styles this client draws, in the web's order, with what each says
-/// (`STYLES`). "Theo nhịp" follows the music's spectrum, which the client does not analyse yet,
-/// so it is not offered.
-const STYLES: [(PlayerBackdrop, &str, &str); 3] = [
+/// The styles, in the web's order, with what each says (`STYLES`). "Theo nhịp" follows the
+/// music's spectrum; the web adds that on an iPhone or iPad it is an imitation, which does not
+/// apply here.
+const STYLES: [(PlayerBackdrop, &str, &str); 4] = [
     (
         PlayerBackdrop::Aurora,
         "Hào quang",
@@ -30,20 +30,16 @@ const STYLES: [(PlayerBackdrop, &str, &str); 3] = [
         "Một vòng màu xoay chậm phía sau.",
     ),
     (
+        PlayerBackdrop::Pulse,
+        "Theo nhịp",
+        "Màu phồng lên theo tiếng trầm và giọng.",
+    ),
+    (
         PlayerBackdrop::Still,
         "Tĩnh",
         "Màu của ảnh bìa, không chuyển động.",
     ),
 ];
-
-/// What a choice the client cannot draw stands for on the buttons: "Theo nhịp", synced from the
-/// web, shows "Hào quang", which is what is drawn.
-fn shown_style(style: PlayerBackdrop) -> PlayerBackdrop {
-    match style {
-        PlayerBackdrop::Pulse => PlayerBackdrop::Aurora,
-        other => other,
-    }
-}
 
 /// `1,5×`.
 fn speed_label(value: f32) -> String {
@@ -67,7 +63,7 @@ pub(super) fn player_backdrop_controls(s: &State, prefix: &str, width: f32) -> E
     let t = &s.theme;
     let m = &s.settings.motion;
     let reduced = s.appearance.reduced;
-    let chosen = shown_style(m.player);
+    let chosen = m.player;
     // `grid-cols-2 gap-1.5`.
     let half = ((width - 6.0) / 2.0).floor();
     let mut grid = row().w_full().flex_wrap().gap(6.0).mt(6.0);
@@ -365,12 +361,16 @@ mod tests {
     }
 
     #[test]
-    fn a_style_the_client_cannot_draw_shows_as_the_default() {
-        assert_eq!(shown_style(PlayerBackdrop::Pulse), PlayerBackdrop::Aurora);
-        assert_eq!(shown_style(PlayerBackdrop::Flow), PlayerBackdrop::Flow);
-        // Every style offered has a word and a hint.
+    fn every_style_the_web_offers_is_offered_in_its_order_with_its_words() {
+        let words: Vec<_> = STYLES.iter().map(|(_, label, _)| *label).collect();
+        assert_eq!(words, ["Hào quang", "Lưu chuyển", "Theo nhịp", "Tĩnh"]);
         for (style, label, hint) in STYLES {
             assert!(!label.is_empty() && !hint.is_empty(), "{style:?}");
         }
+        let pulse = STYLES.iter().find(|(s, _, _)| *s == PlayerBackdrop::Pulse);
+        assert_eq!(
+            pulse.map(|(_, _, hint)| *hint),
+            Some("Màu phồng lên theo tiếng trầm và giọng.")
+        );
     }
 }

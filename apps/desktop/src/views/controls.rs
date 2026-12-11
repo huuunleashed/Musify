@@ -26,6 +26,7 @@ pub(super) enum Sym {
     UserRound,
     Download,
     Upload,
+    Sofa,
 }
 
 pub(super) fn symbol(which: Sym, size: f32, color: Color) -> El {
@@ -54,6 +55,9 @@ pub(super) fn symbol(which: Sym, size: f32, color: Color) -> El {
         Sym::UserRound => "M12 13a5 5 0 1 0 0-10a5 5 0 1 0 0 10M20 21a8 8 0 0 0-16 0",
         Sym::Download => "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3",
         Sym::Upload => "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12",
+        Sym::Sofa => {
+            "M20 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v3M2 16a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5a2 2 0 0 0-4 0v1.5a.5.5 0 0 1-.5.5h-11a.5.5 0 0 1-.5-.5V11a2 2 0 0 0-4 0zM4 18v2M20 18v2M12 4v9"
+        }
     };
     let width = match which {
         Sym::Check => (size / 12.0).max(1.4) * 1.5,

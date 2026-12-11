@@ -137,6 +137,8 @@ pub struct State {
     pub conclude: crate::conclude::Conclude,
     /// Thông báo: the unread notices and the maintenance banner (`notices.rs`).
     pub notices: crate::notices::Notices,
+    /// Chế độ thư giãn: the screen of widgets (`relax.rs`).
+    pub relax: crate::relax::Relax,
     /// The line of feedback after an action (`views::toast`).
     pub toast: crate::toast::Toasts,
     /// What to play once the listener has signed in.
@@ -178,6 +180,7 @@ impl Default for State {
             admin: Default::default(),
             conclude: Default::default(),
             notices: Default::default(),
+            relax: Default::default(),
             toast: Default::default(),
             pending: None,
             charter: Latest::default(),
@@ -199,6 +202,7 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.now_playing.setup(waker.clone());
     s.library.setup(waker.clone());
     crate::downloads::setup(s, waker.clone());
+    s.relax.setup(waker.clone(), s.downloads.local().clone());
     crate::importing::setup(s, waker.clone());
     s.account_page.setup(waker.clone());
     s.admin.setup(waker.clone());
@@ -529,6 +533,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     crate::os::smtc::sync(s);
 
     changed |= crate::now_playing::poll(s, now, tx);
+    changed |= crate::relax::poll(s, now, tx);
     // The look: scheme, accent, the aurora's lights and breath, the glass, the wallpaper.
     changed |= crate::appearance::poll(s, now, tx);
 

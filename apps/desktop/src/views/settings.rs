@@ -189,14 +189,15 @@ fn library_section(s: &State, title: &str) -> El {
 }
 
 /// `SHORTCUTS`, the ones this window has.
-const SHORTCUTS: [(&str, &str); 7] = [
+const SHORTCUTS: [(&str, &str); 8] = [
     ("Space hoặc K", "Phát / tạm dừng"),
     ("← →", "Tua 5 giây"),
     ("Shift + ← →", "Bài trước / bài tiếp"),
     ("↑ ↓", "Âm lượng"),
     ("M", "Tắt / bật tiếng"),
     ("/", "Tìm kiếm"),
-    ("Esc", "Đóng trình phát"),
+    ("T", "Chế độ thư giãn"),
+    ("Esc", "Đóng trình phát, thoát Chế độ thư giãn"),
 ];
 
 /// The widest key combination ("Space hoặc K") with its padding.
@@ -416,7 +417,8 @@ fn appearance(s: &State, window: f32, avail: f32) -> El {
                 .child(accents(s))
                 .child(wallpapers(s, avail, gap))
                 .child(motion(s, window, avail))
-                .child(lyrics(s, avail)),
+                .child(lyrics(s, avail))
+                .child(relax(s)),
         )
 }
 
@@ -978,10 +980,37 @@ fn lyrics(s: &State, avail: f32) -> El {
         t,
         "settings-lyrics",
         "Lời bài hát",
-        Some("Phông chữ của lời trong trình phát."),
+        Some(
+            "Phông chữ của lời trong trình phát. Ô lời bài hát ở Chế độ thư giãn theo phông này, hoặc chọn phông riêng.",
+        ),
         col()
             .w(width)
             .child(lyric_font_picker(s, "settings", width)),
+    )
+}
+
+// -- relax mode
+
+/// "Chế độ thư giãn": what it is, and the way in.
+fn relax(s: &State) -> El {
+    let t = &s.theme;
+    group(
+        t,
+        "settings-relax",
+        "Chế độ thư giãn",
+        Some(
+            "Một màn hình tiện ích trên nền chuyển động: đồng hồ, sóng nhạc, lời bài hát, lịch, ghi chú, hẹn giờ tập trung và nhiều hơn. Tự sắp xếp trên lưới, mỗi kiểu màn hình một bố cục. Phím T để mở, Esc để quay lại.",
+        ),
+        pill_button(
+            t,
+            "settings-relax-open",
+            "Mở Chế độ thư giãn",
+            Some(Sym::Sofa),
+            |s: &mut State, _: &mut Tx| {
+                let origin = s.relax.origin();
+                crate::relax::enter(s, origin);
+            },
+        ),
     )
 }
 
@@ -1020,11 +1049,12 @@ mod tests {
     }
 
     #[test]
-    fn the_shortcuts_are_the_ones_the_window_has() {
-        // The web's seven, but "T" (relax mode, which is not built here); "Esc" says only what
-        // it does here.
-        assert_eq!(SHORTCUTS.len(), 7);
-        assert!(SHORTCUTS.iter().all(|(k, _)| *k != "T"));
-        assert_eq!(SHORTCUTS[6], ("Esc", "Đóng trình phát"));
+    fn the_shortcuts_are_the_webs_eight() {
+        assert_eq!(SHORTCUTS.len(), 8);
+        assert_eq!(SHORTCUTS[6], ("T", "Chế độ thư giãn"));
+        assert_eq!(
+            SHORTCUTS[7],
+            ("Esc", "Đóng trình phát, thoát Chế độ thư giãn")
+        );
     }
 }
