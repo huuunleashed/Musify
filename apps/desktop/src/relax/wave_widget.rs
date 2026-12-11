@@ -9,9 +9,21 @@ use super::paint::{self, Canvas, Orb, Rgb};
 use super::wave::{self, Heard, Memory, Rng, STRAND_FREQUENCY, STRANDS};
 
 /// Seconds between pictures while the wave moves.
-pub const TICK: f64 = 1.0 / 30.0;
+const TICK: f64 = 1.0 / 30.0;
 /// And with motion reduced: the web draws every 125 ms.
-pub const TICK_REDUCED: f64 = 0.125;
+const TICK_REDUCED: f64 = 0.125;
+/// The orb's light drifts and swells slowly, and is the costliest picture to paint: half as
+/// many a second.
+const TICK_ORB: f64 = 2.0 / 30.0;
+
+/// Seconds between this style's pictures while it moves.
+pub fn tick(style: Style, reduced: bool) -> f64 {
+    match (reduced, style) {
+        (true, _) => TICK_REDUCED,
+        (false, Style::Orb) => TICK_ORB,
+        (false, _) => TICK,
+    }
+}
 /// The longest step the wave's own clock takes, as the web's.
 const LONGEST_STEP: f64 = 0.1;
 /// The wave and the silk settle below this much motion; bars below this.
@@ -98,14 +110,14 @@ impl WaveWidget {
     /// Whether the picture is due: it is not made yet, its shape changed, or the wave moves and
     /// the next picture's time has come.
     pub fn due(&self, now: f64, size: (f32, f32), ratio: f32, style: Style, reduced: bool) -> bool {
-        let want = made_for(size, ratio, style);
+        let want = made_for(size, density(ratio, style), style);
         if self.made != Some(want) {
             return true;
         }
         if self.settled {
             return false;
         }
-        let tick = if reduced { TICK_REDUCED } else { TICK };
+        let tick = tick(style, reduced);
         // Once per cell of the clock, not a tick after the last picture: the backdrop's cells begin
         // on the same lines, so the two are drawn in one frame.
         self.last
@@ -124,6 +136,7 @@ impl WaveWidget {
         heard: Heard,
         colours: [Rgb; 3],
     ) {
+        let ratio = density(ratio, style);
         let made = made_for(size, ratio, style);
         let seconds =
             self.last
@@ -200,6 +213,16 @@ impl WaveWidget {
     /// The music is back: the wave moves again.
     pub fn wake(&mut self) {
         self.settled = false;
+    }
+}
+
+/// Pixels of the picture to a point of the widget. The orb is all soft light, and the most costly
+/// to paint, so it is made at one to a point and the display scales it up.
+fn density(ratio: f32, style: Style) -> f32 {
+    if style == Style::Orb {
+        ratio.min(1.0)
+    } else {
+        ratio
     }
 }
 
@@ -388,6 +411,27 @@ mod tests {
         assert!(w.due(0.034, (300.0, 100.0), 1.0, Style::Wave, false));
         assert!(!w.due(0.05, (300.0, 100.0), 1.0, Style::Wave, true));
         assert!(w.due(0.13, (300.0, 100.0), 1.0, Style::Wave, true));
+    }
+
+    #[test]
+    fn the_orb_is_made_at_half_the_rate_and_one_pixel_to_a_point() {
+        assert!((tick(Style::Orb, false) - 2.0 * tick(Style::Wave, false)).abs() < 1e-9);
+        assert!((tick(Style::Orb, true) - tick(Style::Wave, true)).abs() < 1e-9);
+        let mut orb = WaveWidget::new(4);
+        orb.step(
+            0.0,
+            (300.0, 300.0),
+            2.0,
+            Style::Orb,
+            Some((&loud(), 23.4)),
+            COLOURS,
+        );
+        assert_eq!(orb.pixels.size(), (300, 300));
+        assert!(!orb.due(0.04, (300.0, 300.0), 2.0, Style::Orb, false));
+        assert!(orb.due(0.07, (300.0, 300.0), 2.0, Style::Orb, false));
+        let mut wave = WaveWidget::new(5);
+        wave.step(0.0, (300.0, 300.0), 2.0, Style::Wave, None, COLOURS);
+        assert_eq!(wave.pixels.size(), (600, 600));
     }
 
     #[test]

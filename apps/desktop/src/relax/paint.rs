@@ -61,7 +61,12 @@ impl Canvas {
         let mut out = Vec::with_capacity(self.px.len());
         for p in self.px.as_chunks::<4>().0 {
             let a = p[3];
-            let un = if a > 0.0 { 1.0 / a } else { 0.0 };
+            // Most of a wave's picture is clear: no division for those.
+            if a <= 0.0 {
+                out.extend_from_slice(&[0; 4]);
+                continue;
+            }
+            let un = 1.0 / a;
             for c in &p[..3] {
                 out.push(((c * un).clamp(0.0, 1.0) * 255.0).round() as u8);
             }
@@ -248,8 +253,17 @@ pub fn draw_orb(c: &mut Canvas, orb: &Orb) {
     // The halo: first colour, fading out from 70 % of the ball to the widget's reach.
     let (halo_in, halo_out) = (radius * 0.7, orb.reach);
     let first_alpha = orb.halo;
-    for py in 0..c.h {
-        for px in 0..c.w {
+    // Only the square the halo reaches into is looked at.
+    let (hx0, hx1) = (
+        (x - halo_out).floor().max(0.0) as usize,
+        ((x + halo_out).ceil().max(0.0) as usize).min(c.w),
+    );
+    let (hy0, hy1) = (
+        (y - halo_out).floor().max(0.0) as usize,
+        ((y + halo_out).ceil().max(0.0) as usize).min(c.h),
+    );
+    for py in hy0..hy1 {
+        for px in hx0..hx1 {
             let d = ((px as f32 + 0.5 - x).powi(2) + (py as f32 + 0.5 - y).powi(2)).sqrt();
             if d >= halo_out {
                 continue;
@@ -283,11 +297,12 @@ pub fn draw_orb(c: &mut Canvas, orb: &Orb) {
     for py in y0..y1 {
         for px in x0..x1 {
             let (fx, fy) = (px as f32 + 0.5, py as f32 + 0.5);
-            let distance = ((fx - x).powi(2) + (fy - y).powi(2)).sqrt();
-            let inside = (radius - distance + 0.5).clamp(0.0, 1.0);
-            if inside <= 0.0 {
+            let (dx, dy) = (fx - x, fy - y);
+            let reach = radius + 0.5;
+            if dx * dx + dy * dy >= reach * reach {
                 continue;
             }
+            let inside = (radius - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0);
             // The body: a two-circle gradient from a point up and to the left to the rim,
             // `second` at 30 % opacity in the middle to `first` at 85 % at the edge.
             // Between stops the canvas mixes premultiplied: the more opaque end weighs more.
@@ -298,25 +313,34 @@ pub fn draw_orb(c: &mut Canvas, orb: &Orb) {
             c.over(px, py, [mix(0), mix(1), mix(2)], alpha * inside);
             // The three lights, added in.
             for (colour, bx, by, blob) in &lights {
-                let d = ((fx - bx).powi(2) + (fy - by).powi(2)).sqrt();
-                if d < *blob {
-                    c.add(px, py, *colour, 0.55 * (1.0 - d / blob) * inside);
+                let d2 = (fx - bx).powi(2) + (fy - by).powi(2);
+                if d2 < blob * blob {
+                    c.add(px, py, *colour, 0.55 * (1.0 - d2.sqrt() / blob) * inside);
                 }
             }
             // A soft highlight up and to the left, as on glass.
-            let gloss_d =
-                ((fx - (x - radius * 0.35)).powi(2) + (fy - (y - radius * 0.45)).powi(2)).sqrt();
+            let gloss_d2 = (fx - (x - radius * 0.35)).powi(2) + (fy - (y - radius * 0.45)).powi(2);
             let gloss = radius * 0.7;
-            if gloss_d < gloss {
-                c.over(px, py, [1.0; 3], 0.35 * (1.0 - gloss_d / gloss) * inside);
+            if gloss_d2 < gloss * gloss {
+                c.over(
+                    px,
+                    py,
+                    [1.0; 3],
+                    0.35 * (1.0 - gloss_d2.sqrt() / gloss) * inside,
+                );
             }
         }
     }
     // The rim, a hairline of white.
+    // Only the ring a pixel or so wide has any cover: the squares tell the rest apart cheaply.
+    let (inner, outer) = ((radius - 1.5).max(0.0).powi(2), (radius + 1.5).powi(2));
     for py in y0..y1 {
         for px in x0..x1 {
-            let d = ((px as f32 + 0.5 - x).powi(2) + (py as f32 + 0.5 - y).powi(2)).sqrt();
-            let cover = (0.5 - (d - (radius - 0.5)).abs() + 0.5).clamp(0.0, 1.0);
+            let d2 = (px as f32 + 0.5 - x).powi(2) + (py as f32 + 0.5 - y).powi(2);
+            if d2 < inner || d2 > outer {
+                continue;
+            }
+            let cover = (0.5 - (d2.sqrt() - (radius - 0.5)).abs() + 0.5).clamp(0.0, 1.0);
             c.over(px, py, [1.0; 3], 0.22 * cover);
         }
     }
@@ -331,13 +355,14 @@ pub fn body_t(px: f32, py: f32) -> f32 {
     let b = 2.0 + 0.6 * py;
     let c = px * px + py * py - 1.0;
     let root = (b * b - 4.0 * a * c).max(0.0).sqrt();
-    // Of the circles that fit, the largest one still ahead of the focus.
-    let u = [(-b + root) / (2.0 * a), (-b - root) / (2.0 * a)]
-        .into_iter()
-        .filter(|u| (-1e-4..=1.0 + 1e-4).contains(u))
-        .fold(f32::INFINITY, f32::min);
-    if u.is_finite() {
-        (1.0 - u).clamp(0.0, 1.0)
+    // Of the circles that fit, the largest one still ahead of the focus: the smaller root, as `a`
+    // is negative, and the other one only when that is out of range.
+    let fits = |u: f32| (-1e-4..=1.0 + 1e-4).contains(&u);
+    let (near, far) = ((-b + root) / (2.0 * a), (-b - root) / (2.0 * a));
+    if fits(near) {
+        (1.0 - near.min(if fits(far) { far } else { near })).clamp(0.0, 1.0)
+    } else if fits(far) {
+        (1.0 - far).clamp(0.0, 1.0)
     } else {
         1.0
     }

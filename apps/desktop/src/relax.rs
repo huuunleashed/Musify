@@ -892,7 +892,8 @@ fn keep_waves(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     let [art_a, art_b, ..] = s.appearance.art_lights();
     let colours = [srgb(art_a), srgb(s.theme.accent), srgb(art_b)];
-    let mut moving = false;
+    // The quickest of the moving widgets sets when the next frame is asked for.
+    let mut next = f64::INFINITY;
     for (n, (id, cells, style)) in ids.iter().enumerate() {
         let r = geometry.rect(*cells);
         let size = (r[2], r[3]);
@@ -907,21 +908,20 @@ fn keep_waves(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         // there is none or its shape changed.
         let due = widget.due(now, size, ratio, *style, reduced);
         if !due || (!s.window_active && widget.pixels.size() != (0, 0)) {
-            moving |= due || !widget.settled;
+            if due || !widget.settled {
+                next = next.min(wave_widget::tick(*style, reduced));
+            }
             continue;
         }
         let reading = (playing && s.window_active).then(|| s.playback.spectrum(now));
         let heard = reading.as_ref().map(|r| (r.bytes, r.bin_hz));
         widget.step(now, size, ratio, *style, heard, colours);
-        moving |= !widget.settled;
+        if !widget.settled {
+            next = next.min(wave_widget::tick(*style, reduced));
+        }
     }
-    if moving && s.window_active {
-        let tick = if reduced {
-            wave_widget::TICK_REDUCED
-        } else {
-            wave_widget::TICK
-        };
-        tx.wake_after(next_cell(now, tick));
+    if next.is_finite() && s.window_active {
+        tx.wake_after(next_cell(now, next));
     }
     false
 }
