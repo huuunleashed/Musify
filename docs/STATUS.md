@@ -1412,3 +1412,11 @@ Newest last. One entry per milestone or owner request.
     - The Start menu and desktop shortcuts are kept.
   - It opened signed in against the live server: home with stat cards as glass, and the nav with
     "Nghe chung" and the bell.
+- 2026-12-11 — **Windows client: first public release** (owner: "Tạo release").
+  - [`windows-v0.2.0`](https://github.com/huuunleashed/Musify/releases/tag/windows-v0.2.0) on
+    `huuunleashed/Musify`, at `c3ada10`, marked latest, with `Musify-Setup-0.2.0.exe` attached.
+  - Downloaded anonymously, its SHA-256 matches the build.
+  - The first notes spoke of "the eight features the client lacked", which means nothing to
+    someone downloading it (owner). They were rewritten for a newcomer: what Musify is, what
+    the app does, how to install it, the SmartScreen warning, the hash.
+  - How to publish the next one is in `apps/desktop/README.md` ("Installer").

@@ -295,6 +295,24 @@ It closes a running Musify before replacing the exe, and the setup itself needs 
 it only carries the exe (a release build already points at the live server; see `src/config.rs`).
 Output: `installer/output/Musify-Setup-<version>.exe` (git-ignored).
 
+Publishing it, once the owner asks: a GitHub release on `huuunleashed/Musify` tagged
+`windows-v<version>` (the repository also holds the web app and the server), the installer as
+its asset. Pass `--repo` every time, since `gh` in this checkout otherwise resolves to Aurora's
+repository:
+
+```powershell
+gh release create windows-v0.2.0 apps/desktop/installer/output/Musify-Setup-0.2.0.exe `
+  --repo huuunleashed/Musify --target <commit> --title "Musify cho Windows 0.2.0" `
+  --notes-file notes.md --latest
+```
+
+Write the notes for someone who has never seen Musify, in Vietnamese:
+- What Musify is, what the app does and how to install it.
+- The SmartScreen warning (the installer is not signed) and the SHA-256.
+- Not the project's own history: "the features the client lacked" means nothing to a downloader.
+
+Then download the asset anonymously and compare its hash.
+
 ### Size and memory
 
 Measured on this machine (RTX 3050 Laptop GPU, a 2560×1440 display at 100 %), local server,
