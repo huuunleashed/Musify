@@ -81,7 +81,10 @@ pub(super) fn menu(s: &State, window: (f32, f32)) -> Option<El> {
                         s.go(Route::Account, tx);
                     },
                 ))
-                // `GlassSettings`: "Quản trị" under the account, for admins.
+                // `GlassSettings`: the page of notices (the web shows it where the bell is hidden;
+                // the client's window always has the bell, but the page is reached from here),
+                // then "Quản trị" for admins.
+                .children(super::notices::menu_link(s))
                 .children(super::admin::menu_link(s))
                 .child(transparency)
                 .child(clarity)

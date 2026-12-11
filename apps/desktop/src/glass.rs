@@ -330,6 +330,11 @@ pub fn lens(surface: El, mark: u32, variant: Variant, optics: Optics) -> El {
 }
 
 /// Marks for the glass on screen: each surface that can show at once has its own.
+///
+/// Blocks kept by feature modules for their own marks: 70–79 settings, 80–89 the admin page,
+/// 90–99 downloads and import, 400–409 Conclude, 410–419 notices, 420–429 Listen Together,
+/// 430–439 relax mode. 100–399 are the mood and genre tiles (`GENRE_TILE` plus 0, 100 and 200
+/// for the home page's and the charts page's two shelves).
 pub mod mark {
     pub const DOCK: u32 = 1;
     pub const SEARCH: u32 = 2;

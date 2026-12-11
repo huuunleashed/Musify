@@ -58,6 +58,7 @@ pub fn tabular(style: TextStyle) -> TextStyle {
 /// Lucide's outlines for what this page draws.
 #[derive(Clone, Copy)]
 pub enum Glyph {
+    Eye,
     Chart,
     UserCheck,
     Users,
@@ -84,6 +85,9 @@ pub enum Glyph {
 
 pub fn glyph(which: Glyph, size: f32, color: Color) -> El {
     let d = match which {
+        Glyph::Eye => {
+            "M2.062 12.348a1 1 0 0 1 0-.696a10.75 10.75 0 0 1 19.876 0a1 1 0 0 1 0 .696a10.75 10.75 0 0 1-19.876 0M15 12a3 3 0 1 1-6 0a3 3 0 0 1 6 0z"
+        }
         Glyph::Chart => "M3 3v16a2 2 0 0 0 2 2h16M18 17V9M13 17V5M8 17v-3",
         Glyph::UserCheck => {
             "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8a4 4 0 1 0 0-8M16 11l2 2l4-4"

@@ -75,7 +75,6 @@ pub fn home(s: &State, window_w: f32) -> El {
             &home.recent,
         ));
     }
-    // "Xem Musify Conclude" is left out: Conclude is not built in this client yet.
     if let Some(period) = home.season
         && home.conclude.len() >= 3
     {
@@ -85,7 +84,7 @@ pub fn home(s: &State, window_w: f32) -> El {
             "home-conclude",
             &format!("{} của bạn", period.label()),
             Some("Những bài bạn nghe nhiều nhất"),
-            None,
+            Some(conclude_action(s, period)),
             "conclude",
             &home.conclude,
         ));
@@ -195,6 +194,36 @@ fn history_action(s: &State) -> El {
         })
         .child(
             text("Lịch sử")
+                .font(font::medium())
+                .color(t.text2)
+                .group_color(t.text),
+        )
+}
+
+/// "Xem Musify Conclude": the way in to the story of the period the shelf is of
+/// (`/conclude?p=…`), a link beside the shelf's title.
+fn conclude_action(s: &State, period: browse::Period) -> El {
+    let t = &s.theme;
+    row()
+        .key("home-to-conclude")
+        .role("link")
+        .label("Xem Musify Conclude")
+        .focusable(true)
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .hover_group()
+        .gap(6.0)
+        .center_y()
+        .on_press(move |s: &mut State| {
+            crate::conclude::open(s, crate::conclude::At::own(Some(period)))
+        })
+        .child(super::admin::ui::glyph(
+            super::admin::ui::Glyph::Gift,
+            16.0,
+            t.text2,
+        ))
+        .child(
+            text("Xem Musify Conclude")
                 .font(font::medium())
                 .color(t.text2)
                 .group_color(t.text),

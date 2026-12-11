@@ -44,6 +44,8 @@ pub fn nav(s: &State) -> El {
                         .a11y_hidden(),
                 )
                 .child(items)
+                // The web's bell, between the pages and the account, once signed in.
+                .children(super::notices::bell(s))
                 .child(super::settings_menu::button(s))
                 .child(account_button(s)),
         );

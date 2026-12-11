@@ -100,7 +100,6 @@ impl Log {
     }
 
     /// When the first play still in the log was heard (`firstLoggedAt`).
-    #[allow(dead_code)] // Conclude reads it once it is ported
     pub fn first_at(&self) -> Option<i64> {
         self.rows.first().map(|r| r.at)
     }
@@ -336,6 +335,11 @@ impl PlayLog {
     /// Plays between `from` and `to` (inclusive, ms), oldest first (`readPlays`).
     pub fn between(&self, from: i64, to: i64) -> Vec<LoggedPlay> {
         self.log.between(Some(from), Some(to))
+    }
+
+    /// The log as it is now, to read on a worker (Musify Conclude's).
+    pub fn snapshot(&self) -> Log {
+        self.log.clone()
     }
 }
 

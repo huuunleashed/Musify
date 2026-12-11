@@ -176,3 +176,48 @@ folder keeps your builds and your `musify.exe` apart from anyone else's.
 
 Commit on your branch with a message that says what the feature is, and list in your final
 report what you verified by looking, what you could not, and what you left out.
+
+Learnt on Musify Conclude and the notices (a full-window page with its own motion, a picture
+made of elements, a poll that keeps running):
+
+- A page that is not a column (a deck that fills the window) is drawn by `views::view` in place
+  of `page`; its `Route` still needs the page's key arm. It listens on its own root element:
+  `on_wheel_handler(WheelHandler::new(..))` takes the wheel (return `true`; a notched wheel's
+  `dy` is negative going down) and `on_drag` follows a drag (`Phase::Down/Move/Up`, `d.dx`).
+  Keys go through `views::on_key` (the arrows would otherwise seek).
+- Card motion: `rotate_y` with `perspective`, `scale` and `offset`, each with its own
+  `*_motion(Curve::tween(..))`, spring on their own when their values change between frames;
+  a drag's moves are instant. Keep one glass lens on a page and put it as a sibling behind the
+  content, appearing once the card is at rest: inside a turned layer a lens sees an empty
+  backdrop. `Sequence` wants a `&'static [Beat]` (no window-sized drift): put `.fps(10.0)` on a
+  slow loop, or the window never rests.
+- Figures that count up and bars that grow are plain functions of the seconds since the page
+  came to the front (`conclude/motion.rs`), drawn each frame while they move (`poll` returns
+  true and `tx.wake_after`); a page not yet seen shows them empty, one seen shows them whole.
+  Charts are `canvas_with(|size, scale| Shape)` with path strings built from the size it got.
+- A picture to save or share: build it as elements at a fixed size in its own units (divide by
+  `Tx::scale()` so the capture is the same pixels at every display scale), mount it off the left
+  edge only while it is read back (`tx.capture_subtree(key, ..)` in the handler that mounts it),
+  then `Pixels::to_rgba` and `rune::ClipboardImage::from_rgba(..).png()` on a worker. Save with
+  `tx.save_file(FileDialogOptions { file_name, .. }.filter(..), ..)` (a script answers it with
+  `{"type":"file-dialog","path":".."}`), copy with `tx.copy_rich_then(ClipboardContent::new("")
+  .with_image(..), ..)`. Lines are placed by their baselines, as a canvas places text: a line box
+  `LEAD` times the type tall, calibrated by measuring the saved picture.
+- A headless run captures on the CPU, which draws glyphs above about 96 px wrongly (the year
+  on the poster comes out half missing). Check a capture in a real window instead: run
+  `musify.exe --window-script s.json` with the scratch app data and `MUSIFY_SERVER` pointed at an
+  address nobody listens on (no saved session: signed out, nothing of the owner's touched), press
+  "Sao chép ảnh", read the clipboard with PowerShell (`[Windows.Forms.Clipboard]::GetImage()`),
+  and kill only your own process.
+- Script events worth knowing: `wheel` (`dx`, `dy`, at `x`/`y` or a `key`), `drag` (`dx`, `dy`,
+  `dur`, from `x`/`y` or a `key`), `key` names `Right`, `PageUp`, `Home`, `End`. A tap on a key
+  whose element is scrolled out of view fails the run: pick an option that shows.
+- Test pictures: serve generated covers from `python -m http.server --bind 127.0.0.1` and put
+  those addresses in the seeded `play-log.jsonl` (`id`, `at`, and `track` on a track's first line),
+  so a run never asks YouTube for anything.
+- Polling that outlives pages (`notices::poll`): one timer per feed (`due`), asked only while the
+  window is in front and at once when it comes back, an answer tagged with the account it was
+  asked for, a failed poll saying nothing.
+- Glass marks: the home page's mood tiles take `GENRE_TILE + i` (100–111), so what shows over
+  every page (the bell's list, the notice dialog) uses 120 and 121; a page's own are only seen on
+  that page (Conclude's are 100–102).

@@ -207,8 +207,29 @@ Each of these was made on purpose. Change one only with a reason, and record it 
 
 ## Missing in the Windows client compared with the web app
 
-To port, with the web app as the reference: Listen Together, Conclude, relax mode, notices,
-downloads, import and export.
+To port, with the web app as the reference: Listen Together, relax mode, downloads, import
+and export.
+
+Musify Conclude and the notices (built 2026-12-11, `src/conclude.rs`, `src/conclude/`,
+`src/notices.rs`, `src/views/conclude/`, `src/views/notices/`): the deck of twelve pages with
+its picker, the report and persona from the server's plays (the device's log signed out or
+offline), the poster (1080×1920 through Rune's `capture_subtree`), its three doors (home
+shelf, account page, the admin's "Xem trước"), the bell with its list, the notice dialog, the
+page and the maintenance banner, with the web's unread rules. Where they differ:
+- No Web Share: "Chia sẻ ảnh" is "Lưu ảnh" (Windows' Save dialog), plus a "Sao chép ảnh" the
+  web does not have. The poster's text is at 84 % width (the web's canvas: semi-condensed);
+  a month poster's list sits closer so the persona clears the footer.
+- The deck has no `translateZ`: side cards scale and turn; the glass lens on the front card
+  comes 0.5 s after it settles. Neighbour cards keep their text at every width. At the
+  smallest window "Nghe nhiều nhất" is cut off and reached only by Tab.
+- The page of notices is reached from the settings popover's "Thông báo" (the web shows that
+  row only on phones, where the nav hides the bell). The maintenance banner leaves out "Nhạc
+  đã tải về vẫn phát được…" until downloads exist, and is not shown over Conclude.
+- Left out: the `/wrap-up` redirect and URL parameters (no address bar), `aria-live`
+  announcements of the page and sr-only copies of the counting figures.
+- Not checked: reduced motion on the deck, display scales other than 1, the 60 s / 5 min
+  polls over time. A poster drawn headless (CPU) loses glyphs above about 96 px; the real
+  window's GPU capture is right.
 
 Settings and appearance (built 2026-12-11, `src/settings/`, `src/appearance.rs`,
 `src/backdrop.rs`, `src/views/settings.rs`, `settings_menu.rs`, `backdrop_menu.rs`,
@@ -232,8 +253,6 @@ as the web's `settings` document. Where it differs:
 The admin page ("Quản trị", built 2026-12-11, `src/admin.rs`, `src/admin/`, `src/views/admin/`,
 reached from the settings popover's "Quản trị" by admins only, as on the web) has all six of the web's sections; where it
 differs:
-- "Xem trước" on the Conclude tab and its third paragraph are left out until the Conclude
-  page exists in the client.
 - A `<select>` is a glass list under its field (Rune has no native select).
 - "Gửi thông báo" and a notice's "Lưu" stay disabled until title and content are filled (the
   web leaves them enabled and the browser's `required` blocks the send); editing an account
@@ -245,8 +264,7 @@ differs:
 
 The account page ("Tài khoản", built 2026-12-11, `src/account.rs`, `src/views/account.rs`) is
 ported; where it differs from the web:
-- **Left out with what is not built:** the "Đã tải" count (downloads), "Xem Musify Conclude"
-  (Conclude), and the offline note's "nhạc đã tải về vẫn phát được". The sync line names the
+- **Left out with what is not built:** the "Đã tải" count (downloads) and the offline note's "nhạc đã tải về vẫn phát được". The sync line names the
   library only ("Thư viện đồng bộ với tài khoản"), since the client syncs no settings yet.
 - **Reached from the nav's account button:** signed out it opens the page (the web reaches it
   from the settings popover's "Đăng nhập hoặc đăng ký"); signed in its menu leads there, and
@@ -261,8 +279,7 @@ ported; where it differs from the web:
 Home (with its library-fed sections), mix, charts, search, artist, playlist, album and genre
 pages are ported; where they still differ:
 
-- **Home:** the Conclude shelf has no "Xem Musify Conclude" link (Conclude is not built). The
-  week strip and the Conclude shelf read this computer's play log, which starts empty: plays
+- **Home:** the week strip and the Conclude shelf read this computer's play log, which starts empty: plays
   counted before 2026-12-11 are only in the counts, as a new browser's log starts empty on
   the web. "Làm mới" keeps its count when the listener leaves the page and comes back (the
   web starts again at its first mix, from its query cache), and a failed "Làm mới" leaves the
@@ -1248,3 +1265,16 @@ Newest last. One entry per milestone or owner request.
   on the next sign-in) and `player.json` / `settings.json` on disk; the native Open dialog
   and a real window were not checked. Reviewed here from its frames (settings page, popover,
   light library, the sheet in "Giấy" with "Lưu chuyển").
+- 2026-12-11 — **Windows client: Conclude and the notices merged** (sub-agent, Sonnet 5.5
+  xHigh, wave 2; commits `d06a4da`, `c8944de`). What they are and where they differ is under
+  "Missing in the Windows client". Merge with the settings port: kept both sides' routes,
+  fields and modules; the nav is bell, settings, account as the web's `NavBar`; the notices
+  row moved from the account menu into the settings popover (above "Quản trị"); reduced
+  motion is read from `s.appearance.reduced`. Glass marks: the mood and genre tiles take
+  100–399 (`GENRE_TILE` plus 0, 100, 200), which the blocks handed to the agents overlapped;
+  Conclude moved to 400–402 and the notices to 410–411, and `glass::mark` lists every
+  feature's block. 397 desktop tests (65 new), fmt and clippy clean. Checked here headless,
+  signed in as the QA listener in the light scheme: nav order, popover, the notices page; the
+  agent walked all twelve pages on a seeded log, the admin preview, the banner, the poster
+  through the scripted Save dialog and real-window clipboard copies. It recorded 27 plays on
+  the QA listener (no API removes plays) and deleted its test notices.
