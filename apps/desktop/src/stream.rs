@@ -19,6 +19,7 @@ const LOOKAHEAD: usize = 4;
 /// A track at 128 kbit/s is about 4 MB: a whole one stays in memory, for seeking back.
 const CACHE: usize = 12 << 20;
 use ureq::Agent;
+use ureq::config::IpFamily;
 
 struct Ureq {
     agent: Agent,
@@ -75,7 +76,13 @@ fn fetch_error(e: ureq::Error) -> FetchError {
 /// Opens a track's audio. Blocks (it asks the server for the file's size first): call it on
 /// a worker.
 pub fn open(url: &str, token: Option<&str>) -> Result<HttpRangeStream, String> {
-    let agent = Agent::config_builder()
+    let mut config = Agent::config_builder();
+    if url.starts_with("http://localhost:") {
+        // The local server listens on IPv4 only, and Windows takes two seconds to give up on
+        // `localhost`'s first address, ::1: every track would start two seconds late.
+        config = config.ip_family(IpFamily::Ipv4Only);
+    }
+    let agent = config
         .http_status_as_error(false)
         .max_redirects(0)
         .timeout_connect(Some(Duration::from_secs(10)))

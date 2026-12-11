@@ -34,7 +34,7 @@ The owner's brief for the rewrite, still the yardstick for every change:
 | Relax mode (widget grid) | Done | `design/relax.ts`, `features/relax` |
 | Liquid Glass | Refraction in Chromium, frost elsewhere | `glass` |
 | Deployment | Live: web app on GitHub Pages, server on Railway | `.github/workflows/pages.yml`, `Dockerfile`, `deploy/`, `docs/DEPLOY.md` |
-| Windows client (native, Rune) | Prototype: shell, glass, home (with its library-fed sections) and mix pages, charts, search, artist, playlist, album and genre pages, back navigation, library and its sync, the Now Playing sheet, sign-in, playback, dock | `apps/desktop` |
+| Windows client (native, Rune) | Prototype: shell, glass, home (with its library-fed sections) and mix pages, charts, search, artist, playlist, album and genre pages, back navigation, library and its sync, the Now Playing sheet, sign-in, playback (decoded in the client) and the equalizer, dock | `apps/desktop` |
 | Android shell | Removed; to be rebuilt on `apps/web` | — |
 
 Tests: 351 in the web app, 234 in Rust, 5 in Express. The smoke test checks 39
@@ -209,7 +209,7 @@ Each of these was made on purpose. Change one only with a reason, and record it 
 
 To port, with the web app as the reference: Listen Together, account pages, settings and
 appearance (schemes, accents, wallpapers, glass clarity), Conclude, relax mode, notices,
-downloads, the equalizer (Rune exposes no audio path to filter), import and export.
+downloads, import and export.
 
 Home (with its library-fed sections), mix, charts, search, artist, playlist, album and genre
 pages are ported; where they still differ:
@@ -252,9 +252,22 @@ In the Now Playing sheet (built 2026-12-10, `src/views/now_playing.rs`), still m
   in Inter, at the web's sizes and weights.
 - The backdrop's settings (`BackdropButton`, "Hiệu ứng nền"): styles, tempo and strength. The
   backdrop is the web's default ("Hào quang", strength 0.8, tempo 1). "Theo nhịp" needs the
-  audio's spectrum, which Rune does not expose; the client keeps no settings between launches
-  yet either.
-- The equalizer button (see above) and the room's shared queue (Listen Together).
+  audio's spectrum: the client now has the samples (`src/audio/`), the analyser is not built.
+- The room's shared queue (Listen Together).
+- **The equalizer** (built 2026-12-11, `src/equalizer.rs`, `src/views/equalizer.rs`) opens
+  from the sheet only: the web's Settings page, its other door, is not built in the client.
+  Where it differs from the web: the faders' tracks and knobs are drawn (a dark well, a
+  light knob with a lit rim), not glass, since each pane of glass copies the frame and twenty
+  would be too many at once; the dialog itself is glass. The curve's fill fades in twelve
+  steps rather than a smooth gradient. A curve can never clip: when the bands (with the
+  preamp) would lift any frequency above full scale, the client lowers the preamp by the rest
+  (`safe_preamp`), and the curve is drawn with that, so raising "Tiền khuếch đại" on a flat
+  curve changes nothing; the web lets the listener clip. Settings are kept in
+  `%APPDATA%\Musify\equalizer.json` (the web's `musify.equalizer.v1`), per computer, not synced.
+- **Playback** (rebuilt 2026-12-11, `src/audio/`) plays only AAC-LC, which is what the server
+  serves for `?fmt=m4a` whenever YouTube has it (itag 140); a track whose only MP4 stream is
+  HE-AAC says "Không tải được bài này" (the web plays it). A file without a `sidx` seeks by
+  reading fragment headers forward, slower than the web over a slow line.
 - Toasts for the sleep timer ("Sẽ dừng lúc …", "Đã tắt hẹn giờ", "Đã dừng phát theo hẹn
   giờ"): the client has no toasts. The button's label and the popover say the same.
 - Volume, mute, shuffle and repeat are not kept between launches; the queue does not extend
@@ -382,6 +395,8 @@ Features:
   the log mailer was used), two real devices syncing one account (the second was
   scripted).
 - The reveal animation by eye (headless screenshots show the end state).
+- The Windows client's own playback (2026-12-11) on a slow or dropping network, an HE-AAC
+  track, and its equalizer by ear.
 - Known and unfixed: a pause the system forces (a call, another app taking the
   audio) leaves the player showing "playing", because the store only believes pauses
   it asked for.
@@ -1008,3 +1023,61 @@ Newest last. One entry per milestone or owner request.
     runs while Rune says Playing; `duration()` takes the catalogue's in that case. Open: if the
     owner sees it again, what the bar shows (0:00 or a fixed time, and the total).
   Verified: 145 desktop tests (two new), fmt and clippy clean, headless and real-window renders.
+- 2026-12-11 — **Windows client: playback decoded in the client, and the equalizer.** The
+  owner's first missing feature. "Rune exposes no audio path to filter" held for Rune's media
+  `Player` (Media Foundation decodes and WASAPI plays inside Rune), not for Rune: its
+  `AudioOutput` plays PCM the app hands it from a render callback on the device's thread, and
+  says how many frames the device has played. So the client decodes the music itself
+  (`src/audio/`, README "Playback"):
+  - **Ways weighed.** Media Foundation's source reader through the `windows` crate (system
+    decoders, HE-AAC too, nothing added to the exe; but a COM byte stream to write, MF's DLLs
+    to load by hand as Rune does, and MF's own reading of these zero-length fragmented files
+    to trust for start-up and seeking); symphonia's MP4 reader (scans every top-level box of a
+    seekable file before the first frame, which over HTTP fetches nearly the whole file, and
+    seeks without the `sidx`); Rune's `AudioClip` (decodes a whole file, once it has all
+    arrived). Chosen: a small reader for the server's fragmented MP4 (`mp4.rs`: header, `sidx`,
+    one `moof` at a time; a far seek reads only the fragment it lands in) and
+    `symphonia-codec-aac` for AAC-LC, pure Rust.
+  - **The time** is the frame a seek landed on plus what Rune says the device has played
+    (latency-adjusted). It holds while bytes are late (nothing reaches the device, nothing is
+    heard), while paused, and after the end. The app's own clock and the length checks of the
+    previous entry are gone; the length is the file's (`sidx`), else the catalogue's. For the
+    frozen-timer report: the bar can now stand still only while the device plays nothing.
+  - **The equalizer** (`equalizer.rs`, `views/equalizer.rs`, `audio/filter.rs`): the web's ten
+    bands, Q 1.41, shelves at the ends, twelve presets with their Vietnamese names, the preamp,
+    "Đặt lại", the curve, double-click to zero, on/off; changes glide with the web's 20 ms time
+    constant; a curve that would lift any frequency above full scale has its preamp lowered by
+    the rest, so it never clips. Kept between launches. Volume and mute go through the same
+    stage and glide instead of stepping. Opened from the Now Playing sheet (a sliders button
+    beside the sleep timer, lit when on).
+  - **Start-up**: every track started ~2.2 s after the press in development, before and after
+    this change: `localhost` resolves to `::1` first, the local server listens on IPv4 only,
+    and Windows takes 2 s to give up on a refused connection. `stream::open` now asks for IPv4
+    when the host is `localhost`; a cached track is heard ~0.1 s after the press (stream 2 ms,
+    header 5 ms, the device 51 ms). `api.rs` pays the same 2 s once per connection; left to
+    its owner (another branch is working in it).
+  - Dependencies: `symphonia-core`, `symphonia-codec-aac` (and `lazy_static` under them).
+    Release exe 38,807,552 B (5816a5e) → 39,586,304 B (+0.74 MiB).
+  Verified: 187 desktop tests pass (one ignored, run by hand), `cargo fmt` and `clippy
+  --all-targets -D warnings` clean. Unit tests: each band's response at its centre within
+  0.5 dB of its gain at 44.1 and 48 kHz, unity and bit-exact passthrough when flat, no preset
+  (nor every band and the preamp at +12) above 0 dB after the safe preamp, a sine through the
+  chain within 0.1 dB of the drawn curve, glides with no step above 0.01, the ring's rollback
+  and gaps, the demuxer on built files (a far seek reads under a quarter of the file), and the
+  engine against Rune's silent output (the time holds through a stall and a pause, then moves
+  on). Offline, a real 253.9 s track from the server's cache through the demuxer, decoder and
+  filters (`MUSIFY_CHECK_M4A=… cargo test -- --ignored real_music`): decoded in 1.07 s; Rock,
+  Giọng hát and Tăng trầm heard within 0.18 dB of their curves at every band centre to 8 kHz.
+  Real window, scratch app-data folders, 10 % volume, each run under 20 s, killed by PID: the
+  bar 0 → 1.77 s playing, held at 2.03 for 2.2 s paused, resumed, a seek to 120 read 120.51
+  0.6 s later, a seek back to 30 read 30.52; the last 4 s of a track ran to 179.01, the next
+  started at 0:00 with its own length (300.05); repeat one went 179.28 → 0.51 on the same
+  track without refetching; the dialog opened through its button, Rock lit its pill, set the
+  faders and the curve, and `equalizer.json` held what was chosen; the next launch's button
+  read "Bộ chỉnh âm: đang bật". Playing memory, release, three alternating runs: 155.5–163.5
+  MiB private with the equalizer off or on, 159.0–162.4 MiB with Rune's player before;
+  34–38 threads, 39–41 before.
+  Not verified: by ear beyond 10 % volume; an HE-AAC-only track (none found; refused with
+  "Không tải được bài này"); a real slow or dropping network with this engine (the stall is
+  tested against Rune's silent output, which runs the same state machine); SMTC's timeline by
+  hand (it reads `Playback::time()` as before).

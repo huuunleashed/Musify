@@ -346,12 +346,15 @@ impl Source for Remote {
 
 /// On a worker: the stream, the header, the decoder, the output; then the decoder thread.
 fn start(shared: &Arc<Shared>, url: &str, token: Option<&str>) -> Result<(), String> {
+    let began = std::time::Instant::now();
     let stream = stream::open(url, token)?;
+    let opened = began.elapsed();
     *lock(&shared.stream) = Some(stream.clone());
     if shared.stop.load(Ordering::Acquire) {
         return Ok(());
     }
     let demuxer = Demuxer::open(Remote(stream.clone())).map_err(|e| e.to_string())?;
+    let header = began.elapsed();
     let track = demuxer.track().clone();
     let decoder = Aac::new(&track.config)?;
     let rate = track.sample_rate;
@@ -374,6 +377,14 @@ fn start(shared: &Arc<Shared>, url: &str, token: Option<&str>) -> Result<(), Str
         spec = spec.waker(w.clone());
     }
     let output = AudioOutput::open(spec).map_err(|e| e.to_string())?;
+    if cfg!(debug_assertions) {
+        eprintln!(
+            "musify: audio opening: stream {} ms, header {} ms, device {} ms",
+            opened.as_millis(),
+            header.as_millis(),
+            began.elapsed().as_millis()
+        );
+    }
 
     {
         let mut c = lock(&shared.control);

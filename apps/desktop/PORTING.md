@@ -39,6 +39,11 @@ starts from its web source, not from a blank page. Read `README.md` here first.
   role and a Vietnamese label.
 - Pure logic (parsing, merging, formatting) lives in plain functions with `#[cfg(test)]`
   tests next to them.
+- Sound: the client decodes and plays the music itself (`src/audio/`, README "Playback"), so a
+  feature that changes what is heard or reads it (the equalizer, a visualiser that wants the
+  spectrum, crossfades) works there. The device's render callback (`Feed::render`) runs on
+  Rune's audio thread: hold locks briefly, allocate nothing, and let changes glide
+  (`audio::filter`). The player's state for the views stays in `Playback`.
 
 ## Rules
 
