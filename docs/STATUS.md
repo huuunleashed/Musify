@@ -1420,3 +1420,20 @@ Newest last. One entry per milestone or owner request.
     someone downloading it (owner). They were rewritten for a newcomer: what Musify is, what
     the app does, how to install it, the SmartScreen warning, the hash.
   - How to publish the next one is in `apps/desktop/README.md` ("Installer").
+- 2026-12-12 — **Songs stopping again: the live server's cookies were signed out** (owner:
+  "Đang nghe cái bị dừng", in the Windows app, 14:19 local time). From the live log:
+  - The cookie way rescued every bot check up to 12-11 17:49 UTC.
+  - At the container's restarts on 12-12 (01:49 and 02:49 UTC) the start script found the
+    cookies no longer a signed-in session, about 22 hours after they were stored, and left
+    that way out (`ways=visionos; web_music`).
+  - At 07:19 UTC YouTube bot-checked `visionos`. `web_music` without cookies offered only the
+    360p video file, so each song stopped at the join (about 650 KB in) with "Nguồn âm thanh
+    đổi giữa chừng". Four songs in a row did so.
+  - The web player carries on from the video file. The Windows client cannot read it: an
+    unfragmented MP4 is `Unsupported` in `audio/mp4.rs`, so it stops with "Không phát được bài
+    này".
+  - Needed:
+    - The owner: a fresh signed-in cookies export in `YTDLP_COOKIES_TXT`.
+    - The Windows client: read the video file's audio and carry on where the listener was, as
+      the web does.
+    - Both players: move on to the next song when one cannot play (still open).
