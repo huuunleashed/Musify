@@ -1460,4 +1460,8 @@ Newest last. One entry per milestone or owner request.
     - Installed silently over the owner's 0.2.0. The installer closed the running app, which
       was showing the error.
     - Apps & features reads 0.2.1, the exe matches the build, and Musify was opened again.
-    - Not pushed or released yet.
+  - Released (owner: "Đăng lên GitHub"):
+    [`windows-v0.2.1`](https://github.com/huuunleashed/Musify/releases/tag/windows-v0.2.1) at
+    `79faecb`, marked latest.
+    - The notes are 0.2.0's newcomer text, under a line on what is new for someone on 0.2.0.
+    - Downloaded anonymously, its SHA-256 matches the build.
