@@ -1455,3 +1455,9 @@ Newest last. One entry per milestone or owner request.
     connection at 650,000 B, then served only the video file. The client logged the break,
     opened the track again on the video file and played on past 72 s with no error in the dock.
   - Not verified: the live server's video fallback itself (it needs a bot check).
+  - Shipped as 0.2.1. The version is bumped in the five places. The installer built in 8 min 16 s
+    (Rune unchanged): exe 35.1 MiB, installer 14.1 MiB, sha256 `D7C21808…60067`.
+    - Installed silently over the owner's 0.2.0. The installer closed the running app, which
+      was showing the error.
+    - Apps & features reads 0.2.1, the exe matches the build, and Musify was opened again.
+    - Not pushed or released yet.
