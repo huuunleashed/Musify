@@ -7,6 +7,12 @@
 //! So playback starts after the first fragment arrives, and a seek far ahead reads from the
 //! fragment that holds it, by byte range, without what lies between. Everything is read
 //! through [`Source::read_at`], which the player backs with HTTP range requests.
+//!
+//! The server's last resort, when YouTube offers a track's audio only inside its 360p video
+//! (itag 18), is that video file: an unfragmented MP4 whose `moov` lists every frame of every
+//! track (`stbl`), its `mdat` holding video and audio in turns, and its `moov` at either end.
+//! Its audio track is AAC-LC too, so it plays from that table: the frames are where it says,
+//! and a seek goes straight to the frame.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -36,7 +42,7 @@ pub enum Error {
     Io(io::Error),
     /// The bytes are not the file they should be.
     Format(String),
-    /// A real file this player does not play (HE-AAC, more than two channels, unfragmented).
+    /// A real file this player does not play (HE-AAC, more than two channels).
     Unsupported(String),
 }
 
@@ -44,7 +50,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Io(e) => write!(f, "reading the audio: {e}"),
-            Error::Format(why) => write!(f, "not a fragmented MP4: {why}"),
+            Error::Format(why) => write!(f, "not an MP4 this player reads: {why}"),
             Error::Unsupported(why) => write!(f, "unsupported audio: {why}"),
         }
     }
@@ -64,6 +70,8 @@ fn bad<T>(why: impl Into<String>) -> Result<T, Error> {
 const MAX_HEADER_BOX: u64 = 16 << 20;
 const MAX_SAMPLE: u32 = 1 << 20;
 const MAX_SAMPLES_PER_RUN: u32 = 1 << 20;
+/// More frames than an unfragmented track's table may list: some 26 hours of AAC at 44.1 kHz.
+const MAX_TABLE_SAMPLES: u32 = 1 << 22;
 
 fn read_exact_at(src: &impl Source, offset: u64, buf: &mut [u8]) -> Result<(), Error> {
     let mut done = 0;
@@ -316,10 +324,12 @@ fn esds_config(esds: &[u8]) -> Result<Vec<u8>, Error> {
     bad("no audio configuration in esds")
 }
 
-/// The first sound track with an `mp4a` entry, from the `moov` body.
-fn parse_moov(moov: &[u8]) -> Result<Track, Error> {
+/// The first sound track with an `mp4a` entry, from the `moov` body, and in an unfragmented
+/// file the table of its frames.
+fn parse_moov(moov: &[u8]) -> Result<(Track, Option<Vec<Sample>>), Error> {
     let mut trex = Vec::new();
-    if let Some(mvex) = child(moov, b"mvex")? {
+    let mvex = child(moov, b"mvex")?;
+    if let Some(mvex) = mvex {
         for (kind, body) in children(mvex)? {
             if &kind == b"trex" {
                 let mut r = Bytes::new(body);
@@ -329,8 +339,6 @@ fn parse_moov(moov: &[u8]) -> Result<Track, Error> {
                 trex.push((id, r.u32()?, r.u32()?));
             }
         }
-    } else {
-        return Err(Error::Unsupported("the file is not fragmented".into()));
     }
     for (kind, trak) in children(moov)? {
         if &kind != b"trak" {
@@ -363,14 +371,14 @@ fn parse_moov(moov: &[u8]) -> Result<Track, Error> {
             }
             None => return bad("no mdhd"),
         };
-        let stsd = child(mdia, b"minf")?
+        let stbl = child(mdia, b"minf")?
             .map(|minf| child(minf, b"stbl"))
             .transpose()?
-            .flatten()
-            .map(|stbl| child(stbl, b"stsd"))
-            .transpose()?
             .flatten();
-        let Some(stsd) = stsd else {
+        let Some(stbl) = stbl else {
+            return bad("no stbl");
+        };
+        let Some(stsd) = child(stbl, b"stsd")? else {
             return bad("no stsd");
         };
         let mut r = Bytes::new(stsd);
@@ -436,7 +444,11 @@ fn parse_moov(moov: &[u8]) -> Result<Track, Error> {
             .iter()
             .find(|t| t.0 == id)
             .map_or((0, 0), |t| (t.1, t.2));
-        return Ok(Track {
+        let table = match mvex {
+            Some(_) => None,
+            None => Some(sample_table(stbl)?),
+        };
+        let track = Track {
             id,
             timescale: timescale.max(1),
             sample_rate,
@@ -444,9 +456,115 @@ fn parse_moov(moov: &[u8]) -> Result<Track, Error> {
             config,
             default_duration,
             default_size,
-        });
+        };
+        return Ok((track, table));
     }
     Err(Error::Unsupported("no AAC track".into()))
+}
+
+/// Every frame of an unfragmented track, from its `stbl`: how long each is (`stts`), how big
+/// (`stsz`), how many sit together in each chunk (`stsc`) and where each chunk starts (`stco`
+/// or `co64`).
+fn sample_table(stbl: &[u8]) -> Result<Vec<Sample>, Error> {
+    let Some(stsz) = child(stbl, b"stsz")? else {
+        return bad("no stsz");
+    };
+    let mut r = Bytes::new(stsz);
+    r.version_flags()?;
+    let uniform = r.u32()?;
+    let count = r.u32()?;
+    if count > MAX_TABLE_SAMPLES {
+        return bad(format!("a table of {count} frames"));
+    }
+    let count = count as usize;
+    let sizes = if uniform != 0 {
+        vec![uniform; count]
+    } else {
+        (0..count).map(|_| r.u32()).collect::<Result<Vec<_>, _>>()?
+    };
+
+    let Some(stts) = child(stbl, b"stts")? else {
+        return bad("no stts");
+    };
+    let mut r = Bytes::new(stts);
+    r.version_flags()?;
+    let mut durations = Vec::with_capacity(count);
+    for _ in 0..r.u32()? {
+        let (n, d) = (r.u32()? as usize, r.u32()?);
+        let n = n.min(count - durations.len());
+        durations.extend(std::iter::repeat_n(d, n));
+    }
+    if durations.len() < count {
+        return bad("stts lists fewer frames than stsz");
+    }
+
+    let offsets: Vec<u64> = if let Some(stco) = child(stbl, b"stco")? {
+        let mut r = Bytes::new(stco);
+        r.version_flags()?;
+        let n = r.u32()?.min(MAX_TABLE_SAMPLES);
+        (0..n)
+            .map(|_| r.u32().map(u64::from))
+            .collect::<Result<_, _>>()?
+    } else if let Some(co64) = child(stbl, b"co64")? {
+        let mut r = Bytes::new(co64);
+        r.version_flags()?;
+        let n = r.u32()?.min(MAX_TABLE_SAMPLES);
+        (0..n).map(|_| r.u64()).collect::<Result<_, _>>()?
+    } else {
+        return bad("no chunk offsets");
+    };
+
+    // `stsc`: from chunk `first` (counted from 1) on, `per` frames a chunk.
+    let Some(stsc) = child(stbl, b"stsc")? else {
+        return bad("no stsc");
+    };
+    let mut r = Bytes::new(stsc);
+    r.version_flags()?;
+    let runs = (0..r.u32()?)
+        .map(|_| {
+            let (first, per) = (r.u32()?, r.u32()?);
+            r.u32()?;
+            Ok((first, per))
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+
+    let mut samples = Vec::with_capacity(count);
+    let (mut time, mut run) = (0u64, 0);
+    for (i, &chunk) in offsets.iter().enumerate() {
+        let number = i as u32 + 1;
+        while runs.get(run + 1).is_some_and(|r| r.0 <= number) {
+            run += 1;
+        }
+        let Some(&(first, per)) = runs.get(run) else {
+            return bad("an empty stsc");
+        };
+        if first > number {
+            return bad("stsc starts after the first chunk");
+        }
+        let mut at = chunk;
+        for _ in 0..per {
+            let n = samples.len();
+            if n == count {
+                break;
+            }
+            let (size, duration) = (sizes[n], durations[n]);
+            if size == 0 || size > MAX_SAMPLE {
+                return bad(format!("a frame of {size} bytes"));
+            }
+            samples.push(Sample {
+                offset: at,
+                size,
+                time,
+                duration,
+            });
+            at += u64::from(size);
+            time += u64::from(duration);
+        }
+    }
+    if samples.len() < count {
+        return bad("the chunks hold fewer frames than stsz lists");
+    }
+    Ok(samples)
 }
 
 /// One fragment as the `sidx` lists it: where it starts and how long it is, in bytes and in
@@ -636,30 +754,41 @@ pub struct Demuxer<S: Source> {
     queue: VecDeque<Sample>,
     next_time: u64,
     seen: Vec<Seen>,
+    /// An unfragmented file's frames, from its `moov`, and the next one to hand out.
+    table: Option<Vec<Sample>>,
+    next_sample: usize,
 }
 
 impl<S: Source> Demuxer<S> {
-    /// Reads the header: everything before the first fragment.
+    /// Reads the header: everything before the first fragment, or an unfragmented file's
+    /// `moov` wherever it is.
     pub fn open(src: S) -> Result<Self, Error> {
         let size = src.size();
-        let (mut track, mut index, mut at) = (None, None, 0);
-        let first = loop {
-            let Some(h) = header_at(&src, at, size)? else {
-                break None;
-            };
+        let (mut moov, mut index, mut first, mut at) = (None, None, None, 0);
+        while let Some(h) = header_at(&src, at, size)? {
             match &h.kind {
-                b"moov" => track = Some(parse_moov(&read_body(&src, &h)?)?),
+                b"moov" => moov = Some(parse_moov(&read_body(&src, &h)?)?),
                 b"sidx" if index.is_none() => index = parse_sidx(&read_body(&src, &h)?, h.end)?,
-                b"moof" | b"mdat" => break Some(h.start),
+                b"moof" | b"mdat" => {
+                    first.get_or_insert(h.start);
+                }
                 _ => {}
             }
+            // A fragmented file's header is all before its first fragment. An unfragmented one
+            // may keep its `moov` after the `mdat`: the boxes are passed over (their headers
+            // only) until it comes.
+            if moov.is_some() && first.is_some() {
+                break;
+            }
             at = h.end;
-        };
-        let Some(track) = track else {
+        }
+        let Some((track, table)) = moov else {
             return bad("no moov");
         };
-        let Some(first) = first else {
-            return Err(Error::Unsupported("no audio fragments".into()));
+        let first = match (&table, first) {
+            (Some(_), _) => 0,
+            (None, Some(first)) => first,
+            (None, None) => return Err(Error::Unsupported("no audio fragments".into())),
         };
         // A `sidx` in another timescale than the track's still says where fragments are.
         Ok(Self {
@@ -672,6 +801,8 @@ impl<S: Source> Demuxer<S> {
             queue: VecDeque::new(),
             next_time: 0,
             seen: Vec::new(),
+            table,
+            next_sample: 0,
         })
     }
 
@@ -679,8 +810,12 @@ impl<S: Source> Demuxer<S> {
         &self.track
     }
 
-    /// The length the index adds up to, in seconds.
+    /// The length the index or the table adds up to, in seconds.
     pub fn duration(&self) -> Option<f64> {
+        if let Some(table) = &self.table {
+            let end = table.last().map_or(0, |s| s.time + u64::from(s.duration));
+            return Some(end as f64 / f64::from(self.track.timescale)).filter(|d| *d > 0.0);
+        }
         self.index
             .as_ref()
             .map(Index::duration)
@@ -689,11 +824,23 @@ impl<S: Source> Demuxer<S> {
 
     /// Where reading has got to in the file: the next fragment, or the next frame's bytes.
     pub fn position(&self) -> u64 {
+        if let Some(table) = &self.table {
+            return table.get(self.next_sample).map_or(self.size, |s| s.offset);
+        }
         self.queue.front().map_or(self.next_box, |s| s.offset)
     }
 
     /// The next frame, its bytes in `buf`; `None` at the end of the file.
     pub fn next(&mut self, buf: &mut Vec<u8>) -> Result<Option<Sample>, Error> {
+        if let Some(table) = &self.table {
+            let Some(s) = table.get(self.next_sample).copied() else {
+                return Ok(None);
+            };
+            self.next_sample += 1;
+            buf.resize(s.size as usize, 0);
+            read_exact_at(&self.src, s.offset, buf)?;
+            return Ok(Some(s));
+        }
         while self.queue.is_empty() {
             if !self.read_fragment()? {
                 return Ok(None);
@@ -744,6 +891,17 @@ impl<S: Source> Demuxer<S> {
     pub fn seek(&mut self, seconds: f64) -> Result<u64, Error> {
         let ticks = |s: f64, scale: u32| (s.max(0.0) * f64::from(scale)) as u64;
         self.queue.clear();
+        if let Some(table) = &self.table {
+            // Two frames early: the decoder starts each frame from the one before it, so the
+            // frame that holds `seconds` comes out whole.
+            let target = ticks(seconds, self.track.timescale);
+            let holding = table.partition_point(|s| s.time + u64::from(s.duration) <= target);
+            self.next_sample = holding.saturating_sub(2);
+            return Ok(table.get(self.next_sample).map_or_else(
+                || table.last().map_or(0, |s| s.time + u64::from(s.duration)),
+                |s| s.time,
+            ));
+        }
         if let Some(index) = &self.index {
             let target = ticks(seconds, index.timescale);
             let i = index
@@ -809,7 +967,8 @@ pub(crate) mod tests {
     /// AAC-LC, 44.1 kHz, stereo: `12 10`, as YouTube's files carry it.
     pub const ASC: [u8; 2] = [0x12, 0x10];
 
-    fn init(timescale: u32, asc: &[u8]) -> Vec<u8> {
+    /// An AAC track's `stsd`.
+    fn stsd(asc: &[u8]) -> Vec<u8> {
         let mut esds = vec![0x03, 0x19, 0x00, 0x01, 0x00, 0x04, 0x11, 0x40, 0x15];
         esds.extend_from_slice(&[0; 11]);
         esds.extend_from_slice(&[0x05, asc.len() as u8]);
@@ -825,16 +984,21 @@ pub(crate) mod tests {
         mp4a.extend(full(b"esds", 0, 0, &esds));
         let mut stsd = 1u32.to_be_bytes().to_vec();
         stsd.extend(boxed(b"mp4a", &mp4a));
+        full(b"stsd", 0, 0, &stsd)
+    }
+
+    /// A `trak` of `handler` (`soun`, `vide`) whose `stbl` holds `stbl`.
+    fn trak(id: u32, timescale: u32, handler: &[u8; 4], stbl: &[Vec<u8>]) -> Vec<u8> {
         let mut tkhd = vec![0; 8];
-        tkhd.extend_from_slice(&1u32.to_be_bytes());
+        tkhd.extend_from_slice(&id.to_be_bytes());
         tkhd.extend_from_slice(&[0; 72]);
         let mut mdhd = vec![0; 8];
         mdhd.extend_from_slice(&timescale.to_be_bytes());
         mdhd.extend_from_slice(&[0; 8]);
         let mut hdlr = vec![0; 4];
-        hdlr.extend_from_slice(b"soun");
+        hdlr.extend_from_slice(handler);
         hdlr.extend_from_slice(&[0; 13]);
-        let trak = boxed(
+        boxed(
             b"trak",
             &cat(&[
                 full(b"tkhd", 0, 3, &tkhd),
@@ -843,11 +1007,19 @@ pub(crate) mod tests {
                     &cat(&[
                         full(b"mdhd", 0, 0, &mdhd),
                         full(b"hdlr", 0, 0, &hdlr),
-                        boxed(b"minf", &boxed(b"stbl", &full(b"stsd", 0, 0, &stsd))),
+                        boxed(b"minf", &boxed(b"stbl", &stbl.concat())),
                     ]),
                 ),
             ]),
-        );
+        )
+    }
+
+    fn words(values: &[u32]) -> Vec<u8> {
+        values.iter().flat_map(|v| v.to_be_bytes()).collect()
+    }
+
+    fn init(timescale: u32, asc: &[u8]) -> Vec<u8> {
+        let trak = trak(1, timescale, b"soun", &[stsd(asc)]);
         let trex: Vec<u8> = [1u32, 1, 0, 0, 0]
             .iter()
             .flat_map(|v| v.to_be_bytes())
@@ -926,6 +1098,52 @@ pub(crate) mod tests {
         }
         out.extend(frags.concat());
         out
+    }
+
+    /// The 360p video's shape: a video track, then an AAC track of 26 frames of 1024 ticks
+    /// (each frame's bytes its own number) in five chunks of 4, 4, 6, 6 and 6 (two `stsc`
+    /// runs), each chunk after one of video; the `moov` before or after the `mdat`.
+    pub fn unfragmented(moov_first: bool) -> Vec<u8> {
+        let per = [4usize, 4, 6, 6, 6];
+        let sizes: Vec<u32> = (0..26).map(|i| 3 + i % 5).collect();
+        let ftyp = boxed(b"ftyp", b"isom\0\0\x02\0isomiso2avc1mp41");
+        let moov = |offsets: &[u32]| {
+            let mut stsz = words(&[0, sizes.len() as u32]);
+            stsz.extend(words(&sizes));
+            let mut stco = words(&[offsets.len() as u32]);
+            stco.extend(words(offsets));
+            let audio = [
+                stsd(&ASC),
+                full(b"stts", 0, 0, &words(&[1, 26, 1024])),
+                full(b"stsc", 0, 0, &words(&[2, 1, 4, 1, 3, 6, 1])),
+                full(b"stsz", 0, 0, &stsz),
+                full(b"stco", 0, 0, &stco),
+            ];
+            boxed(
+                b"moov",
+                &cat(&[
+                    full(b"mvhd", 0, 0, &[0; 96]),
+                    trak(1, 90_000, b"vide", &[full(b"stsd", 0, 0, &words(&[0]))]),
+                    trak(2, 44_100, b"soun", &audio),
+                ]),
+            )
+        };
+        let before = ftyp.len() + if moov_first { moov(&[0; 5]).len() } else { 0 } + 8;
+        let (mut data, mut offsets, mut frame) = (Vec::new(), Vec::new(), 0usize);
+        for n in per {
+            data.extend([0xee; 7]);
+            offsets.push((before + data.len()) as u32);
+            for _ in 0..n {
+                data.extend(vec![frame as u8; sizes[frame] as usize]);
+                frame += 1;
+            }
+        }
+        let mdat = boxed(b"mdat", &data);
+        if moov_first {
+            cat(&[ftyp, moov(&offsets), mdat])
+        } else {
+            cat(&[ftyp, mdat, moov(&offsets)])
+        }
     }
 
     fn all(d: &mut Demuxer<Vec<u8>>) -> Vec<(u64, Vec<u8>)> {
@@ -1031,6 +1249,46 @@ pub(crate) mod tests {
         ));
         let cut = file(2, true)[..300].to_vec();
         assert!(Demuxer::open(cut).is_err());
+    }
+
+    #[test]
+    fn an_unfragmented_file_plays_from_its_table_with_the_moov_at_either_end() {
+        for moov_first in [true, false] {
+            let mut d = Demuxer::open(unfragmented(moov_first)).expect("opens");
+            let t = d.track();
+            assert_eq!((t.id, t.timescale, t.channels), (2, 44_100, 2));
+            let length = d.duration().expect("from the table");
+            assert!((length - 26.0 * 1024.0 / 44_100.0).abs() < 1e-9);
+            let frames = all(&mut d);
+            assert_eq!(frames.len(), 26, "moov first: {moov_first}");
+            for (i, (time, bytes)) in frames.iter().enumerate() {
+                assert_eq!(*time, i as u64 * 1024);
+                assert_eq!(bytes.len(), 3 + i % 5);
+                assert!(bytes.iter().all(|b| *b == i as u8), "frame {i}: {bytes:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_seek_in_the_table_starts_two_frames_before_the_one_that_holds_it() {
+        let mut d = Demuxer::open(unfragmented(true)).expect("opens");
+        // 0.3 s is tick 13230, in frame 12 (12288..13312).
+        assert_eq!(d.seek(0.3).expect("seeks"), 10_240);
+        let mut buf = Vec::new();
+        let s = d.next(&mut buf).expect("reads").expect("a frame");
+        assert_eq!((s.time, buf[0]), (10_240, 10));
+        let next = d.table.as_ref().expect("a table")[11].offset;
+        assert_eq!(d.position(), next);
+        assert_eq!(d.seek(0.0).expect("seeks"), 0);
+        // Past the end: the last two frames, then the end.
+        assert_eq!(d.seek(99.0).expect("seeks"), 24 * 1024);
+        assert_eq!(all(&mut d).len(), 2);
+    }
+
+    #[test]
+    fn a_damaged_table_is_refused() {
+        let whole = unfragmented(false);
+        assert!(Demuxer::open(whole[..whole.len() - 20].to_vec()).is_err());
     }
 
     #[test]

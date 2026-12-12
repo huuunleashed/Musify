@@ -85,6 +85,9 @@ pub struct Playback {
     pub scrub: Option<f64>,
     last_seen: (f64, bool, u8),
     generation: u64,
+    /// The generation a broken stream was opened again as: once a play-through (the web's
+    /// `recovered`).
+    recovered: Option<u64>,
     rng: u64,
 }
 
@@ -113,6 +116,7 @@ impl Default for Playback {
             scrub: None,
             last_seen: (0.0, false, 0),
             generation: 0,
+            recovered: None,
             rng: seed(),
         }
     }
@@ -662,6 +666,22 @@ impl Playback {
         engine.poll();
         let failure = engine.failure();
         let ended = engine.ended();
+        if let Some(Failure::Play(why)) = &failure
+            && self.error.is_none()
+            && self.recovered != Some(self.generation)
+            && self.current_id().is_some_and(|id| !self.is_local(&id))
+        {
+            // The stream broke off while playing. In the 2026-12 logs it was the server finding
+            // that the track's second address was another file (its last resort, the 360p video,
+            // when YouTube offered the audio alone nowhere): asked again, the server sends the
+            // file it has now. So the track opens again where the listener was, once a
+            // play-through, as the web player does (`explainFailure`).
+            let (at, playing) = (engine.time(), engine.wants_play());
+            eprintln!("musify: the stream broke off at {at:.1} s ({why}); opening it again");
+            self.open_with(api, at, playing);
+            self.recovered = Some(self.generation);
+            return (true, true);
+        }
         if ended && !self.ended {
             self.ended = true;
             let reached = self.time();

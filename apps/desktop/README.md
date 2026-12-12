@@ -162,6 +162,17 @@ The client decodes the music itself, so it can go through the equalizer (`src/au
   names, by byte range; without a `sidx` it reads fragment headers on from the nearest one read.
   The server zeroes the lengths in the header; the `sidx` gives the exact length, which the bar
   uses (the catalogue's until it is read).
+- When YouTube offers the audio alone nowhere, the server's last resort is the track's 360p video
+  file (itag 18). That file is an unfragmented MP4 with video and AAC-LC audio in turns, and its
+  `moov` lists every frame and may sit at either end. `audio::mp4` reads the audio track's frames
+  from that table (`stts`, `stsz`, `stsc`, `stco`/`co64`), finding the `moov` by box headers
+  wherever it is. A seek goes to the frame, starting two frames early so the decoder's overlap is
+  whole.
+- A stream that breaks off while playing is opened again where the listener was, once a
+  play-through (`Playback::poll`, the web's `explainFailure`). The case this is for (2026-12-12):
+  the server finds the track's second address is another file, the 360p video, and drops the
+  connection. Rune then refuses the next range for its changed size. Asked again, the server
+  sends the video file, and the track plays on from it.
 - `audio::aac` decodes AAC-LC with `symphonia-codec-aac` (pure Rust, stereo out).
 - `audio::ring` holds about six seconds of decoded music ahead of the device, numbered by frame.
   While it is full, the decoder thread fetches up to 1 MiB of the file ahead.

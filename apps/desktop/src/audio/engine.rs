@@ -278,6 +278,12 @@ impl Engine {
         c.playing && !c.ended && c.failure.is_none()
     }
 
+    /// Whether the listener wants it playing, failed or not: what a track opened again in its
+    /// place should do.
+    pub fn wants_play(&self) -> bool {
+        self.control().playing
+    }
+
     /// Opening, or wanting to play with nothing to play yet (the first bytes, a seek, the
     /// network running late).
     pub fn is_loading(&self) -> bool {

@@ -371,9 +371,10 @@ In the Now Playing sheet (built 2026-12-10, `src/views/now_playing.rs`):
   (`safe_preamp`), and the curve is drawn with that, so raising "Tiền khuếch đại" on a flat
   curve changes nothing; the web lets the listener clip. Settings are kept in
   `%APPDATA%\Musify\equalizer.json` (the web's `musify.equalizer.v1`), per computer, not synced.
-- **Playback** (rebuilt 2026-12-11, `src/audio/`) plays only AAC-LC, which is what the server
-  serves for `?fmt=m4a` whenever YouTube has it (itag 140); a track whose only MP4 stream is
-  HE-AAC says "Không tải được bài này" (the web plays it). A file without a `sidx` seeks by
+- **Playback** (rebuilt 2026-12-11, `src/audio/`) plays only AAC-LC.
+  - That is what the server serves for `?fmt=m4a` whenever YouTube has it: itag 140, or as a last
+    resort the 360p video file (itag 18), which plays since 2026-12-12.
+  - A track whose only MP4 stream is HE-AAC says "Không tải được bài này". The web plays it. A file without a `sidx` seeks by
   reading fragment headers forward, slower than the web over a slow line.
 - The queue does not extend itself with similar tracks at its end (autoplay), so an empty
   queue says only "Hết hàng chờ."
@@ -1437,3 +1438,20 @@ Newest last. One entry per milestone or owner request.
     - The Windows client: read the video file's audio and carry on where the listener was, as
       the web does.
     - Both players: move on to the next song when one cannot play (still open).
+- 2026-12-12 — **Windows client: songs carry on from the video file** (owner: "Sửa bản
+  Windows").
+  - `audio::mp4` reads unfragmented MP4s from the `moov`'s frame table, with the `moov` at either
+    end. That is the shape of the 360p video file the server falls back to.
+  - `Playback::poll` opens a stream that broke off while playing again where the listener was,
+    once a play-through, as the web does. Rune reports the server's switch to another file as
+    "remote stream size changed".
+  - Tests: three new unit tests (687 pass). An ignored real-file test
+    (`MUSIFY_CHECK_MP4=...`) decoded "Breaking Me" whole from two progressive MP4s shaped like
+    itag 18: ffmpeg muxed the real AAC at 96 kbps with a 360p video track, `moov` first and
+    last. 168.42 s in the table, 168.44 s decoded, and a seek to 100 s landed at 99.9–100 s.
+    YouTube refused this machine the real itag 18 (403).
+  - End to end, headless, through a proxy in front of the local server
+    (`scratchpad/itag18/cut-proxy.mjs`, not kept). It served the real DASH audio, dropped the
+    connection at 650,000 B, then served only the video file. The client logged the break,
+    opened the track again on the video file and played on past 72 s with no error in the dock.
+  - Not verified: the live server's video fallback itself (it needs a bot check).

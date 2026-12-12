@@ -89,6 +89,32 @@ mod tests {
         }
     }
 
+    /// Real unfragmented MP4s (the 360p video file's shape) through the demuxer's table and the
+    /// decoder: `MUSIFY_CHECK_MP4=<file>;<file> cargo test -- --ignored --nocapture real_video`.
+    #[test]
+    #[ignore = "needs unfragmented MP4 files"]
+    fn real_video_files_give_their_whole_audio() {
+        let Ok(paths) = std::env::var("MUSIFY_CHECK_MP4") else {
+            return;
+        };
+        for path in paths.split(';').filter(|p| !p.is_empty()) {
+            let bytes = std::fs::read(path).expect("the file");
+            let mut d = mp4::Demuxer::open(bytes.clone()).expect("opens");
+            let length = d.duration().expect("the table's length");
+            let (rate, pcm) = engine::render_file(bytes, &Mix::default()).expect("decodes");
+            let seconds = pcm.len() as f64 / 2.0 / f64::from(rate);
+            let peak = pcm.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            println!("{path}: {length:.2} s in the table, {seconds:.2} s decoded, peak {peak:.2}");
+            assert!((seconds - length).abs() < 0.05, "{seconds} s of {length}");
+            assert!(peak > 0.1, "the music is there: peak {peak}");
+            let landed = d.seek(100.0).expect("seeks") as f64 / f64::from(d.track().timescale);
+            assert!(
+                (99.9..=100.0).contains(&landed),
+                "a seek to 100 s lands at {landed}"
+            );
+        }
+    }
+
     #[test]
     fn frames_that_are_not_aac_do_not_bring_the_decoder_down() {
         // The test fragments hold made-up bytes: whatever the decoder makes of them, it answers.
