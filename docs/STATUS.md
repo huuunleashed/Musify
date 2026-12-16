@@ -1481,3 +1481,6 @@ Newest last. One entry per milestone or owner request.
     over a track that cannot play, and a local `playback.log`.
   - Headless against a first song that answers 404: it was passed over and the second played.
   - Not verified: pulling out headphones, a busy CPU, and the live server on a bad day.
+  - Installed over the owner's 0.2.1 and released (owner: "Publish it"):
+    [`windows-v0.2.2`](https://github.com/huuunleashed/Musify/releases/tag/windows-v0.2.2) at
+    `15874ff`, marked latest. Downloaded anonymously, its SHA-256 matches the build (`630FF57C…576D`).
