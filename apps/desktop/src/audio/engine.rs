@@ -8,37 +8,42 @@
 //! late nothing is handed to the device, so nothing is heard and the time holds.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use rune::Waker;
 use rune_media::{
-    AudioOutput, AudioOutputSpec, AudioOutputState, AudioRenderInfo, ByteStream, HttpRangeStream,
-    SampleFormat,
+    AudioOutput, AudioOutputSpec, AudioOutputState, AudioRenderInfo, HttpRangeStream, SampleFormat,
 };
 
 use super::aac::{self, Aac};
+use super::ahead::Ahead;
 use super::filter::{Chain, Mix};
 use super::local::LocalFile;
 use super::mp4::{Demuxer, Source};
 use super::ring::{self, Ring};
 use super::spectrum::FFT_SIZE;
 use super::tap::Tap;
-use crate::stream;
+use crate::{diary, stream};
 
 /// How far ahead of the device the decoder runs. Bytes the network is late with eat into this
-/// before anything is heard missing.
-const AHEAD_SECONDS: f64 = 6.0;
+/// before anything is heard missing, and a stream that broke off is opened again behind it: the
+/// live server takes about five seconds to find a track's other file.
+const AHEAD_SECONDS: f64 = 15.0;
 /// The device's own buffer: what a change to the equalizer or the volume waits behind.
 const DEVICE_LATENCY: Duration = Duration::from_millis(50);
 /// After a seek or when the music ran dry, it fades in over this long instead of clicking.
 const FADE_SECONDS: f64 = 0.006;
-/// While the ring is full, the file is fetched this far past what has been decoded.
-const PREFETCH_BYTES: u64 = 1 << 20;
-const PREFETCH_STEP: usize = 256 << 10;
+/// Times a stream that broke off is opened again before the track counts as broken.
+const REOPENS: u32 = 3;
+/// The waits between tries to open a stream (a server waking up, a line coming back).
+const OPEN_WAITS: [Duration; 2] = [Duration::from_millis(500), Duration::from_millis(1500)];
 /// Frames that fail to decode in a row before the track counts as broken.
 const BAD_FRAMES: u32 = 50;
+
+/// How a failure begins when the sound device went away (headphones pulled out).
+pub const DEVICE_LOST: &str = "the audio device was lost";
 
 /// Why a track stopped: it could not be opened, or it broke while playing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +62,8 @@ struct Feed {
     mix: Mutex<Option<Mix>>,
     /// The device asked for more than there was (bytes late, not the end).
     starved: AtomicBool,
+    /// Times the music ran dry after it had been heard: what the listener calls a stutter.
+    dry: AtomicU32,
     /// Every frame of the track has been handed to the device.
     drained: AtomicBool,
     /// What went out, mixed to one channel, for the spectrum analyser to read.
@@ -90,7 +97,7 @@ impl Feed {
             chain.fade_in(fade);
         }
         let n = ring.render(info.frame_index(), out, &mut |s| chain.process(s));
-        let (done, exhausted) = (ring.is_done(), ring.exhausted());
+        let (done, exhausted, heard) = (ring.is_done(), ring.exhausted(), ring.heard());
         drop(ring);
         // What the speakers are about to play, for the analyser: wait-free, so it cannot hold
         // the callback up.
@@ -99,6 +106,9 @@ impl Feed {
         self.wake.notify_one();
         if n < want && !done {
             if !self.starved.swap(true, Ordering::AcqRel) {
+                if heard {
+                    self.dry.fetch_add(1, Ordering::Relaxed);
+                }
                 // Whatever comes next starts from silence: fade it in.
                 chain.fade_in(fade);
                 self.notify_window();
@@ -133,6 +143,9 @@ struct Shared {
     control: Mutex<Control>,
     stop: AtomicBool,
     stream: Mutex<Option<HttpRangeStream>>,
+    /// Set with the ring's lock held when a seek starts a new epoch, cleared the same way when
+    /// the decoder takes it up: a read waiting for the server gives up.
+    moved: Arc<AtomicBool>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -163,6 +176,7 @@ impl Engine {
             chain: Mutex::new(None),
             mix: Mutex::new(Some(mix)),
             starved: AtomicBool::new(false),
+            dry: AtomicU32::new(0),
             drained: AtomicBool::new(false),
             tap: Tap::default(),
             waker,
@@ -181,6 +195,7 @@ impl Engine {
             }),
             stop: AtomicBool::new(false),
             stream: Mutex::new(None),
+            moved: Arc::default(),
         });
         let worker = shared.clone();
         let spawned = rune::task::spawn("musify-open", move || {
@@ -226,7 +241,11 @@ impl Engine {
             return;
         };
         let feed = &self.shared.feed;
-        lock(&feed.ring).reset((at * f64::from(rate)).round() as u64);
+        {
+            let mut ring = lock(&feed.ring);
+            ring.reset((at * f64::from(rate)).round() as u64);
+            self.shared.moved.store(true, Ordering::Release);
+        }
         feed.drained.store(false, Ordering::Release);
         feed.starved.store(false, Ordering::Release);
         if let Some(out) = &c.output {
@@ -322,9 +341,13 @@ impl Engine {
                 c.playing = false;
             }
             AudioOutputState::DeviceLost(why) if c.failure.is_none() => {
-                c.failure = Some(Failure::Play(format!("the audio device was lost: {why}")));
+                c.failure = Some(Failure::Play(format!("{DEVICE_LOST}: {why}")));
             }
             _ => {}
+        }
+        let dry = self.shared.feed.dry.swap(0, Ordering::Relaxed);
+        if dry > 0 {
+            diary::note("the music ran dry");
         }
         for event in out.take_events() {
             if cfg!(debug_assertions) {
@@ -338,6 +361,7 @@ impl Drop for Engine {
     fn drop(&mut self) {
         let shared = &self.shared;
         shared.stop.store(true, Ordering::Release);
+        shared.moved.store(true, Ordering::Release);
         if let Some(s) = lock(&shared.stream).as_ref() {
             s.cancel();
         }
@@ -359,7 +383,7 @@ fn fail(shared: &Shared, failure: Failure) {
     }
     let mut c = lock(&shared.control);
     if c.failure.is_none() {
-        eprintln!("musify: playback failed: {failure:?}");
+        diary::note(&format!("playback failed: {failure:?}"));
         c.failure = Some(failure);
     }
     drop(c);
@@ -368,14 +392,14 @@ fn fail(shared: &Shared, failure: Failure) {
 
 /// The file, for the demuxer: over HTTP ranges, or from the disk.
 enum Bytes {
-    Http(HttpRangeStream),
+    Http(Ahead),
     File(LocalFile),
 }
 
 impl Source for Bytes {
     fn size(&self) -> u64 {
         match self {
-            Bytes::Http(s) => s.len(),
+            Bytes::Http(s) => s.size(),
             Bytes::File(f) => f.size(),
         }
     }
@@ -387,20 +411,46 @@ impl Source for Bytes {
     }
 }
 
+/// The track's bytes. A stream that will not open is tried again, unless the server's answer is
+/// that it never will.
+fn open_bytes(shared: &Shared, input: &Input) -> Result<Bytes, String> {
+    let (url, token) = match input {
+        Input::Remote { url, token } => (url, token),
+        Input::File(path) => {
+            return LocalFile::open(path)
+                .map(Bytes::File)
+                .map_err(|e| format!("{}: {e}", path.display()));
+        }
+    };
+    let mut waits = OPEN_WAITS.iter();
+    loop {
+        let why = match stream::open(url, token.as_deref()) {
+            Ok(stream) => {
+                let mut current = lock(&shared.stream);
+                if shared.stop.load(Ordering::Acquire) {
+                    stream.cancel();
+                }
+                *current = Some(stream.clone());
+                return Ahead::new(Arc::new(stream), shared.moved.clone())
+                    .map(Bytes::Http)
+                    .map_err(|e| e.to_string());
+            }
+            Err(why) => why,
+        };
+        let Some(wait) = waits.next().filter(|_| !why.contains("HTTP 4")) else {
+            return Err(why);
+        };
+        std::thread::sleep(*wait);
+        if shared.stop.load(Ordering::Acquire) {
+            return Err(why);
+        }
+    }
+}
+
 /// On a worker: the stream, the header, the decoder, the output; then the decoder thread.
 fn start(shared: &Arc<Shared>, input: &Input) -> Result<(), String> {
     let began = std::time::Instant::now();
-    let (bytes, stream) = match input {
-        Input::Remote { url, token } => {
-            let stream = stream::open(url, token.as_deref())?;
-            *lock(&shared.stream) = Some(stream.clone());
-            (Bytes::Http(stream.clone()), Some(stream))
-        }
-        Input::File(path) => (
-            Bytes::File(LocalFile::open(path).map_err(|e| format!("{}: {e}", path.display()))?),
-            None,
-        ),
-    };
+    let bytes = open_bytes(shared, input)?;
     let opened = began.elapsed();
     if shared.stop.load(Ordering::Acquire) {
         return Ok(());
@@ -420,11 +470,19 @@ fn start(shared: &Arc<Shared>, input: &Input) -> Result<(), String> {
     *lock(&feed.chain) = Some(chain);
 
     let render = feed.clone();
+    let urgent = AtomicBool::new(false);
     let mut spec = AudioOutputSpec::new(SampleFormat::F32, rate, aac::CHANNELS as u16)
         .target_latency(DEVICE_LATENCY)
         .app_name("Musify")
         .stream_name("Musify")
-        .on_render(move |out, info| render.render(out, info));
+        .on_render(move |out, info| {
+            if !urgent.swap(true, Ordering::Relaxed) {
+                // Rune leaves its audio thread at the normal priority, where a busy computer
+                // makes it miss the device's 50 ms.
+                crate::os::audio_thread();
+            }
+            render.render(out, info)
+        });
     if let Some(w) = &feed.waker {
         spec = spec.waker(w.clone());
     }
@@ -457,13 +515,13 @@ fn start(shared: &Arc<Shared>, input: &Input) -> Result<(), String> {
     }
     feed.notify_window();
 
-    let decoding = shared.clone();
+    let (decoding, input) = (shared.clone(), input.clone());
     std::thread::Builder::new()
         .name("musify-audio".into())
         .spawn(move || {
             let mut d = Decoding {
                 shared: &decoding,
-                stream,
+                input,
                 demuxer,
                 decoder,
                 rate,
@@ -471,7 +529,7 @@ fn start(shared: &Arc<Shared>, input: &Input) -> Result<(), String> {
                 // track opens, as it would after a seek.
                 epoch: 0,
                 bad: 0,
-                prefetched: 0,
+                reopened: 0,
             };
             if let Err(why) = d.run() {
                 fail(&decoding, Failure::Play(why));
@@ -483,20 +541,24 @@ fn start(shared: &Arc<Shared>, input: &Input) -> Result<(), String> {
 
 struct Decoding<'a> {
     shared: &'a Shared,
-    /// The connection, when the file is not on this computer.
-    stream: Option<HttpRangeStream>,
+    input: Input,
     demuxer: Demuxer<Bytes>,
     decoder: Aac,
     rate: u32,
     /// The ring's epoch this thread is decoding for.
     epoch: u64,
     bad: u32,
-    prefetched: u64,
+    reopened: u32,
 }
 
 impl Decoding<'_> {
     fn stopped(&self) -> bool {
         self.shared.stop.load(Ordering::Acquire)
+    }
+
+    /// A seek is waiting to be taken up.
+    fn moved(&self) -> bool {
+        self.shared.moved.load(Ordering::Acquire)
     }
 
     fn run(&mut self) -> Result<(), String> {
@@ -514,26 +576,17 @@ impl Decoding<'_> {
                     if ring.epoch() != self.epoch {
                         // Read together: a second seek right after the first must not pair
                         // one's epoch with the other's place.
+                        self.shared.moved.store(false, Ordering::Release);
                         break Some((ring.epoch(), ring.base()));
                     }
                     if !ring.is_done() && ring.ahead() < ahead && ring.room() >= 4096 {
                         break None;
                     }
-                    let idle = !ring.is_done();
-                    drop(ring);
-                    if idle {
-                        self.prefetch();
-                    }
-                    ring = lock(&feed.ring);
-                    if ring.epoch() == self.epoch
-                        && (ring.is_done() || ring.ahead() >= ahead || ring.room() < 4096)
-                    {
-                        ring = feed
-                            .wake
-                            .wait_timeout(ring, Duration::from_millis(250))
-                            .map(|(g, _)| g)
-                            .unwrap_or_else(|e| e.into_inner().0);
-                    }
+                    ring = feed
+                        .wake
+                        .wait_timeout(ring, Duration::from_millis(250))
+                        .map(|(g, _)| g)
+                        .unwrap_or_else(|e| e.into_inner().0);
                 }
             };
             if let Some((epoch, base)) = base {
@@ -542,13 +595,11 @@ impl Decoding<'_> {
                 match self.demuxer.seek(at) {
                     Ok(_) => {}
                     Err(_) if self.stopped() => return Ok(()),
-                    Err(e) => return Err(e.to_string()),
-                }
-                if let Some(stream) = &self.stream {
-                    stream.notify_seek(self.demuxer.position());
+                    // The listener has moved again.
+                    Err(_) if self.moved() => continue,
+                    Err(e) => self.reopen(at, &e.to_string())?,
                 }
                 self.decoder.reset();
-                self.prefetched = 0;
                 continue;
             }
             let sample = match self.demuxer.next(&mut buf) {
@@ -559,7 +610,13 @@ impl Decoding<'_> {
                     continue;
                 }
                 Err(_) if self.stopped() => return Ok(()),
-                Err(e) => return Err(e.to_string()),
+                Err(_) if self.moved() => continue,
+                Err(e) => {
+                    // What is in the ring plays on meanwhile.
+                    let end = lock(&feed.ring).end();
+                    self.reopen(end as f64 / f64::from(self.rate), &e.to_string())?;
+                    continue;
+                }
             };
             let timescale = u64::from(self.demuxer.track().timescale);
             let at = sample.time * u64::from(self.rate) / timescale;
@@ -596,27 +653,39 @@ impl Decoding<'_> {
         }
     }
 
-    /// While the ring is full, fetches the next stretch of the file, so a slow moment on the
-    /// network is spent while there is music in hand.
-    fn prefetch(&mut self) {
-        let Some(stream) = &self.stream else {
-            return;
-        };
-        let from = self.demuxer.position().max(self.prefetched);
-        if from >= self.demuxer.position() + PREFETCH_BYTES || from >= stream.len() {
-            return;
+    /// The stream broke off (`why`): opens it again at `at` seconds. The server may now have
+    /// another file for the track, its 360p video; the ring skips the frames it holds already.
+    fn reopen(&mut self, at: f64, why: &str) -> Result<(), String> {
+        if self.reopened >= REOPENS || matches!(self.input, Input::File(_)) {
+            return Err(why.to_owned());
         }
-        match stream.prefetch_range(from, PREFETCH_STEP) {
-            Ok(_) => self.prefetched = from + PREFETCH_STEP as u64,
-            Err(e) if !self.stopped() => {
-                if cfg!(debug_assertions) {
-                    eprintln!("musify: prefetching the audio: {e}");
-                }
-                // Try again on the next idle moment, not in a loop.
-                self.prefetched = from + PREFETCH_STEP as u64;
-            }
-            Err(_) => {}
+        diary::note(&format!(
+            "the stream broke off, opening it again at {at:.1} s: {why}"
+        ));
+        match self.open_again(at) {
+            Ok(()) => self.reopened += 1,
+            // The seek that cut it short goes first, and finds the stream broken still.
+            Err(_) if self.moved() => {}
+            Err(why) => return Err(why),
         }
+        Ok(())
+    }
+
+    fn open_again(&mut self, at: f64) -> Result<(), String> {
+        let bytes = open_bytes(self.shared, &self.input)?;
+        let mut demuxer = Demuxer::open(bytes).map_err(|e| e.to_string())?;
+        let track = demuxer.track();
+        if track.sample_rate != self.rate {
+            // The device plays at the first file's rate: the player opens the track afresh.
+            return Err(format!("the track came back at {} Hz", track.sample_rate));
+        }
+        self.decoder = Aac::new(&track.config)?;
+        demuxer.seek(at).map_err(|e| e.to_string())?;
+        if let Some(duration) = demuxer.duration() {
+            lock(&self.shared.control).duration = Some(duration);
+        }
+        self.demuxer = demuxer;
+        Ok(())
     }
 }
 
@@ -659,6 +728,7 @@ mod tests {
             chain: Mutex::new(Some(Chain::new(RATE, aac::CHANNELS))),
             mix: Mutex::new(None),
             starved: AtomicBool::new(false),
+            dry: AtomicU32::new(0),
             drained: AtomicBool::new(false),
             tap: Tap::default(),
             waker: None,

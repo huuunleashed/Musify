@@ -17,6 +17,7 @@ mod browse;
 mod catalog;
 mod conclude;
 mod config;
+mod diary;
 mod downloads;
 mod equalizer;
 mod glass;
@@ -58,6 +59,7 @@ fn main() {
     if !tooling_run() && !rune::single_instance("Musify.Desktop") {
         return;
     }
+    diary::start();
     // The window, taskbar and Alt+Tab icon come from the exe's own icon resource
     // (assets/musify.ico, embedded by build.rs), so nothing is decoded at launch.
     #[cfg(windows)]

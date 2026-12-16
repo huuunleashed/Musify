@@ -13,11 +13,13 @@ use rune_media::{
     PrefetchConfig, RangeFetcher, UrlPolicy,
 };
 
-/// A chunk is the smallest range asked for; reading on in order asks for `LOOKAHEAD` more.
+/// A chunk is the smallest range asked for; reading on in order asks for `LOOKAHEAD` more. A
+/// request's bytes count only once all of them are in, so a long one that the server holds at
+/// its end would keep back music that is ready.
 const CHUNK: usize = 64 << 10;
-const LOOKAHEAD: usize = 4;
-/// A track at 128 kbit/s is about 4 MB: a whole one stays in memory, for seeking back.
-const CACHE: usize = 12 << 20;
+const LOOKAHEAD: usize = 1;
+/// What has arrived is kept by `audio::ahead`; this only holds the look-ahead.
+const CACHE: usize = 1 << 20;
 use ureq::Agent;
 use ureq::config::IpFamily;
 

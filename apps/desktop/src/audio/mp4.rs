@@ -823,6 +823,7 @@ impl<S: Source> Demuxer<S> {
     }
 
     /// Where reading has got to in the file: the next fragment, or the next frame's bytes.
+    #[cfg(test)]
     pub fn position(&self) -> u64 {
         if let Some(table) = &self.table {
             return table.get(self.next_sample).map_or(self.size, |s| s.offset);

@@ -474,7 +474,8 @@ Features:
 5. Import into an existing playlist; a quality setting; crossfade.
 6. A WebGL lens so Safari and iOS get refraction on the Now Playing sheet.
 7. Android and desktop shells on `apps/web`.
-8. Both players' half of the stopping songs: move on to the next song when one cannot play.
+8. The web player's half of the stopping songs: move on to the next song when one cannot play
+   (the Windows client does since 0.2.2).
    The Windows client's eight missing features are done and shipped in installer 0.2.0
    (2026-12-11, log).
 
@@ -1465,3 +1466,18 @@ Newest last. One entry per milestone or owner request.
     `79faecb`, marked latest.
     - The notes are 0.2.0's newcomer text, under a line on what is new for someone on 0.2.0.
     - Downloaded anonymously, its SHA-256 matches the build.
+- 2026-12-16 — **Windows client 0.2.2: stutters** (owner: "playback sometimes stutter").
+  - Live log, 12-12 to 12-16: 5 of 48 songs waited over 6 s for the whole file's address, the
+    longest 15 s. Cookies are still signed out. The container's restarts are its sleep setting.
+    Windows' event log has no Musify crash or hang.
+  - Cause: the decoder thread also fetched ahead. While the server held that request nothing was
+    decoded, and the 6 s ring ran dry with about 40 s of the song already here. When the server
+    switched files, Rune dropped the cache and the player restarted the track.
+  - Reproduced with `audio/stall_tests.rs`: a 12 s join gave 5.9 s of silence in 20 s, and a
+    switch of file stopped the engine at 6.1 s. After the change: no silence in either.
+  - Changed: `audio::ahead`, a 15 s ring, reopening behind the ring, Windows' audio priority
+    (MMCSS) for the output thread, retries when a stream will not open, seeks that interrupt a
+    waiting read, recovery from a lost sound device more than once and for kept tracks, passing
+    over a track that cannot play, and a local `playback.log`.
+  - Headless against a first song that answers 404: it was passed over and the second played.
+  - Not verified: pulling out headphones, a busy CPU, and the live server on a bad day.

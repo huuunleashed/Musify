@@ -151,8 +151,7 @@ a repeating `Sequence`.
 The client decodes the music itself, so it can go through the equalizer (`src/audio/`):
 
 - `stream::open` (on a worker) makes Rune's `HttpRangeStream` over ureq: HTTP `Range` requests
-  with the session as a Bearer header, 64 KiB chunks read four ahead, the whole track kept in
-  memory (12 MiB cap) for seeking back. The local server is reached over IPv4: it listens on
+  with the session as a Bearer header, 64 KiB chunks read one ahead, kept by `audio::ahead`. The local server is reached over IPv4: it listens on
   IPv4 only, and Windows takes two seconds to give up on `localhost`'s first address, `::1`,
   which made every track start two seconds late in development (the API's client still pays
   it once per connection).
@@ -168,14 +167,22 @@ The client decodes the music itself, so it can go through the equalizer (`src/au
   from that table (`stts`, `stsz`, `stsc`, `stco`/`co64`), finding the `moov` by box headers
   wherever it is. A seek goes to the frame, starting two frames early so the decoder's overlap is
   whole.
-- A stream that breaks off while playing is opened again where the listener was, once a
-  play-through (`Playback::poll`, the web's `explainFailure`). The case this is for (2026-12-12):
-  the server finds the track's second address is another file, the 360p video, and drops the
-  connection. Rune then refuses the next range for its changed size. Asked again, the server
-  sends the video file, and the track plays on from it.
+- `audio::ahead` keeps what has arrived in memory (12 MiB cap) and fetches two minutes past the
+  decoder on a thread of its own. The server can hold a request for up to 15 s, and Rune drops its
+  cache when a file changes; neither touches music that is already here. A seek interrupts a read
+  that is waiting.
+- A stream that breaks off is opened again by the decoder thread (`Decoding::reopen`, three times a
+  track) while the ring plays on, so it is not heard if the server answers within about 15 s. The
+  case this is for: the server finds the track's second address is another file, the 360p video.
+  What the engine cannot go on from (a lost sound device) has the player open the track afresh
+  (`may_recover`). A track that cannot play at all is passed over with a toast, at most three in a
+  row (`passes_over`).
+- `stall_tests.rs` plays real music against a server that stalls and switches files. It is run by
+  hand, and is heard on the speakers.
+- `src/diary.rs` writes `%LOCALAPPDATA%\Musify\playback.log`: each time the music ran dry, a
+  stream broke off, or the app failed. It is the first thing to read after a report of stutter.
 - `audio::aac` decodes AAC-LC with `symphonia-codec-aac` (pure Rust, stereo out).
-- `audio::ring` holds about six seconds of decoded music ahead of the device, numbered by frame.
-  While it is full, the decoder thread fetches up to 1 MiB of the file ahead.
+- `audio::ring` holds about fifteen seconds of decoded music ahead of the device, numbered by frame.
 - `audio::engine` plays it through Rune's `AudioOutput` in pull mode (WASAPI, 50 ms device
   buffer): the device's render callback takes frames from the ring at its own frame index and
   runs them through `audio::filter` (the equalizer's biquads, the preamp, volume and mute, every

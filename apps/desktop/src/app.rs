@@ -531,6 +531,11 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let before = s.playback.current().map(|t| t.id.clone());
     let (bar_changed, busy) = s.playback.poll(&api);
     changed |= bar_changed;
+    if let Some(title) = s.playback.take_passed_over() {
+        s.toast.show(format!(
+            "Không phát được “{title}”, chuyển sang bài kế tiếp."
+        ));
+    }
     if s.playback.current().map(|t| t.id.clone()) != before {
         s.after_track_change();
     }

@@ -6,6 +6,7 @@
 use rune::Waker;
 
 use crate::api::{Api, Track};
+use crate::audio::engine::DEVICE_LOST;
 use crate::audio::spectrum::{Reading, Spectrum};
 use crate::audio::{Engine, Failure, Input, Mix};
 use crate::downloads::Local;
@@ -85,9 +86,12 @@ pub struct Playback {
     pub scrub: Option<f64>,
     last_seen: (f64, bool, u8),
     generation: u64,
-    /// The generation a broken stream was opened again as: once a play-through (the web's
-    /// `recovered`).
-    recovered: Option<u64>,
+    /// The generation a track that broke off was opened afresh as, and where (`may_recover`).
+    recovered: Option<(u64, f64)>,
+    /// Tracks passed over in a row because the server could not give them.
+    skipped: u32,
+    /// The title of one just passed over, for the window to say so.
+    passed_over: Option<String>,
     rng: u64,
 }
 
@@ -117,6 +121,8 @@ impl Default for Playback {
             last_seen: (0.0, false, 0),
             generation: 0,
             recovered: None,
+            skipped: 0,
+            passed_over: None,
             rng: seed(),
         }
     }
@@ -657,6 +663,11 @@ impl Playback {
         std::mem::take(&mut self.slept)
     }
 
+    /// The title of a track that could not play and was passed over since the last call.
+    pub fn take_passed_over(&mut self) -> Option<String> {
+        self.passed_over.take()
+    }
+
     /// Moves on at the end of a track, reports a failure, fetches ahead. Returns whether the
     /// bar should redraw, and whether to keep ticking (something is playing or loading).
     pub fn poll(&mut self, api: &Api) -> (bool, bool) {
@@ -668,18 +679,18 @@ impl Playback {
         let ended = engine.ended();
         if let Some(Failure::Play(why)) = &failure
             && self.error.is_none()
-            && self.recovered != Some(self.generation)
-            && self.current_id().is_some_and(|id| !self.is_local(&id))
+            && may_recover(self.recovered, self.generation, engine.time())
+            && (why.contains(DEVICE_LOST)
+                || self.current_id().is_some_and(|id| !self.is_local(&id)))
         {
-            // The stream broke off while playing. In the 2026-12 logs it was the server finding
-            // that the track's second address was another file (its last resort, the 360p video,
-            // when YouTube offered the audio alone nowhere): asked again, the server sends the
-            // file it has now. So the track opens again where the listener was, once a
-            // play-through, as the web player does (`explainFailure`).
+            // The engine opens a broken stream again by itself (`Decoding::reopen`). What comes
+            // here is what it could not go on from: the sound device was lost (headphones pulled
+            // out), or the file that came back plays at another rate. The track opens afresh
+            // where the listener was.
             let (at, playing) = (engine.time(), engine.wants_play());
-            eprintln!("musify: the stream broke off at {at:.1} s ({why}); opening it again");
+            crate::diary::note(&format!("opening the track afresh at {at:.1} s: {why}"));
             self.open_with(api, at, playing);
-            self.recovered = Some(self.generation);
+            self.recovered = Some((self.generation, at));
             return (true, true);
         }
         if ended && !self.ended {
@@ -711,6 +722,19 @@ impl Playback {
         if let Some(failure) = failure
             && self.error.is_none()
         {
+            let (Failure::Open(why) | Failure::Play(why)) = &failure;
+            let wanted = self.engine.as_ref().is_some_and(Engine::wants_play);
+            // A room's guest goes where the room goes.
+            let led = self.link.hold.as_ref().is_some_and(|h| !h.host);
+            if wanted && !led && self.repeat != Repeat::One && passes_over(self.skipped, why) {
+                let title = self.current().map(|t| t.title.clone());
+                let skipped = self.skipped + 1;
+                if self.advance(api) {
+                    self.skipped = skipped;
+                    self.passed_over = title;
+                    return (true, true);
+                }
+            }
             self.error = Some(
                 match failure {
                     Failure::Open(_) => "Không tải được bài này. Thử lại hoặc chọn bài khác.",
@@ -736,6 +760,9 @@ impl Playback {
             let _ = rune::task::spawn("musify-ahead", move || api.resolve_ahead(&id));
         }
         let phase = self.phase();
+        if phase == Phase::Playing && time > SETTLED {
+            self.skipped = 0;
+        }
         if phase == Phase::Playing && self.started != self.generation {
             // The first moment this track is heard: a room is told exactly where it is.
             self.started = self.generation;
@@ -762,6 +789,63 @@ impl Playback {
             Some(e) if e.is_playing() => Phase::Playing,
             Some(_) => Phase::Paused,
         }
+    }
+}
+
+/// Seconds of a track that count as it playing.
+const SETTLED: f64 = 5.0;
+/// Tracks passed over in a row before the player stops and says so: past this it is the server
+/// or the line, not the tracks, and running through the queue would lose the listener's place.
+const MOST_SKIPPED: u32 = 3;
+
+/// Whether a track that broke off at `at` may be opened afresh: once, and again whenever it has
+/// played on since the last time.
+fn may_recover(last: Option<(u64, f64)>, generation: u64, at: f64) -> bool {
+    last.is_none_or(|(g, then)| g != generation || at > then + SETTLED)
+}
+
+/// Whether the next track should play in place of one that failed with `why`: only when it is the
+/// track that cannot play. With no connection the next one would fail the same way.
+fn passes_over(skipped: u32, why: &str) -> bool {
+    skipped < MOST_SKIPPED
+        && [
+            "HTTP 4",
+            "HTTP 5",
+            "unsupported audio",
+            "not an MP4",
+            "would not decode",
+        ]
+        .iter()
+        .any(|w| why.contains(w))
+        && !why.contains("HTTP 401")
+}
+
+#[cfg(test)]
+mod failure_tests {
+    use super::*;
+
+    #[test]
+    fn a_track_opens_afresh_once_and_again_after_it_has_played_on() {
+        assert!(may_recover(None, 4, 0.0));
+        assert!(!may_recover(Some((4, 30.0)), 4, 30.2));
+        assert!(may_recover(Some((4, 30.0)), 4, 90.0));
+        assert!(may_recover(Some((4, 30.0)), 5, 0.0));
+    }
+
+    #[test]
+    fn only_a_track_that_cannot_play_is_passed_over_and_not_the_whole_queue() {
+        assert!(passes_over(0, "remote server returned HTTP 404"));
+        assert!(passes_over(
+            2,
+            "unsupported audio: AAC object type 5 (only AAC-LC plays)"
+        ));
+        assert!(!passes_over(3, "remote server returned HTTP 404"));
+        assert!(!passes_over(0, "remote server returned HTTP 401"));
+        assert!(!passes_over(
+            0,
+            "remote transport error: connection refused"
+        ));
+        assert!(!passes_over(0, "the audio device was lost: unplugged"));
     }
 }
 

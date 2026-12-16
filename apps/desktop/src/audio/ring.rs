@@ -65,6 +65,16 @@ impl Ring {
         self.base
     }
 
+    /// One past the newest frame held: where the decoder goes on.
+    pub fn end(&self) -> u64 {
+        self.end
+    }
+
+    /// Whether anything has been handed out since the last seek.
+    pub fn heard(&self) -> bool {
+        self.read > self.base
+    }
+
     /// Frames held that the device has not asked for yet.
     pub fn ahead(&self) -> u64 {
         self.end.saturating_sub(self.read)

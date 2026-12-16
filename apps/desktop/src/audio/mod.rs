@@ -6,12 +6,15 @@
 //! on this computer (`downloads`) is read from its file (`local`) in place of the server.
 
 pub mod aac;
+mod ahead;
 pub mod engine;
 pub mod filter;
 pub mod local;
 pub mod mp4;
 pub mod ring;
 pub mod spectrum;
+#[cfg(test)]
+mod stall_tests;
 pub mod tap;
 
 pub use engine::{Engine, Failure, Input};
