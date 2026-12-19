@@ -478,6 +478,12 @@ Features:
    (the Windows client does since 0.2.2).
    The Windows client's eight missing features are done and shipped in installer 0.2.0
    (2026-12-11, log).
+9. "Âm lượng cân bằng" (owner, 2026-12-17; queued, not started): even out the volume between
+   songs, because some play louder and some quieter. In both the web app and the Windows
+   client (owner). Open: where each song's loudness comes from.
+10. Bug, Windows client (owner, 2026-12-17; queued, not investigated): the equalizer does not
+    seem to work; clicking its button in the player shows nothing. Not reproduced
+    (2026-12-19, log): the owner is asked what they see.
 
 ## Not verified yet
 
@@ -1484,3 +1490,22 @@ Newest last. One entry per milestone or owner request.
   - Installed over the owner's 0.2.1 and released (owner: "Publish it"):
     [`windows-v0.2.2`](https://github.com/huuunleashed/Musify/releases/tag/windows-v0.2.2) at
     `15874ff`, marked latest. Downloaded anonymously, its SHA-256 matches the build (`630FF57C…576D`).
+- 2026-12-19 — **Windows client: a song the server cannot get fails at once** (owner: "It keeps
+  loading forever").
+  - Live server: YouTube answers "Sign in to confirm you're not a bot" to all three ways, the
+    cookies' way included, so every song is refused with 503. On 12-18 the cookies' way still
+    found songs but their downloads failed. The cookies renewed on 12-17 lasted about two days.
+    Needs the owner: new cookies. Nothing in the repository changes that.
+  - The client's part: Rune asks again for 35 s when the first request is answered 503, and
+    `open_bytes` did that three times: 107 s of spinner for each song (measured against a
+    server that answers 503), then the same for the next three.
+  - Changed: a 503 to the opening request is final (`stream.rs`), is not tried again
+    (`engine.rs`), and the listener is shown the server's own reason, read from the body of one
+    GET (`player.rs`). Two tests in `stream.rs`; desktop fmt, clippy and 696 tests pass.
+  - Not verified against the live server, and no installer is built: 0.2.2 is what is installed.
+  - The equalizer bug (Next up, 10) was not reproduced. The dialog opened from the sheet's
+    button in headless runs against the local server: at 1280x820, 1536x816, 1024x640 and the
+    owner's 2560x1408 at scale 1, with the owner's `settings.json` and `equalizer.json`. Clicks
+    posted to a real window were not taken by Rune at all, so they proved nothing. The owner's
+    `equalizer.json` was written on 12-18 21:13 local, so something in the equalizer was
+    changed then.

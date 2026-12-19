@@ -176,7 +176,9 @@ The client decodes the music itself, so it can go through the equalizer (`src/au
   case this is for: the server finds the track's second address is another file, the 360p video.
   What the engine cannot go on from (a lost sound device) has the player open the track afresh
   (`may_recover`). A track that cannot play at all is passed over with a toast, at most three in a
-  row (`passes_over`).
+  row (`passes_over`). When the server answers 503 to a track's first request it has already
+  tried every way to get the audio: that is final at once (`stream.rs`; Rune would ask again for
+  35 s), and the player shows the server's own reason.
 - `stall_tests.rs` plays real music against a server that stalls and switches files. It is run by
   hand, and is heard on the speakers.
 - `src/diary.rs` writes `%LOCALAPPDATA%\Musify\playback.log`: each time the music ran dry, a

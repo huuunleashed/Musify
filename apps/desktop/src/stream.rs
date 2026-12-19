@@ -44,6 +44,13 @@ impl RangeFetcher for Ureq {
             .call()
             .map_err(fetch_error)?;
         let status = resp.status().as_u16();
+        if matches!(req.method, FetchMethod::Head) && status == REFUSED {
+            // Rune would ask again for 35 s, and the listener would watch a spinner: the server
+            // has already tried every way it has. Its reason is in the body a GET carries.
+            let mut refused = FetchError::disconnected(refusal(status, self.reason(req)));
+            refused.retryable = false;
+            return Err(refused);
+        }
         let headers = resp
             .headers()
             .iter()
@@ -64,6 +71,61 @@ impl RangeFetcher for Ureq {
             body,
         })
     }
+}
+
+impl Ureq {
+    /// Why the server will not serve this track, in its own words.
+    fn reason(&self, req: &FetchRequest) -> Option<String> {
+        let mut b = self.agent.get(req.url.as_str());
+        for (k, v) in req.to_http_headers() {
+            if !k.eq_ignore_ascii_case("range") {
+                b = b.header(k, v);
+            }
+        }
+        let mut resp = b
+            .config()
+            .timeout_global(Some(REASON_WAIT))
+            .build()
+            .call()
+            .ok()?;
+        if resp.status().as_u16() != REFUSED {
+            return None;
+        }
+        let body = resp
+            .body_mut()
+            .with_config()
+            .limit(4096)
+            .read_to_vec()
+            .ok()?;
+        reason_in(&body)
+    }
+}
+
+/// The status the server answers with when it cannot get a track's audio (`routes/stream.rs`).
+const REFUSED: u16 = 503;
+/// The reason is a courtesy: it must not keep the failure back.
+const REASON_WAIT: Duration = Duration::from_secs(3);
+/// What a refusal's message begins with; the server's reason follows `": "`.
+pub const REFUSAL: &str = "HTTP 503";
+
+fn refusal(status: u16, reason: Option<String>) -> String {
+    match reason {
+        Some(reason) => format!("HTTP {status}: {reason}"),
+        None => format!("HTTP {status}"),
+    }
+}
+
+fn reason_in(body: &[u8]) -> Option<String> {
+    let json: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let reason = json.get("error")?.as_str()?.trim();
+    (!reason.is_empty()).then(|| reason.to_owned())
+}
+
+/// The server's own reason in a failure that carries one.
+pub fn reason_of(why: &str) -> Option<&str> {
+    let (_, reason) = why.split_once(REFUSAL)?;
+    let reason = reason.strip_prefix(": ")?.trim();
+    (!reason.is_empty()).then_some(reason)
 }
 
 fn fetch_error(e: ureq::Error) -> FetchError {
@@ -123,4 +185,79 @@ pub fn open(url: &str, token: Option<&str>) -> Result<HttpRangeStream, String> {
         builder = builder.header("Authorization", format!("Bearer {t}"));
     }
     builder.open().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::time::Instant;
+
+    use super::*;
+
+    /// A server that cannot get the audio, as the live one answers when YouTube refuses it.
+    fn refusing(body: &'static str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        std::thread::spawn(move || {
+            for mut client in listener.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(client.try_clone().expect("a reader"));
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        let head = line.starts_with("HEAD");
+                        while reader.read_line(&mut line).unwrap_or(0) > 2 {
+                            line.clear();
+                        }
+                        let answer = format!(
+                            "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                            body.len(),
+                            if head { "" } else { body },
+                        );
+                        if client.write_all(answer.as_bytes()).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        format!("http://localhost:{port}/track")
+    }
+
+    #[test]
+    fn a_refusal_is_reported_at_once_with_the_servers_reason() {
+        let began = Instant::now();
+        let Err(why) = open(
+            &refusing(r#"{"error":"YouTube đang từ chối máy chủ này."}"#),
+            None,
+        ) else {
+            panic!("a refusing server opened");
+        };
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            began.elapsed()
+        );
+        assert_eq!(
+            reason_of(&why),
+            Some("YouTube đang từ chối máy chủ này."),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn a_refusal_without_a_reason_is_still_a_refusal() {
+        let Err(why) = open(&refusing("not json"), None) else {
+            panic!("a refusing server opened");
+        };
+        assert!(why.contains(REFUSAL), "{why}");
+        assert_eq!(reason_of(&why), None);
+        assert_eq!(
+            reason_of("remote stream offline after 30000ms: timeout"),
+            None
+        );
+    }
 }

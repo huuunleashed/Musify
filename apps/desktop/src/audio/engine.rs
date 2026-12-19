@@ -412,7 +412,7 @@ impl Source for Bytes {
 }
 
 /// The track's bytes. A stream that will not open is tried again, unless the server's answer is
-/// that it never will.
+/// that it never will, or that it has tried and cannot get the audio.
 fn open_bytes(shared: &Shared, input: &Input) -> Result<Bytes, String> {
     let (url, token) = match input {
         Input::Remote { url, token } => (url, token),
@@ -437,7 +437,8 @@ fn open_bytes(shared: &Shared, input: &Input) -> Result<Bytes, String> {
             }
             Err(why) => why,
         };
-        let Some(wait) = waits.next().filter(|_| !why.contains("HTTP 4")) else {
+        let settled = why.contains("HTTP 4") || why.contains(stream::REFUSAL);
+        let Some(wait) = waits.next().filter(|_| !settled) else {
             return Err(why);
         };
         std::thread::sleep(*wait);

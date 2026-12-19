@@ -735,13 +735,15 @@ impl Playback {
                     return (true, true);
                 }
             }
-            self.error = Some(
-                match failure {
-                    Failure::Open(_) => "Không tải được bài này. Thử lại hoặc chọn bài khác.",
-                    Failure::Play(_) => "Không phát được bài này. Thử lại hoặc chọn bài khác.",
+            self.error = Some(match (crate::stream::reason_of(why), &failure) {
+                (Some(reason), _) => reason.to_owned(),
+                (None, Failure::Open(_)) => {
+                    "Không tải được bài này. Thử lại hoặc chọn bài khác.".into()
                 }
-                .into(),
-            );
+                (None, Failure::Play(_)) => {
+                    "Không phát được bài này. Thử lại hoặc chọn bài khác.".into()
+                }
+            });
         }
         let time = self.time();
         if time >= AHEAD_AFTER

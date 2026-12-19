@@ -66,6 +66,8 @@ From the owner. Follow it unless the owner says otherwise.
   the same change. Git history is the reference for anything removed.
 - **Record what you drop.** If a change leaves existing behaviour out, add it to the
   "Missing" list in `docs/STATUS.md` before deleting the old code.
+- **Keep the web app and the Windows client at feature parity.** Aim for every feature in
+  both. Where one has to go without, list it in `docs/STATUS.md`.
 - **Write first, fix in a batch.** Write a whole slice, then run the checks once and
   fix everything together. Do not stop after every file.
 - **Install what the work needs** (toolchains, CLIs, packages) without asking, and say
