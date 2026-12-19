@@ -1506,7 +1506,16 @@ Newest last. One entry per milestone or owner request.
   - Changed: a 503 to the opening request is final (`stream.rs`), is not tried again
     (`engine.rs`), and the listener is shown the server's own reason, read from the body of one
     GET (`player.rs`). Two tests in `stream.rs`; desktop fmt, clippy and 696 tests pass.
-  - Not verified against the live server, and no installer is built: 0.2.2 is what is installed.
+  - Released as 0.2.3 (owner: "Commit and push and release"):
+    [`windows-v0.2.3`](https://github.com/huuunleashed/Musify/releases/tag/windows-v0.2.3) at
+    `731ef01`, marked latest. Downloaded anonymously, its SHA-256 matches the build
+    (`0A6A6584…2CFA`). Installed silently over the owner's 0.2.2; the installed exe matches the
+    build and `playback.log` says "0.2.3 started". `npm run check` passed before the push. The
+    push built nothing on Railway (only the client and the docs changed).
+  - The owner renewed the cookies again: deployment `0da887d0` (14:33 UTC) starts with "YouTube
+    cookies: in use" and all three ways. Not verified: no song has been asked for since, so
+    whether YouTube still refuses the server is not known, and 0.2.3's message has not been
+    seen against the live server.
   - The equalizer bug (Next up, 10) was not reproduced. The dialog opened from the sheet's
     button in headless runs against the local server: at 1280x820, 1536x816, 1024x640 and the
     owner's 2560x1408 at scale 1, with the owner's `settings.json` and `equalizer.json`. Clicks
