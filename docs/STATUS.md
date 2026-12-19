@@ -484,6 +484,10 @@ Features:
 10. Bug, Windows client (owner, 2026-12-17; queued, not investigated): the equalizer does not
     seem to work; clicking its button in the player shows nothing. Not reproduced
     (2026-12-19, log): the owner is asked what they see.
+11. In-app updater for the Windows client (owner, 2026-12-19; queued, not started): the app
+    finds a newer release itself and installs it, in place of downloading the installer by
+    hand. Releases are `windows-v<version>` on GitHub, and the installer already replaces in
+    place. It updates by itself, without asking (owner).
 
 ## Not verified yet
 
