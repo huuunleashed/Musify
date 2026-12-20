@@ -1522,3 +1522,10 @@ Newest last. One entry per milestone or owner request.
     posted to a real window were not taken by Rune at all, so they proved nothing. The owner's
     `equalizer.json` was written on 12-18 21:13 local, so something in the equalizer was
     changed then.
+- 2026-12-20 — **Handover written** (owner: ending their Claude plan, continuing with another
+  agent). `docs/HANDOVER.md` has the state, the queue with how far each open item got (9, 10,
+  11 and 8), the release procedure, and the owner's rules that were only in the previous
+  agent's memory; `AGENTS.md` points at it. `apps/desktop/scripts/headless-signed-in.sh` is the
+  harness the equalizer runs used, kept (run once: the dialog's rect came back in the tree).
+  Other sessions' notes go in `docs/handover/`. Volume balancing (9) was paused by the owner
+  after reading only: no code.

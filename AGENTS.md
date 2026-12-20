@@ -13,6 +13,10 @@ in the same change.
 3. Read the skill that matches the task (index below) before starting it.
 4. Record what you did in `docs/STATUS.md` before you stop.
 
+Taking over from another agent or tool: `docs/HANDOVER.md` (2026-12-20) has the open work with
+how far each item got, the release procedure and the owner's rules that were not written down
+before. Notes from other sessions are in `docs/handover/`.
+
 ## The project
 
 - **Goal:** better than the app it came from in every way: real Liquid Glass with
@@ -35,7 +39,7 @@ in the same change.
 | `backend` | Express server for Listen Together rooms only, until they move to Rust. |
 | `deploy`, `Dockerfile` | The server's container, deployed on Railway (any container host works). |
 | `.github/workflows` | Checks and the Pages deployment. Railway deploys the server from `main` itself. |
-| `docs` | `STATUS.md`, `ARCHITECTURE.md`, `DEPLOY.md`, `api-contract.md`. |
+| `docs` | `STATUS.md`, `ARCHITECTURE.md`, `DEPLOY.md`, `api-contract.md`, `HANDOVER.md`. |
 | `.agents/skills` | Task playbooks. |
 
 ## Commands
@@ -53,6 +57,7 @@ Run from the repository root.
 | `node apps/server/scripts/smoke.mjs` | End-to-end check through the Rust server (all three processes running). |
 | `node apps/server/scripts/room-peer.mjs` | A scripted second member for testing Listen Together by hand (see `verify-changes`). |
 | `node apps/server/scripts/qa-accounts.mjs create\|delete` | Throwaway admin and listener accounts on the local server, for testing signed-in pages. |
+| `apps/desktop/scripts/headless-signed-in.sh` | The Windows client driven without a window: signed in, a song playing, your taps, a picture and the element tree (Git Bash; see its header). |
 
 The local database is `apps/server/data/musify.db` (ignored by git). Delete it to
 start from nothing; the server recreates it and imports Express's old store from
@@ -80,7 +85,8 @@ From the owner. Follow it unless the owner says otherwise.
 - **The quality bar is high and you hold it yourself.** At each milestone review the
   batch critically (correctness, accessibility, mobile, performance, design), click
   through what you built, and fix what you find before moving on.
-- **Commit at milestones**, with a message that says what the milestone is.
+- **Commit at milestones**, with a message that says what the milestone is. No tool
+  attribution or "co-authored by" lines.
 - **Push only when the owner asks**, and only to `origin` (`huuunleashed/Musify`).
   A push to `main` deploys the web app and the server. Never push to Aurora's
   repository.
