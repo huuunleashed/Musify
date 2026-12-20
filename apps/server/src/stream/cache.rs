@@ -132,6 +132,21 @@ const MAX_RETRIES: u32 = 4;
 const READ_CHUNK: usize = 64 * 1024;
 
 impl Handle {
+    /// A background reader must never probe an incomplete file or hold up playback.
+    pub(super) async fn complete_path(&self) -> Option<PathBuf> {
+        match self {
+            Self::Entry(entry) => Some(entry.path.clone()),
+            Self::Ingest(ingest) => {
+                let mut progress = ingest.progress.subscribe();
+                let last = progress
+                    .wait_for(|p| p.state != IngestState::Running)
+                    .await
+                    .ok()?;
+                (last.state == IngestState::Done).then(|| ingest.path.clone())
+            }
+        }
+    }
+
     /// The audio's size and type. For a download that has only just begun this
     /// waits for the source to answer; `Err` carries the reason it did not.
     pub async fn meta(&self) -> Result<Meta, String> {

@@ -10,6 +10,7 @@ import { Segmented } from '@/design/Segmented';
 import { toast } from '@/design/toast';
 import { updateGlassSettings, useGlassMode, useGlassSettings } from '@/glass';
 import { useLibrary } from '@/library/store';
+import { appleTouch } from '@/lib/device';
 import { exportLibrary, importSummary, parseLibraryFile } from '@/library/transfer';
 import { EqualizerButton } from '@/player/EqualizerPanel';
 import { SleepTimerPanel } from '@/player/SleepButton';
@@ -86,11 +87,29 @@ function GlassMaterial() {
 }
 
 function Playback() {
+  const normalize = usePlayer((state) => state.normalize);
+  const setNormalize = usePlayer((state) => state.setNormalize);
   const autoplay = usePlayer((state) => state.autoplay);
   const setAutoplay = usePlayer((state) => state.setAutoplay);
 
   return (
     <Section title="Phát nhạc">
+      <div className="max-md:[&_button]:min-h-11">
+        <Segmented
+          label="Âm lượng cân bằng"
+          value={normalize ? 'on' : 'off'}
+          options={[
+            { value: 'on', label: 'Bật' },
+            { value: 'off', label: 'Tắt' },
+          ]}
+          onChange={(value) => setNormalize(value === 'on')}
+        />
+        <p className="mt-2 text-xs text-ink-2">
+          Giảm âm lượng những bài quá lớn để các bài nghe đều hơn. Lần đầu nghe có thể mất vài giây.
+          {appleTouch &&
+            ' Trên iPhone và iPad, tính năng này có thể làm nhạc dừng khi khóa màn hình. Để nghe nền, hãy tắt tính năng này và bộ chỉnh âm rồi mở lại Musify.'}
+        </p>
+      </div>
       <div>
         <h3 className="text-xs text-ink-2">Âm thanh</h3>
         <div className="mt-2">

@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { nearestSleepIndex, remainingClock, minutesLabel, SLEEP_MINUTES } from './sleep';
-import { amplitudeFor, DEFAULT_VOLUME, levelFor } from './volume';
+import { amplitudeFor, DEFAULT_VOLUME, levelFor, trackGain } from './volume';
+
+describe('volume normalization', () => {
+  it('applies amplitude dB after the slider curve without raising quiet tracks', () => {
+    expect(amplitudeFor(0.5) * trackGain(-6.0206)).toBeCloseTo(0.125);
+    expect(trackGain(-24)).toBeCloseTo(0.0631);
+    expect(trackGain(0)).toBe(1);
+  });
+
+  it('ignores missing, malformed or out-of-range measurements', () => {
+    for (const db of [null, undefined, '-5', NaN, Infinity, -25, 3]) expect(trackGain(db)).toBe(1);
+  });
+});
 
 describe('volume curve', () => {
   it('is quieter in the middle than a straight line', () => {

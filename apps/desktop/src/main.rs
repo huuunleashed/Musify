@@ -38,6 +38,7 @@ mod sync;
 mod theme;
 mod toast;
 mod ui;
+mod update;
 mod views;
 
 use rune::{App, AppSpec};
@@ -87,6 +88,7 @@ fn main() {
         .color_scheme(rune::ColorScheme::Dark)
         .titlebar(rune::Titlebar::new(views::TITLEBAR))
         .on_focus(app::window_focus)
+        .on_quit(update::on_quit)
         .compositor(glass::Glass::default());
     let handle = app.handle();
     let smtc_handle = handle.clone();

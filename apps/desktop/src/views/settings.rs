@@ -137,7 +137,25 @@ fn playback_section(s: &State, title: &str) -> El {
             )
             .mt(8.0),
         );
-    section(s, "settings-playback", title, vec![equalizer])
+    let normalize = col()
+        .w_full()
+        .gap(8.0)
+        .child(segmented(
+            t,
+            "settings-normalize",
+            "Âm lượng cân bằng",
+            s.playback.prefs().normalize,
+            &[(true, "on", "Bật"), (false, "off", "Tắt")],
+            |s, enabled| s.playback.set_normalization(enabled),
+        ))
+        .child(
+            text("Giảm âm lượng của những bài có âm thanh quá lớn. Lần đầu nghe, có thể mất vài giây để cân bằng.")
+                .font(xs())
+                .color(t.text3)
+                .wrap()
+                .w_full(),
+        );
+    section(s, "settings-playback", title, vec![normalize, equalizer])
 }
 
 fn library_section(s: &State, title: &str) -> El {
@@ -240,7 +258,12 @@ fn app_section(s: &State, title: &str) -> El {
         .w_full()
         .child(text("Phím tắt").font(xs()).color(t.text2))
         .child(keys.mt(8.0));
-    section(s, "settings-app", title, vec![account, shortcuts])
+    section(
+        s,
+        "settings-app",
+        title,
+        vec![account, crate::update::panel(s), shortcuts],
+    )
 }
 
 // ---------------------------------------------------------------- Giao diện

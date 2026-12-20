@@ -110,6 +110,10 @@ function query(params: Record<string, string | number | undefined>): string {
 
 // --- Tracks ------------------------------------------------------------------
 
+export function fetchLoudness(id: string, signal: AbortSignal) {
+  return api<{ gainDb: number | null }>(`/loudness/${encodeURIComponent(id)}`, { signal });
+}
+
 export interface Track {
   /** 11-character YouTube video id. */
   id: string;

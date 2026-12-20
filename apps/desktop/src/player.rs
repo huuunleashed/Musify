@@ -13,6 +13,7 @@ use crate::downloads::Local;
 use crate::equalizer::Equalizer;
 use crate::settings::player_prefs::PlayerPrefs;
 
+mod loudness;
 mod shared;
 pub use shared::{Action, Change, FollowStep, Hold, Note, Sharing, Snapshot};
 
@@ -58,6 +59,8 @@ pub struct Playback {
     /// Slider position, 0..1. What is heard is `volume::amplitude_for` of it.
     volume: f32,
     muted: bool,
+    normalize: bool,
+    levels: loudness::Levels,
     /// The equalizer's settings, applied to whatever plays.
     equalizer: Equalizer,
     pub shuffle: bool,
@@ -103,6 +106,8 @@ impl Default for Playback {
             engine: None,
             volume: volume::DEFAULT_VOLUME,
             muted: false,
+            normalize: true,
+            levels: loudness::Levels::default(),
             equalizer: Equalizer::default(),
             shuffle: false,
             repeat: Repeat::Off,
@@ -142,6 +147,7 @@ enum Phase {
 impl Playback {
     /// Takes the waker, and the equalizer's saved settings.
     pub fn setup(&mut self, waker: Waker) {
+        self.levels.setup(waker.clone());
         self.waker = Some(waker);
         self.equalizer = Equalizer::load();
     }
@@ -232,6 +238,8 @@ impl Playback {
                 token: api.token().map(str::to_owned),
             },
         };
+        let measure = self.normalize && matches!(&input, Input::Remote { .. });
+        self.levels.playing(measure.then_some(id.as_str()));
         self.engine = Some(Engine::open(
             input,
             at,
@@ -503,6 +511,29 @@ impl Playback {
         self.muted
     }
 
+    pub fn set_normalization(&mut self, enabled: bool) {
+        if self.normalize == enabled {
+            return;
+        }
+        self.normalize = enabled;
+        let id = self.current_id().filter(|id| enabled && !self.is_local(id));
+        self.levels.playing(id.as_deref());
+        self.apply_mix();
+    }
+
+    pub fn downloaded(&mut self, id: &str) {
+        self.levels.downloaded(id);
+    }
+
+    pub fn poll_loudness(&mut self, api: &Api, tx: &mut rune::Tx) {
+        if let Some(id) = self.levels.poll(api, tx)
+            && self.normalize
+            && self.current().is_some_and(|track| track.id == id)
+        {
+            self.apply_mix();
+        }
+    }
+
     /// Moves the slider (which also unmutes, as on the web).
     pub fn set_volume(&mut self, level: f32) {
         self.volume = if level.is_finite() {
@@ -524,6 +555,7 @@ impl Playback {
         PlayerPrefs {
             volume: self.volume,
             muted: self.muted,
+            normalize: self.normalize,
             shuffle: self.shuffle,
             repeat: self.repeat,
         }
@@ -533,6 +565,7 @@ impl Playback {
     pub fn adopt_prefs(&mut self, prefs: PlayerPrefs) {
         self.volume = prefs.volume;
         self.muted = prefs.muted;
+        self.normalize = prefs.normalize;
         self.shuffle = prefs.shuffle;
         self.repeat = prefs.repeat;
         self.apply_mix();
@@ -553,6 +586,11 @@ impl Playback {
         Mix {
             gains,
             preamp_db,
+            normalization_db: self
+                .current()
+                .filter(|_| self.normalize)
+                .and_then(|track| self.levels.get(&track.id))
+                .unwrap_or(0.0),
             volume: volume::amplitude_for(self.volume),
             muted: self.muted,
         }

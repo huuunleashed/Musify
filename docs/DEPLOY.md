@@ -183,6 +183,11 @@ and the address itself opens the app.
 
 ## What runs in the container
 
+FFmpeg measures integrated loudness and true peak in completed cache files.
+One scan runs at a time, with a 90-second limit. Results live in
+`track_loudness` in SQLite. A missing or failed scan leaves the file playable
+at its original level. Check for `loudness unavailable` in the log.
+
 `deploy/start.sh` starts Express on `127.0.0.1:4001` and the Rust server on
 `0.0.0.0:$PORT` (7860 when the host sets no `PORT`), and stops the container if
 either one exits, so the host restarts it whole.

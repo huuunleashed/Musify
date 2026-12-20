@@ -15,6 +15,7 @@
 
 pub mod cache;
 pub mod format;
+pub mod loudness;
 pub mod mp4;
 pub mod priority;
 pub mod range;

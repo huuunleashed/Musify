@@ -20,7 +20,7 @@ The owner's brief for the rewrite, still the yardstick for every change:
 | Area | State | Where |
 | --- | --- | --- |
 | Search, charts, artists, home, playlists and albums, moods and genres | Done | `features/{search,charts,artist,home,collection}`, Rust `browse` |
-| Player, queue, lyrics, sleep timer, autoplay, equalizer | Done | `player`, Rust `/lyrics` |
+| Player, queue, lyrics, sleep timer, autoplay, equalizer, volume normalization | Done | `player`, Rust `/lyrics`, `/loudness/:id` |
 | Library, playlists, history, import, export | Done, synced to the account | `library`, `sync`, Rust `/import/resolve`, `/me/sync` |
 | Audio streaming and cache | Done | Rust `stream` |
 | Personalised suggestions | Done | `library/taste.ts`, Rust `/recommendations/personalized` |
@@ -34,10 +34,10 @@ The owner's brief for the rewrite, still the yardstick for every change:
 | Relax mode (widget grid) | Done | `design/relax.ts`, `features/relax` |
 | Liquid Glass | Refraction in Chromium, frost elsewhere | `glass` |
 | Deployment | Live: web app on GitHub Pages, server on Railway | `.github/workflows/pages.yml`, `Dockerfile`, `deploy/`, `docs/DEPLOY.md` |
-| Windows client (native, Rune) | Prototype: shell, glass, home (with its library-fed sections) and mix pages, charts, search, artist, playlist, album and genre pages, back navigation, library and its sync, the Now Playing sheet, the account page, sign-in, playback (decoded in the client) and the equalizer, dock | `apps/desktop` |
+| Windows client (native, Rune) | 0.3.0 includes volume normalization and automatic updates. Feature differences are listed below. | `apps/desktop` |
 | Android shell | Removed; to be rebuilt on `apps/web` | — |
 
-Tests: 372 in the web app, 262 in Rust, 5 in Express. The smoke test checks 39
+Tests: 377 in the web app, 265 in Rust, 5 in Express, 704 in Windows (4 ignored). The smoke test checks 39
 things end to end.
 
 ## Decisions
@@ -60,6 +60,12 @@ Each of these was made on purpose. Change one only with a reason, and record it 
   found during lookup for the third attempt. A change of encoding always starts
   a new download from byte zero. The player resumes by time. This keeps the
   cache from splicing two files or repeating three failed attempts.
+- **Volume normalization** uses one FFmpeg EBU R128 scan per track after the
+  cached download finishes. SQLite keeps integrated loudness and true peak
+  across cache evictions. Both players lower loud tracks toward −14 LUFS with
+  a −1 dB true peak ceiling and never boost quiet recordings. The per-device
+  setting defaults on except on iPhone and iPad, where the required Web Audio
+  graph can interrupt background playback. A missing measurement leaves playback unchanged.
 - **Playlist import** reads YouTube lists through `music_playlist()` first (plain
   `playlist()` fails on YouTube's current response) and "RD…" mixes as a radio.
 - **Accounts live in SQLite, in the Rust server** (`MUSIFY_DB_PATH`, `/data/musify.db`
@@ -385,7 +391,7 @@ In the Now Playing sheet (built 2026-12-10, `src/views/now_playing.rs`):
 - The phone layout (one scrolling column) and the drag handle that pulls the sheet down: the
   window always uses the web's wide layout and closes with the button or Escape.
 
-Desktop work: a tray icon and auto-update checks (the installer already replaces in place).
+Desktop work remaining here includes a tray icon.
 
 ## Missing compared with Aurora
 
@@ -466,7 +472,7 @@ Features:
 
 ## Next up
 
-1. After the next owner-requested deployment, verify the new audio fallback on
+1. Verify the new audio fallback on
    Railway. Check the alternate-file log lines in `DEPLOY.md` and confirm that
    a signed-in player resumes and plays to the end. The outgoing address check
    is complete (`issued_apart` was false on all 69 refusals from 12-13 to 12-19).
@@ -479,22 +485,11 @@ Features:
 5. Import into an existing playlist; a quality setting; crossfade.
 6. A WebGL lens so Safari and iOS get refraction on the Now Playing sheet.
 7. Android and desktop shells on `apps/web`.
-8. The web player's half of the stopping songs: move on to the next song when one cannot play
-   (the Windows client does since 0.2.2).
-   The Windows client's eight missing features are done and shipped in installer 0.2.0
-   (2026-12-11, log).
-9. "Âm lượng cân bằng" (owner, 2026-12-17; queued, not started): even out the volume between
-   songs, because some play louder and some quieter. In both the web app and the Windows
-   client (owner). Open: where each song's loudness comes from.
-10. Bug, Windows client (owner, 2026-12-17; queued, not investigated): the equalizer does not
-    seem to work; clicking its button in the player shows nothing. Not reproduced
-    (2026-12-19, log): the owner is asked what they see.
-11. In-app updater for the Windows client (owner, 2026-12-19; queued, not started): the app
-    finds a newer release itself and installs it, in place of downloading the installer by
-    hand. Releases are `windows-v<version>` on GitHub, and the installer already replaces in
-    place. It updates by itself, without asking (owner).
 
 ## Not verified yet
+
+- A real automatic upgrade from Windows 0.3.0 to its successor. The normal exit
+  and explicit restart paths were exercised with a stand-in installer.
 
 - Safari, Firefox and a real phone. iOS above all: the MP4 header fix, background
   audio, sharing the Conclude poster, dragging the queue and relax-mode widgets by
@@ -1561,3 +1556,26 @@ Newest last. One entry per milestone or owner request.
     six new stream tests. The server also built with `cargo build`.
   - No push or deployment. Playback to the end against Railway and real YouTube,
     including player recovery on a change of encoding, remains unverified.
+- 2026-12-20 — **Volume normalization, web recovery and Windows 0.3.0**.
+  - `stream/loudness.rs` scans completed files with FFmpeg in the background.
+    A signed-in loopback HTTP test returned −7.3 dB for generated AAC in MP4.
+    Checked null, 400 and 401 responses and a seek after two simulated CDN
+    refusals. The same FFmpeg command measured Opus in WebM.
+  - `player/loudness.ts` and `player/loudness.rs` apply corrections without
+    moving the slider. Each device remembers up to 2,048 measurements.
+    Older offline copies without one stay at the original level.
+  - Chrome, Pages-style build on loopback at 375, 1280 and 1920 px. Checked
+    dark and light settings, keyboard and click, gradual gain from 0.36 to
+    0.18 and back, skipping an unavailable track, stopping after three skips
+    and stopping immediately on 401. A room follower never chooses a track.
+  - Windows headless playback with generated AAC picked up a delayed −8.4 dB
+    result. Toggling saved the preference and replay used the cached gain.
+    The owner asked to skip the earlier equalizer report. No equalizer fix claimed.
+  - `src/update.rs` checks stable Windows releases at startup and every six
+    hours, downloads on a worker and checks size and SHA-256 against GitHub
+    and the release notes. The installer runs on exit or an explicit idle
+    restart. The exact release note format is in `apps/desktop/README.md`.
+    Verified both launch paths in a Rune harness. Desktop fmt, Clippy and
+    704 tests passed (4 ignored).
+  - `npm run check` passed (377 web, 5 Express, 265 server tests), as did
+    the production web build with `/Musify/` and a separate local API origin.

@@ -4,6 +4,12 @@ import type { Track } from '@/lib/api';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
+/** Keep an unavailable queue from looping. Never advance past an account
+ * gate, network outage, rate limit, or the listener's explicit stop. */
+export function canSkipFailure(status: number, skipped: number, repeat: RepeatMode): boolean {
+  return skipped < 3 && repeat !== 'one' && [400, 404, 410, 503].includes(status);
+}
+
 const indexOfTrack = (queue: readonly Track[], id: string | undefined) =>
   id === undefined ? -1 : queue.findIndex((track) => track.id === id);
 

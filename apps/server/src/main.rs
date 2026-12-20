@@ -60,7 +60,7 @@ use crate::{
         recommend::RecommendService,
         search::SearchService,
     },
-    stream::{StreamService, resolver::Resolvers},
+    stream::{StreamService, loudness::Loudness, resolver::Resolvers},
     ytmusic::YtMusic,
 };
 
@@ -74,6 +74,7 @@ pub struct AppState {
     pub recommend: Arc<RecommendService>,
     pub import: Arc<ImportService>,
     pub stream: Arc<StreamService<Resolvers>>,
+    pub loudness: Arc<Loudness>,
     pub admin: Arc<AdminService>,
     pub accounts: Arc<Accounts>,
     pub monitor: system::Monitor,
@@ -156,6 +157,7 @@ fn build_router(config: &Config) -> Result<Router, Box<dyn std::error::Error>> {
             config.audio_cache_bytes,
         )?),
         admin: Arc::new(AdminService::new(config.data_dir.clone())),
+        loudness: Arc::new(Loudness::new(accounts.db.clone())),
         accounts,
         monitor: system::Monitor::start(disk_paths),
     };
@@ -254,6 +256,7 @@ fn build_router(config: &Config) -> Result<Router, Box<dyn std::error::Error>> {
             get(routes::recommend::personalized).post(routes::recommend::personalized_post),
         )
         .route("/api/resolve/{id}", get(routes::stream::resolve))
+        .route("/api/loudness/{id}", get(routes::stream::loudness))
         .route("/api/import/resolve", post(routes::import::resolve))
         .merge(accounts_routes)
         .layer(middleware::from_fn(protect))

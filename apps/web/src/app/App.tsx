@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { MotionConfig } from 'motion/react';
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router';
@@ -6,6 +6,7 @@ import { useAccount } from '@/account/store';
 import { useReducedMotion } from '@/design/motion';
 import { EmptyState, Page } from '@/design/Page';
 import HomePage from '@/features/home/HomePage';
+import { queryClient } from '@/lib/queryClient';
 import { AppShell } from '@/shell/AppShell';
 
 // Home ships in the first bundle; every other view loads when it is visited.
@@ -37,12 +38,6 @@ const MixPage = lazy(() => import('@/features/home/MixPage'));
 const GenrePage = lazy(() =>
   import('@/features/collection/CollectionPage').then((module) => ({ default: module.GenrePage })),
 );
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: { staleTime: 5 * 60_000, retry: 1, refetchOnWindowFocus: false },
-  },
-});
 
 function NotFound() {
   return (

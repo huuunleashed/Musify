@@ -36,7 +36,7 @@ RUN curl -fsSL -o /tmp/pot.tar.gz "https://github.com/Brainicism/bgutil-ytdlp-po
 # --- Runtime -----------------------------------------------------------------------
 FROM node:22-bookworm-slim
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates curl unzip \
+  && apt-get install -y --no-install-recommends ca-certificates curl unzip ffmpeg \
   && rm -rf /var/lib/apt/lists/*
 # yt-dlp, and Deno for the JavaScript YouTube now asks players to run. Latest on
 # purpose: YouTube changes often and yt-dlp follows it. The unpacked build (a

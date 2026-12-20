@@ -8,6 +8,11 @@
 /** Where the slider starts for someone who has never moved it. */
 export const DEFAULT_VOLUME = 0.6;
 
+/** Unmeasured audio and unexpected replies always leave the slider unchanged. */
+export function trackGain(db: unknown): number {
+  return typeof db === 'number' && db >= -24 && db <= 0 ? 10 ** (db / 20) : 1;
+}
+
 const clamp = (value: number) => (Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0);
 
 /** Element volume (amplitude, 0–1) for a slider position (0–1). */

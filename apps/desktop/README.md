@@ -148,6 +148,12 @@ a repeating `Sequence`.
 
 ### Playback
 
+**Âm lượng cân bằng** defaults on. `src/player/loudness.rs` asks for
+`/api/loudness/:id` on a remote play and after a download, then retries a pending
+measurement after 6, 10 and 19 more seconds. It keeps the last 2,048 corrections
+in `loudness.json` for offline playback. The slider and mute use their own short
+fade. Only the per-track correction glides in slowly when it arrives late.
+
 The client decodes the music itself, so it can go through the equalizer (`src/audio/`):
 
 - `stream::open` (on a worker) makes Rune's `HttpRangeStream` over ureq: HTTP `Range` requests
@@ -300,6 +306,20 @@ format is `docs/api-contract.md`'s "Listen Together".
   awareness at startup. The version is written out in `Cargo.toml`, the `.rc`, the manifest,
   `installer/musify.iss` and `scripts/package.ps1`: bump all five together.
 
+### Automatic updates
+
+From 0.3.0, installed release builds check the latest 20 GitHub releases at startup
+and every six hours. They retry a failed check after 30 minutes. Debug, tooling,
+portable runs and builds with a `MUSIFY_SERVER` override skip the check.
+`src/update/release.rs` selects a strictly newer stable `windows-vX.Y.Z` tag and
+its exact installer URL. The downloaded length and SHA-256 must match the asset
+metadata and the hash in the release notes. The updater trusts the repository
+publisher. These checks do not provide independent publisher signing.
+
+A verified installer runs silently on normal exit. Settings also offers an
+immediate restart while the app is idle. Only that action passes
+`/MUSIFYRESTART=1`. Check `playback.log` for update results.
+
 ### Installer
 
 ```powershell
@@ -329,6 +349,8 @@ gh release create windows-v0.2.0 apps/desktop/installer/output/Musify-Setup-0.2.
 Write the notes for someone who has never seen Musify, in Vietnamese:
 - What Musify is, what the app does and how to install it.
 - The SmartScreen warning (the installer is not signed) and the SHA-256.
+  The updater reads exactly one line in this format, with the actual 64 hex digits
+  between backticks — `` SHA-256 của bộ cài: `HEX` ``.
 - Not the project's own history: "the features the client lacked" means nothing to a downloader.
 
 Then download the asset anonymously and compare its hash.

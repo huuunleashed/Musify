@@ -476,6 +476,7 @@ fn apply(s: &mut State, outcome: Outcome) {
                 pump(s);
                 return;
             }
+            s.playback.downloaded(&track.id);
             let saved = SavedTrack {
                 id: track.id.clone(),
                 track: slim_track(&track),

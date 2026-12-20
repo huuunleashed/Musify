@@ -15,6 +15,7 @@ import { bandKind, EQ_BANDS, EQ_Q } from './equalizer';
 export interface AudioGraph {
   context: AudioContext;
   preamp: GainNode;
+  normalization: GainNode;
   bands: BiquadFilterNode[];
   analyser: AnalyserNode;
 }
@@ -53,6 +54,7 @@ export function connectGraph(element: HTMLAudioElement): AudioGraph | null {
     const context = new AudioContext({ latencyHint: 'playback' });
     const source = context.createMediaElementSource(element);
     const preamp = context.createGain();
+    const normalization = context.createGain();
     const bands = EQ_BANDS.map((frequency, index) => {
       const filter = context.createBiquadFilter();
       filter.type = bandKind(index);
@@ -65,12 +67,12 @@ export function connectGraph(element: HTMLAudioElement): AudioGraph | null {
     analyser.fftSize = 2048;
     analyser.smoothingTimeConstant = 0.82;
 
-    let tail: AudioNode = source.connect(preamp);
+    let tail: AudioNode = source.connect(normalization).connect(preamp);
     for (const band of bands) tail = tail.connect(band);
     tail.connect(analyser);
     analyser.connect(context.destination);
 
-    graph = { context, preamp, bands, analyser };
+    graph = { context, preamp, normalization, bands, analyser };
     if (context.state === 'suspended') void context.resume().catch(() => undefined);
     // If the browser held the context back anyway, the next tap or key starts it.
     const wake = () => resumeAudio();

@@ -152,6 +152,12 @@ WebSocket, then removing Express and the proxy.
 
 ## How audio is fetched, and why
 
+Volume normalization uses FFmpeg on `PATH` (installed by the Dockerfile).
+`stream/loudness.rs` waits for a complete cache file before measuring, on a
+bounded background worker. A `/loudness/:id` response with null is normal until
+that scan finishes. Use an isolated database as well as an isolated cache when
+testing first plays, since SQLite retains the measurement after eviction.
+
 Measured on 2026-11-28; YouTube changes this side often, so measure again
 (`cargo run --example player_spike -- <video id>…`) before trusting it.
 

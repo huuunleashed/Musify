@@ -50,6 +50,7 @@ The same rules in both servers (`apps/server/src/cors.rs`, `rate_limit.rs`;
 | GET, POST | `/recommendations/personalized` | Suggestions for a listener's taste | verified · **served by Rust** |
 | GET | `/lyrics` | `title` (required), `artist`, `duration` | verified · **served by Rust** |
 | GET | `/resolve/:id` | Starts fetching a track ahead of time; reports why it cannot | verified · **served by Rust** |
+| GET | `/loudness/:id` | Volume correction or null while unavailable | verified · **served by Rust** |
 | GET, HEAD | `/stream/:id` | Audio bytes, Range-capable. `q=low`, `fmt=m4a` | verified · **served by Rust** |
 | POST | `/import/resolve` | Reads a YouTube, YouTube Music or Spotify link | verified · **served by Rust** |
 
@@ -257,6 +258,18 @@ page that could not be read, "Spotify trả về lỗi (5xx).").
 `synced` is LRC text or `null`; `plain` is text or `null`. When nothing is found the
 body is JSON `null` with status `200`. Results, including misses, are cached for 24 h
 keyed by lower-cased title, artist and rounded duration. Source: lrclib.net.
+
+### `GET /loudness/:id` (Rust)
+
+Same video id validation and listening rule as `/stream` below, including the
+400 and 401 errors. Use a Bearer header. This endpoint ignores query parameters.
+The normal API rate limit applies (600 requests per minute per IP).
+Returns 200 with `{"gainDb":-7.3}` or `{"gainDb":null}` while unknown. A value
+is an amplitude correction in dB from −24 through 0, targeting −14 LUFS and
+allowing 1 dB of true peak headroom. SQLite stores the measurements by video
+id. The response is not cached by HTTP. This read never starts a download.
+It can schedule a scan of an existing audio file, as can `/stream` and `/resolve`.
+Playback continues unchanged when measurement is pending or unavailable.
 
 ### `GET /stream/:id` and `GET /resolve/:id` (Rust)
 

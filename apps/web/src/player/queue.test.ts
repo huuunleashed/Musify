@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Track } from '@/lib/api';
 import {
   append,
+  canSkipFailure,
   insertNext,
   moveUpcoming,
   remove,
@@ -17,6 +18,20 @@ import {
 const track = (id: string): Track => ({ id, title: id, artist: '', thumbnail: null, duration: 1 });
 const [a, b, c, d, e] = ['a', 'b', 'c', 'd', 'e'].map(track) as [Track, Track, Track, Track, Track];
 const queue = [a, b, c, d];
+
+describe('unplayable tracks', () => {
+  it('allows three skips, including the first two in repeat-all', () => {
+    expect(canSkipFailure(503, 0, 'off')).toBe(true);
+    expect(canSkipFailure(404, 2, 'all')).toBe(true);
+    expect(canSkipFailure(503, 3, 'off')).toBe(false);
+  });
+
+  it('stops on repeat-one, offline, account errors or rate limits', () => {
+    expect(canSkipFailure(503, 0, 'one')).toBe(false);
+    for (const status of [0, 401, 403, 429, 502])
+      expect(canSkipFailure(status, 0, 'off')).toBe(false);
+  });
+});
 const ids = (tracks: Track[]) => tracks.map((item) => item.id).join('');
 
 describe('fetching the next track ahead', () => {

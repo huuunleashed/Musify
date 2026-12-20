@@ -138,6 +138,12 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (user_id, kind)
     );
     ",
+    // 2: keep measurements when the audio cache evicts a track.
+    "CREATE TABLE track_loudness (
+        video_id TEXT PRIMARY KEY,
+        integrated REAL NOT NULL,
+        true_peak REAL NOT NULL
+    );",
 ];
 
 #[derive(Clone)]

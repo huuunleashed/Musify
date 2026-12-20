@@ -1,5 +1,5 @@
 //! What the player keeps between launches (`musify.player.v1` in `apps/web/src/player/store.ts`):
-//! the volume, mute, shuffle and repeat, in `%APPDATA%\Musify\player.json`. Per computer, not
+//! the volume, normalization, mute, shuffle and repeat, in `%APPDATA%\Musify\player.json`. Per computer, not
 //! synced, as on the web.
 
 use serde_json::{Value, json};
@@ -18,6 +18,7 @@ pub struct PlayerPrefs {
     /// The slider's position, 0..1.
     pub volume: f32,
     pub muted: bool,
+    pub normalize: bool,
     pub shuffle: bool,
     pub repeat: Repeat,
 }
@@ -27,6 +28,7 @@ impl Default for PlayerPrefs {
         Self {
             volume: DEFAULT_VOLUME,
             muted: false,
+            normalize: true,
             shuffle: false,
             repeat: Repeat::Off,
         }
@@ -53,6 +55,10 @@ impl PlayerPrefs {
                 .filter(|v| current && (0.0..=1.0).contains(v))
                 .map_or(d.volume, |v| v as f32),
             muted: raw.get("muted").and_then(Value::as_bool) == Some(true),
+            normalize: raw
+                .get("normalize")
+                .and_then(Value::as_bool)
+                .unwrap_or(d.normalize),
             shuffle: raw.get("shuffle").and_then(Value::as_bool) == Some(true),
             repeat: [Repeat::Off, Repeat::All, Repeat::One]
                 .into_iter()
@@ -66,6 +72,7 @@ impl PlayerPrefs {
             "version": VERSION,
             "volume": (f64::from(self.volume) * 1000.0).round() / 1000.0,
             "muted": self.muted,
+            "normalize": self.normalize,
             "shuffle": self.shuffle,
             "repeat": repeat_key(self.repeat),
         })
@@ -111,6 +118,7 @@ mod tests {
         let p = PlayerPrefs {
             volume: 0.35,
             muted: true,
+            normalize: false,
             shuffle: true,
             repeat: Repeat::All,
         };
@@ -124,6 +132,7 @@ mod tests {
         }));
         assert_eq!(old.volume, DEFAULT_VOLUME);
         assert!(old.muted && old.shuffle);
+        assert!(old.normalize);
         assert_eq!(old.repeat, Repeat::One);
     }
 

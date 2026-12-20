@@ -120,6 +120,7 @@ pub async fn stream(
         Ok(handle) => handle,
         Err(reason) => return unavailable(reason),
     };
+    state.loudness.schedule(&id, &handle);
     let meta = match handle.meta().await {
         Ok(meta) => meta,
         Err(reason) => return unavailable(reason),
@@ -172,6 +173,31 @@ pub async fn stream(
     response
 }
 
+pub async fn loudness(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if !is_video_id(&id) {
+        return invalid_id();
+    }
+    if let Err(refused) = state.accounts.may_listen(&headers, None).await {
+        return refused.into_response();
+    }
+    let gain = state.loudness.gain(&id).await;
+    if gain.is_none() {
+        // An earlier scan may have followed an abandoned download. A player
+        // polling for its result can pick up the replacement without fetching it.
+        for quality in [Quality::Best, Quality::Low] {
+            if let Some(handle) = state.stream.peek(&id, quality, Container::Any) {
+                state.loudness.schedule(&id, &handle);
+                break;
+            }
+        }
+    }
+    ([(CACHE_CONTROL, "no-store")], Json(json!({"gainDb": gain}))).into_response()
+}
+
 pub async fn resolve(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -198,7 +224,8 @@ pub async fn resolve(
     };
 
     match state.stream.peek(&id, quality, container) {
-        Some(Handle::Entry(_)) => {
+        Some(handle @ Handle::Entry(_)) => {
+            state.loudness.schedule(&id, &handle);
             return Json(json!({ "ok": true, "cached": "disk" })).into_response();
         }
         Some(Handle::Ingest(ingest)) => {
@@ -220,6 +247,7 @@ pub async fn resolve(
         Ok(handle) => handle,
         Err(reason) => return failed(reason),
     };
+    state.loudness.schedule(&id, &handle);
     match handle.meta().await {
         Ok(meta) => Json(json!({
             "ok": true,

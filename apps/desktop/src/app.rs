@@ -147,6 +147,7 @@ pub struct State {
     pub relax: crate::relax::Relax,
     /// The line of feedback after an action (`views::toast`).
     pub toast: crate::toast::Toasts,
+    pub updater: crate::update::Updater,
     /// What to play once the listener has signed in.
     pending: Option<(Vec<Track>, usize)>,
     charter: Latest<Result<Chart, ApiError>>,
@@ -189,6 +190,7 @@ impl Default for State {
             rooms: Default::default(),
             relax: Default::default(),
             toast: Default::default(),
+            updater: Default::default(),
             pending: None,
             charter: Latest::default(),
             restorer: Latest::default(),
@@ -216,11 +218,13 @@ pub fn setup(s: &mut State, waker: Waker) {
     s.conclude.setup(waker.clone());
     s.notices.setup(waker.clone());
     s.rooms.setup(waker.clone());
+    s.updater.setup(waker.clone());
     s.login.set_waker(waker);
 }
 
 /// After the first frame: sign back in and load what the first page shows.
 pub fn start(s: &mut State) {
+    s.updater.start();
     crate::library::start(s);
     crate::downloads::start(s);
     let api = s.api.clone();
@@ -524,12 +528,14 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= crate::admin::poll(s, tx);
     changed |= crate::conclude::poll(s, now, tx);
     changed |= crate::notices::poll(s, tx);
+    changed |= s.updater.poll(tx);
     changed |= crate::rooms::poll(s, tx);
     changed |= s.toast.poll(tx);
 
     let api = s.api.clone();
     let before = s.playback.current().map(|t| t.id.clone());
     let (bar_changed, busy) = s.playback.poll(&api);
+    s.playback.poll_loudness(&api, tx);
     changed |= bar_changed;
     if let Some(title) = s.playback.take_passed_over() {
         s.toast.show(format!(

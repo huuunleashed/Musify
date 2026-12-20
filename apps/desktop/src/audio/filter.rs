@@ -7,6 +7,9 @@ use crate::equalizer::{self, BANDS, Coefficients, Gains};
 
 /// `setTargetAtTime`'s time constant on the web.
 const GLIDE_SECONDS: f64 = 0.02;
+/// A measurement may arrive during playback. Ease it in over about a second,
+/// independently of the quick response the volume slider and mute need.
+const LEVEL_SECONDS: f64 = 0.35;
 /// Frames between coefficient updates while a band glides.
 const BLOCK: usize = 32;
 /// Close enough to the target to stop gliding, in dB.
@@ -18,6 +21,7 @@ const SNAP_DB: f64 = 0.001;
 pub struct Mix {
     pub gains: Gains,
     pub preamp_db: f64,
+    pub normalization_db: f64,
     pub volume: f32,
     pub muted: bool,
 }
@@ -27,6 +31,7 @@ impl Default for Mix {
         Self {
             gains: equalizer::FLAT,
             preamp_db: 0.0,
+            normalization_db: 0.0,
             volume: 1.0,
             muted: false,
         }
@@ -54,6 +59,9 @@ pub struct Chain {
     /// Output gain (safe preamp × volume × mute) now and where it is gliding to, linear.
     gain: f64,
     gain_target: f64,
+    level: f64,
+    level_target: f64,
+    level_glide: f64,
     /// Frames left of a fade-in, and its length.
     fade_left: usize,
     fade_len: usize,
@@ -74,6 +82,9 @@ impl Chain {
             history: vec![History::default(); BANDS.len() * channels],
             gain: 1.0,
             gain_target: 1.0,
+            level: 1.0,
+            level_target: 1.0,
+            level_glide: 1.0 - (-(BLOCK as f64) / (LEVEL_SECONDS * rate)).exp(),
             fade_left: 0,
             fade_len: 0,
             glide: 1.0 - (-(BLOCK as f64) / (GLIDE_SECONDS * rate)).exp(),
@@ -90,6 +101,11 @@ impl Chain {
             f64::from(mix.volume.clamp(0.0, 1.0))
         };
         self.gain_target = 10f64.powf(preamp / 20.0) * volume;
+        self.level_target = if mix.normalization_db.is_finite() {
+            10f64.powf(mix.normalization_db.clamp(-24.0, 0.0) / 20.0)
+        } else {
+            1.0
+        };
     }
 
     /// Takes `mix` at once, with no glide (a track starting).
@@ -100,6 +116,7 @@ impl Chain {
             *c = equalizer::band(i, self.now[i], self.rate);
         }
         self.gain = self.gain_target;
+        self.level = self.level_target;
     }
 
     /// Forgets the music before a jump in it (a seek), so the filters do not ring with it.
@@ -114,7 +131,7 @@ impl Chain {
     }
 
     fn gliding(&self) -> bool {
-        self.now != self.target || self.gain != self.gain_target
+        self.now != self.target || self.gain != self.gain_target || self.level != self.level_target
     }
 
     /// Nothing to do: every band flat, unity gain, no fade.
@@ -122,6 +139,7 @@ impl Chain {
         !self.gliding()
             && self.now.iter().all(|g| *g == 0.0)
             && self.gain == 1.0
+            && self.level == 1.0
             && self.fade_left == 0
     }
 
@@ -155,11 +173,11 @@ impl Chain {
         }
         for block in samples.chunks_mut(BLOCK * ch) {
             let block_frames = block.len() / ch;
-            let gain_from = self.gain;
+            let gain_from = self.gain * self.level;
             if self.gliding() {
                 self.step_glide();
             }
-            let gain_to = self.gain;
+            let gain_to = self.gain * self.level;
             for f in 0..block_frames {
                 // The output gain moves in a straight line across the block.
                 let t = (f + 1) as f64 / block_frames as f64;
@@ -190,6 +208,10 @@ impl Chain {
     }
 
     fn step_glide(&mut self) {
+        self.level += (self.level_target - self.level) * self.level_glide;
+        if (self.level_target - self.level).abs() < 1e-6 {
+            self.level = self.level_target;
+        }
         for i in 0..BANDS.len() {
             let (now, to) = (self.now[i], self.target[i]);
             if now == to {
@@ -315,6 +337,44 @@ mod tests {
             let top = peak(&s, 8000);
             assert!(top <= 1.0005, "{} at {loudest:.0} Hz peaks at {top}", p.id);
         }
+    }
+
+    #[test]
+    fn measured_gain_only_attenuates_and_leaves_the_volume_curve_in_place() {
+        let mut chain = Chain::new(RATE, 2);
+        for (db, expected) in [(-6.0206, 0.125), (6.0, 0.25), (f64::NAN, 0.25)] {
+            chain.jump(&Mix {
+                volume: 0.25,
+                normalization_db: db,
+                ..Mix::default()
+            });
+            let mut out = [1.0; 64];
+            chain.process(&mut out);
+            assert!(out.iter().all(|v| (*v - expected).abs() < 0.0001));
+        }
+    }
+
+    #[test]
+    fn a_late_measurement_fades_slowly_without_delaying_mute() {
+        let mut chain = Chain::new(RATE, 2);
+        let mix = Mix {
+            normalization_db: -12.0,
+            ..Mix::default()
+        };
+        chain.set(&mix);
+        let mut out = vec![1.0; 2 * RATE as usize / 10];
+        chain.process(&mut out);
+        assert!(out[0] > 0.999 && out[out.len() - 1] > 0.8);
+        let mut tail = vec![1.0; 2 * RATE as usize * 3];
+        chain.process(&mut tail);
+        assert!((tail[tail.len() - 1] - 0.2512).abs() < 0.001);
+        chain.set(&Mix {
+            muted: true,
+            ..Mix::default()
+        });
+        let mut muted = vec![1.0; RATE as usize];
+        chain.process(&mut muted);
+        assert_eq!(muted[muted.len() - 1], 0.0);
     }
 
     #[test]

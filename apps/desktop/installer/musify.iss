@@ -3,7 +3,7 @@
 ; Start menu shortcut, optional desktop shortcut, an Apps & features entry with uninstall.
 
 #ifndef AppVersion
-  #define AppVersion "0.2.3"
+  #define AppVersion "0.3.0"
 #endif
 #ifndef ExePath
   #define ExePath "..\target\dist\musify.exe"
@@ -57,3 +57,11 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Chạy Musify"; Flags: nowait postinstall skipifsilent
+; An ordinary exit stays closed. Only the in-app restart button requests a relaunch.
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait skipifnotsilent; Check: RestartRequested
+
+[Code]
+function RestartRequested: Boolean;
+begin
+  Result := ExpandConstant('{param:MUSIFYRESTART|0}') = '1';
+end;

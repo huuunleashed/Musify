@@ -15,11 +15,13 @@ import { create } from 'zustand';
 import { artworkSource } from '@/design/Artwork';
 import { toast } from '@/design/toast';
 import { api, ApiError, fetchRecommendations, getAuthToken, type Track } from '@/lib/api';
+import { appleTouch } from '@/lib/device';
 import { countsAsPlay } from '@/library/stats';
 import { usePlayStats } from '@/library/statsStore';
 import { useLibrary } from '@/library/store';
 import {
   append,
+  canSkipFailure,
   insertNext,
   moveUpcoming,
   remove,
@@ -36,6 +38,7 @@ import { parseSession, serializeSession, SESSION_STORAGE_KEY } from './session';
 import { serverUrl } from '@/lib/server';
 import { resumeAudio } from './audioGraph';
 import { mayListen } from './gate';
+import { loadLevel, TrackVolume } from './loudness';
 import { amplitudeFor, DEFAULT_VOLUME } from './volume';
 
 export type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error';
@@ -120,6 +123,7 @@ interface PlayerState {
   repeat: RepeatMode;
   /** Keep playing similar tracks when the queue runs out. */
   autoplay: boolean;
+  normalize: boolean;
   /** Epoch ms when playback will pause, or "track" for the end of this track. */
   sleep: number | 'track' | null;
   /** Length of the running sleep timer in ms, for showing how much is left; 0 when none. */
@@ -139,6 +143,7 @@ interface PlayerState {
   toggleShuffle: () => void;
   cycleRepeat: () => void;
   setAutoplay: (autoplay: boolean) => void;
+  setNormalize: (enabled: boolean) => void;
   setSleep: (choice: SleepChoice | null) => void;
   /** Adds minutes to a running sleep timer. */
   extendSleep: (minutes: number) => void;
@@ -182,6 +187,7 @@ const SESSION_SAVE_INTERVAL_SECONDS = 5;
 const AUTOPLAY_BATCH = 20;
 
 interface Prefs {
+  normalize: boolean;
   volume: number;
   muted: boolean;
   shuffle: boolean;
@@ -190,6 +196,8 @@ interface Prefs {
 }
 
 const DEFAULT_PREFS: Prefs = {
+  // On iOS a Web Audio graph can interrupt background playback. Let the listener opt in.
+  normalize: !appleTouch,
   volume: DEFAULT_VOLUME,
   muted: false,
   shuffle: false,
@@ -213,6 +221,7 @@ function loadPrefs(): Prefs {
       shuffle: raw.shuffle === true,
       repeat: REPEAT_ORDER.find((mode) => mode === raw.repeat) ?? DEFAULT_PREFS.repeat,
       autoplay: raw.autoplay !== false,
+      normalize: typeof raw.normalize === 'boolean' ? raw.normalize : DEFAULT_PREFS.normalize,
     };
   } catch {
     return DEFAULT_PREFS;
@@ -311,12 +320,23 @@ let sleepTimer: number | undefined;
 let extending: string | null = null;
 
 export const usePlayer = create<PlayerState>((set, get) => {
+  const volumeControl = new TrackVolume(() => get().volume);
+  const skipped = new Set<string>();
+  let cancelWarm: (() => void) | undefined;
   const savePrefs = () => {
-    const { volume, muted, shuffle, repeat, autoplay } = get();
+    const { volume, muted, shuffle, repeat, autoplay, normalize } = get();
     try {
       window.localStorage.setItem(
         PREFS_KEY,
-        JSON.stringify({ version: PREFS_VERSION, volume, muted, shuffle, repeat, autoplay }),
+        JSON.stringify({
+          version: PREFS_VERSION,
+          volume,
+          muted,
+          shuffle,
+          repeat,
+          autoplay,
+          normalize,
+        }),
       );
     } catch {
       // Storage blocked: preferences last for this session only.
@@ -344,6 +364,9 @@ export const usePlayer = create<PlayerState>((set, get) => {
    * from where the listener was, once per play-through.
    */
   const explainFailure = async (trackId: string) => {
+    const load = loads;
+    // A second decode failure after a successful resolve is track-specific.
+    let failure = 503;
     let message = FALLBACK_ERROR;
     let playable = false;
     if (!navigator.onLine) {
@@ -356,10 +379,11 @@ export const usePlayer = create<PlayerState>((set, get) => {
       await api(`/resolve/${encodeURIComponent(trackId)}`);
       playable = true;
     } catch (error) {
+      failure = error instanceof ApiError ? error.status : 0;
       if (error instanceof ApiError) message = error.message;
     }
     const current = get().current;
-    if (current?.id !== trackId) return;
+    if (current?.id !== trackId || loads !== load) return;
     if (playable && recovered !== trackId) {
       recovered = trackId;
       const el = element();
@@ -368,6 +392,24 @@ export const usePlayer = create<PlayerState>((set, get) => {
       el.src = streamUrl(current);
       if (wantsPlayback) el.play().catch(onPlayRejected);
       return;
+    }
+    const { queue, repeat, sleep } = get();
+    if (
+      wantsPlayback &&
+      sleep !== 'track' &&
+      canSkipFailure(failure, skipped.size, repeat) &&
+      !link?.intercept('advance')
+    ) {
+      const shared = link?.next();
+      const next = shared ?? trackAfter(queue, current, repeat);
+      if (next && next.id !== trackId && !skipped.has(next.id)) {
+        if (shared) set({ queue: insertNext(queue, current, shared) });
+        skipped.add(trackId);
+        toast(`Không phát được “${current.title}”. Đã chuyển sang bài tiếp theo.`);
+        start(next, 0, true, true);
+        notify('track');
+        return;
+      }
     }
     set({ status: 'error', error: message });
   };
@@ -440,6 +482,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
       // The element fires ~4×/s; skip sub-quarter-second changes.
       if (Math.abs(el.currentTime - get().position) < 0.25) return;
       set({ position: el.currentTime });
+      if (el.currentTime > 5 && !el.paused) skipped.clear();
       if (Math.abs(el.currentTime - lastSavedPosition) >= SESSION_SAVE_INTERVAL_SECONDS) {
         saveSession();
       }
@@ -456,7 +499,14 @@ export const usePlayer = create<PlayerState>((set, get) => {
       else if (next && next.id !== warmed && navigator.onLine) {
         warmed = next.id;
         // If it cannot be fetched, the reason is shown when its turn comes.
-        api(`/resolve/${encodeURIComponent(next.id)}`).catch(() => undefined);
+        cancelWarm?.();
+        void api(`/resolve/${encodeURIComponent(next.id)}`)
+          .then(() => {
+            if (warmed === next.id && get().normalize && get().current?.id !== next.id) {
+              cancelWarm = loadLevel(next.id);
+            }
+          })
+          .catch(() => undefined);
       }
     });
     el.addEventListener('ended', () => {
@@ -476,6 +526,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
       // not the end: the same track can still be streamed.
       if (localUrl) {
         releaseLocal();
+        volumeControl.select(el, failed.id, get().normalize, false);
         el.src = streamUrl(failed);
         if (wantsPlayback) el.play().catch(onPlayRejected);
         return;
@@ -551,8 +602,16 @@ export const usePlayer = create<PlayerState>((set, get) => {
     }
   };
 
-  const start = (track: Track, from: number | (() => number) = 0, autoplay = true) => {
+  const start = (
+    track: Track,
+    from: number | (() => number) = 0,
+    autoplay = true,
+    skipping = false,
+  ) => {
     const el = element();
+    if (!skipping) skipped.clear();
+    cancelWarm?.();
+    warmed = null;
     recorded = null;
     counted = null;
     recovered = null;
@@ -571,6 +630,12 @@ export const usePlayer = create<PlayerState>((set, get) => {
     loads += 1;
     const load = loads;
     const opened = takeOpened(track.id);
+    volumeControl.select(
+      el,
+      track.id,
+      get().normalize,
+      Boolean(opened || localAudio?.has(track.id)),
+    );
     if (opened) {
       // Straight on, with no gap: the previous copy is let go once it is replaced.
       const previous = localUrl;
@@ -590,6 +655,7 @@ export const usePlayer = create<PlayerState>((set, get) => {
           return;
         }
         localUrl = url;
+        if (!url) volumeControl.select(el, track.id, get().normalize, false);
         el.src = url ?? streamUrl(track);
         if (wantsPlayback) el.play().catch(onPlayRejected);
       });
@@ -738,9 +804,9 @@ export const usePlayer = create<PlayerState>((set, get) => {
     setVolume: (volume) => {
       const clamped = Math.max(0, Math.min(1, volume));
       const el = element();
-      el.volume = amplitudeFor(clamped);
       el.muted = false;
       set({ volume: clamped, muted: false });
+      volumeControl.apply(el);
       savePrefs();
     },
 
@@ -776,6 +842,16 @@ export const usePlayer = create<PlayerState>((set, get) => {
     setAutoplay: (autoplay) => {
       set({ autoplay });
       savePrefs();
+    },
+
+    setNormalize: (normalize) => {
+      set({ normalize });
+      savePrefs();
+      const current = get().current;
+      if (current && audio?.src) {
+        volumeControl.select(audio, current.id, normalize, Boolean(localUrl), true);
+      }
+      if (!normalize) cancelWarm?.();
     },
 
     setSleep: (choice) => {

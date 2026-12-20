@@ -457,6 +457,17 @@ impl Api {
         self.get("/lyrics", &query)
     }
 
+    /// The gain measured for this song, or None while the server measures it.
+    pub fn loudness(&self, id: &str) -> Result<Option<f64>, ApiError> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Level {
+            gain_db: Option<f64>,
+        }
+        let level: Level = self.get(&format!("/loudness/{}", encode(id)), &[])?;
+        Ok(level.gain_db)
+    }
+
     /// Asks the server to start fetching a track before anyone plays it.
     pub fn resolve_ahead(&self, id: &str) {
         let _: Result<serde_json::Value, _> = self.get(&format!("/resolve/{id}"), &[]);

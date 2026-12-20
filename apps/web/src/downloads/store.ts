@@ -11,6 +11,7 @@ import { create } from 'zustand';
 import { toast } from '@/design/toast';
 import { fetchLyrics, getAuthToken, type Lyrics, type Track } from '@/lib/api';
 import { setLocalAudio } from '@/player/store';
+import { loadLevel } from '@/player/loudness';
 import { listSaved, readAudio, removeAll, removeTrack, saveTrack } from './db';
 import {
   isOutOfSpace,
@@ -127,6 +128,7 @@ export const useDownloads = create<DownloadsState>((set, get) => {
         lyrics,
       };
       await saveTrack(saved, audio);
+      loadLevel(track.id);
       set({ saved: { ...get().saved, [track.id]: saved } });
       finishedInBatch += 1;
     } catch (error) {
