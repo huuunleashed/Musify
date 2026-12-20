@@ -485,6 +485,12 @@ Features:
 5. Import into an existing playlist; a quality setting; crossfade.
 6. A WebGL lens so Safari and iOS get refraction on the Now Playing sheet.
 7. Android and desktop shells on `apps/web`.
+8. Web and Windows players — add “Âm lượng cân bằng” to the “Bộ chỉnh âm”
+   dialog so listeners can toggle it without leaving the player. Keep the
+   control in Settings and have both controls reflect the same preference.
+9. Web and Windows players — replace the “Hiệu ứng nền” icon with one that
+   fits the surrounding player controls. Make the background effects visibly
+   distinct so switching between them on the same song makes a clear difference.
 
 ## Not verified yet
 
@@ -1593,3 +1599,7 @@ Newest last. One entry per milestone or owner request.
     (`6A39DC2C…E831`). Installed over 0.2.3 with the silent restart option.
     The installed executable matched the dist build, Windows lists 0.3.0,
     and the relaunched app logged `update check: current`.
+- 2026-12-20 — **Queued two player improvements at the owner's request**
+  (Next up 8 and 9). The equalizer dialog should also offer volume normalization,
+  and the background effects need a more consistent icon and clearer visual
+  differences. Both are deferred. No app changes.
