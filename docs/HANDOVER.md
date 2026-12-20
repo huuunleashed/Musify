@@ -31,7 +31,9 @@ Other sessions' notes are in `docs/handover/`.
 - Server: live on Railway. It deploys from `main`, but only when a push changes what the
   container is built from (the push of the Windows client 0.2.3 built nothing).
 - Windows client: 0.2.3, released on GitHub as `windows-v0.2.3` and installed on the owner's PC.
-- Songs played again on 2026-12-19 after the owner renewed the server's YouTube cookies.
+- Songs played again on 2026-12-19 after the owner renewed the server's YouTube cookies
+  (eight in a row from 14:41 UTC), and four failed again from 15:09 the same day. Playback on
+  the live server is not dependable; see the next section.
 
 ## The one thing that keeps breaking
 
@@ -47,8 +49,13 @@ by 12-19, new ones were set on 12-19.
   (`visionos; web_music; web_music,web_creator with cookies`) when the cookies are a signed-in
   session, and "not a signed-in session" when they are not. Lookups log `yt-dlp was refused`.
 - Only the owner can fix it (new cookies, then a redeploy). An agent can only diagnose it.
-- A lasting fix is not designed. Ideas that were tried and failed are in STATUS (Cloudflare
-  WARP carries no data from Railway; free 0.1-CPU hosts are too slow for yt-dlp).
+- New cookies are not enough by themselves: on 12-19 the cookie way answered, and YouTube's
+  CDN then refused its addresses. `docs/handover/server-playback-stability.md` has the
+  evidence and the code change that would help most (section 6: fall back to the 360p video
+  file when the CDN refuses every address that fits). It is the highest-value server work.
+- A lasting fix for the refusals themselves is not designed. Ideas that were tried and failed
+  are in STATUS (Cloudflare WARP carries no data from Railway; free 0.1-CPU hosts are too slow
+  for yt-dlp). `docs/DEPLOY.md` lists a home server behind a tunnel, or a proxy.
 
 Reading the live server's logs needs the owner's Railway account: `railway logs --service
 musify` with the Railway CLI after `railway login`. Project `musify`, service `musify`,

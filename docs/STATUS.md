@@ -1529,3 +1529,12 @@ Newest last. One entry per milestone or owner request.
   harness the equalizer runs used, kept (run once: the dialog's rect came back in the tree).
   Other sessions' notes go in `docs/handover/`. Volume balancing (9) was paused by the owner
   after reading only: no code.
+  - `docs/handover/server-playback-stability.md` is the server session's note (the 12-11
+    lookup fixes, what the logs of 12-13 to 12-19 show, what to do next).
+  - Correction to the 12-19 entry ("no song has been asked for since"): on 12-19 eight songs
+    joined normally from 14:41 to 14:53 UTC with the new cookies, and the owner confirmed a
+    song played. From 15:09 `visionos` was refused again, the CDN refused the cookie way's
+    addresses twice in a row, and four downloads failed by 15:12 ("Không tải được âm thanh từ
+    YouTube"), read again in the live log on 12-20. Fresh cookies make the cookie way answer;
+    they do not make its addresses play. The server's next step is in that note, section 6:
+    fall back to the video file when the CDN refuses every address that fits.
