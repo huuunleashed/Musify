@@ -1579,3 +1579,17 @@ Newest last. One entry per milestone or owner request.
     704 tests passed (4 ignored).
   - `npm run check` passed (377 web, 5 Express, 265 server tests), as did
     the production web build with `/Musify/` and a separate local API origin.
+- 2026-12-20 — **Windows 0.3.0 released and installed, web and server deployed**.
+  Pushed `3669c1d` and `2e94ad7` to `origin/main`. GitHub Check and Pages passed.
+  Verified the public Pages bundles include the new setting, Railway origin
+  and loudness request. Railway had not started a deployment after the push,
+  so the release commit was deployed explicitly (`f33d2c1f`). The server reports
+  healthy, its homepage returned 200 and the loudness gate returned 401.
+  Startup showed migration 2 and all three yt-dlp ways. No live song had
+  exercised the new path by 04:15 UTC.
+  - [windows-v0.3.0](https://github.com/huuunleashed/Musify/releases/tag/windows-v0.3.0)
+    at `2e94ad7`, marked latest. The anonymous download (14,861,288 bytes),
+    GitHub asset digest and Vietnamese release notes matched the local build
+    (`6A39DC2C…E831`). Installed over 0.2.3 with the silent restart option.
+    The installed executable matched the dist build, Windows lists 0.3.0,
+    and the relaunched app logged `update check: current`.
