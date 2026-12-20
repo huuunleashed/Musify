@@ -37,7 +37,7 @@ The owner's brief for the rewrite, still the yardstick for every change:
 | Windows client (native, Rune) | Prototype: shell, glass, home (with its library-fed sections) and mix pages, charts, search, artist, playlist, album and genre pages, back navigation, library and its sync, the Now Playing sheet, the account page, sign-in, playback (decoded in the client) and the equalizer, dock | `apps/desktop` |
 | Android shell | Removed; to be rebuilt on `apps/web` | — |
 
-Tests: 351 in the web app, 234 in Rust, 5 in Express. The smoke test checks 39
+Tests: 372 in the web app, 262 in Rust, 5 in Express. The smoke test checks 39
 things end to end.
 
 ## Decisions
@@ -56,6 +56,10 @@ Each of these was made on purpose. Change one only with a reason, and record it 
   whole track. Playback starts from the first, the file continues from the second
   in the same encoding, and the join is checked. Result: first audio in about 0.4 s.
   Details in the `rust-server` skill.
+- **When the CDN refuses a matching file twice**, use an alternate file already
+  found during lookup for the third attempt. A change of encoding always starts
+  a new download from byte zero. The player resumes by time. This keeps the
+  cache from splicing two files or repeating three failed attempts.
 - **Playlist import** reads YouTube lists through `music_playlist()` first (plain
   `playlist()` fails on YouTube's current response) and "RD…" mixes as a radio.
 - **Accounts live in SQLite, in the Rust server** (`MUSIFY_DB_PATH`, `/data/musify.db`
@@ -462,9 +466,10 @@ Features:
 
 ## Next up
 
-1. Audio on the live server: the lookup fixes and signed-in cookies of 2026-12-11 are
-   live (log); confirm, signed in, that whole songs play to the end, and read
-   `issued_apart` on the CDN's refusals after a few days of use.
+1. After the next owner-requested deployment, verify the new audio fallback on
+   Railway. Check the alternate-file log lines in `DEPLOY.md` and confirm that
+   a signed-in player resumes and plays to the end. The outgoing address check
+   is complete (`issued_apart` was false on all 69 refusals from 12-13 to 12-19).
 2. Make yt-dlp's time limit a setting and give the quick start more room on slow
    hosts (at 0.1 CPU yt-dlp needs about 60 s against a fixed 25 s), so a free
    0.1-CPU host becomes an option again.
@@ -1538,3 +1543,21 @@ Newest last. One entry per milestone or owner request.
     YouTube"), read again in the live log on 12-20. Fresh cookies make the cookie way answer;
     they do not make its addresses play. The server's next step is in that note, section 6:
     fall back to the video file when the CDN refuses every address that fits.
+- 2026-12-20 — **Server playback after CDN refusals** (`apps/server/src/stream/`).
+  Railway logs since 12-19 14:30 UTC showed eight working joins, 22 refusals
+  (all `issued_apart=false`) and four failed downloads. The resolver now keeps
+  the alternate file seen before a match. The download uses it after two CDN
+  refusals and carries the three-attempt limit through cache reopens and the
+  switch of files. A pending lookup also survives the cache's idle timeout.
+  - An isolated local run exposed a second failure. With the network unavailable
+    rustypipe 0.11.4 panics fetching visitor data, leaving the stream waiting
+    for 30 seconds. The quick lookup now catches this and tries the whole file.
+  - Signed-in local HTTP test with an isolated database, a stand-in for yt-dlp
+    and a loopback CDN. After the panic and two 403s, the alternate MP4 came
+    through intact (42,619 bytes). FFmpeg decoded all four seconds of generated
+    audio. A seek returned the requested 1,000 bytes from disk with HTTP 206.
+    The mid-track switch was tested separately with the scripted Rust resolver.
+  - `npm run check` passed with 372 web, 5 Express and 262 Rust tests, including
+    six new stream tests. The server also built with `cargo build`.
+  - No push or deployment. Playback to the end against Railway and real YouTube,
+    including player recovery on a change of encoding, remains unverified.

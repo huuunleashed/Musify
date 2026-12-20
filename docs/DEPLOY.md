@@ -113,15 +113,15 @@ start ("the YouTube cookies are not a signed-in session"). With a signed-in sess
 yt-dlp skips `visionos` (that client takes no cookies), which is why the cookies go
 with the web clients.
 
-Every lookup tries every way. A way that YouTube refuses, that offers only a video
-file, or whose addresses the CDN refuses twice in a row is set aside for 15
-minutes, which moves it to the end of the list rather than off it ("yt-dlp way set
-aside"); once one of its addresses is served it takes its place again ("yt-dlp way
-works again"). Every lookup names its way. When no way offers the audio alone, the
-last resort is the 360p video file (itag 18): several times the bytes, but it
-plays. A track already begun from the quick start in another encoding cannot carry
-on from it, so it stops with "Nguồn âm thanh đổi giữa chừng"; the web player asks
-again at once and picks the song up from the video file where the listener was.
+Each lookup tries the ways in order until it finds a match. A way moves to the
+end of the list for 15 minutes if YouTube refuses it, if it offers only video,
+or if the CDN refuses its addresses twice in a row ("yt-dlp way set aside").
+Serving an audio-only file restores its place ("yt-dlp way works again").
+Every lookup names its way. The server keeps a different file
+found before a match, preferring audio alone to the larger 360p video (itag 18).
+It uses the alternate if no match is available or the CDN refuses two addresses
+in a row. A change of encoding ends the opening with "Nguồn âm thanh đổi giữa
+chừng". The web and Windows players can then reopen and seek to the old position.
 The Rust quick start cannot use cookies, so on a refusing host songs start
 through yt-dlp, in a few seconds instead of under one.
 
@@ -283,6 +283,10 @@ What to look for, most telling first:
   outgoing address of the server than the quick start's, which would explain a
   refusal (an address serves only the one it was issued to). Compare with
   `audio carried on from the whole-file address`, one line per join that worked.
+- `trying alternate file after CDN refusals` marks the final attempt. If
+  `restarting audio with another encoding` follows, look for `audio opened from
+  the whole-file address` at offset zero on the next request for that track.
+  A successful opening alone does not prove that the track played to the end.
 - `yt-dlp was refused` (YouTube's reason) and `innertube refuses this server`.
 - `yt-dlp lookup` lines: `ms` is the lookup itself (about 2–3 s), `queued_ms` the
   wait for a slot; plays (`now=true`) waiting often means `YTDLP_CONCURRENCY` is low.

@@ -23,15 +23,13 @@ pub mod resolver;
 use std::{
     collections::HashMap,
     io,
+    panic::AssertUnwindSafe,
     path::Path,
-    sync::{
-        Arc, Mutex as StdMutex, OnceLock, PoisonError, Weak,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex as StdMutex, OnceLock, PoisonError, Weak},
     time::{Duration, Instant},
 };
 
-use futures_util::stream;
+use futures_util::{FutureExt, stream};
 use reqwest::{
     StatusCode,
     header::{CONTENT_LENGTH, CONTENT_RANGE, RANGE},
@@ -42,7 +40,7 @@ use crate::cache::TtlCache;
 use cache::{AudioCache, ByteStream, Handle, Opened, Opener, SourceError};
 use format::{Container, Quality, cache_key, cache_keys};
 use priority::{Need, Urgency};
-use resolver::{AudioResolver, ResolveError, ResolvedAudio};
+use resolver::{AudioResolver, ResolveError, ResolvedAudio, WholeFile};
 
 /// How long the CDN gets to start answering.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -52,8 +50,7 @@ const QUICK_TIMEOUT: Duration = Duration::from_secs(5);
 /// A track whose two addresses turned out to be different files is fetched
 /// from the whole-file address alone for this long.
 const SLOW_MEMORY: Duration = Duration::from_secs(30 * 60);
-/// Whole-file addresses tried, each from a fresh lookup, before the CDN's
-/// refusals are taken as final. In the 2026-12 logs a third was always served.
+/// After two refusals use a known alternative for the last attempt if possible.
 const ADDRESS_TRIES: u32 = 3;
 /// The wait before asking again after the CDN refused an address, times the
 /// refusals so far.
@@ -79,11 +76,20 @@ const SHORTER_START: u64 = 4;
 const CDN_UNREACHABLE: &str = "Không tải được âm thanh từ YouTube. Thử lại sau giây lát.";
 const SOURCE_CHANGED: &str = "Nguồn âm thanh đổi giữa chừng. Hãy phát lại bài này.";
 
+/// Skip the quick opening for a while. Only the first new download gets
+/// the saved address, since a signed address may itself expire or fail.
+struct Restart {
+    saved: StdMutex<Option<ResolvedAudio>>,
+    refusals: u32,
+}
+
+type Restarts = Arc<TtlCache<String, Arc<Restart>>>;
+
 pub struct StreamService<R> {
     resolver: Arc<R>,
     cache: Arc<AudioCache>,
     http: reqwest::Client,
-    slow: Arc<TtlCache<String, ()>>,
+    slow: Restarts,
     /// How urgent each running download is, by cache key, so a play can move
     /// up a track that was being fetched ahead. A download's entry lives as
     /// long as its source.
@@ -183,9 +189,15 @@ async fn ask(
 struct Shape {
     total: Option<u64>,
     content_type: String,
+    itag: Option<u32>,
+    video: bool,
 }
 
 impl Shape {
+    fn same_encoding(&self, audio: &ResolvedAudio) -> bool {
+        self.video == audio.video && self.itag == audio.itag
+    }
+
     /// Whether an address that reports this size and type is the same file.
     /// A size that is not stated cannot contradict.
     fn fits(&self, total: Option<u64>, content_type: &str) -> bool {
@@ -215,13 +227,25 @@ fn cdn_unreachable(temporary: bool) -> SourceError {
 }
 
 /// The lookup of the whole-file address, which runs beside the download.
+#[derive(Default)]
 enum Lookup {
+    #[default]
     NotAsked,
-    Running(JoinHandle<Result<ResolvedAudio, ResolveError>>),
+    Running(JoinHandle<Result<WholeFile, ResolveError>>),
     Known(ResolvedAudio),
     /// Kept for the rest of this download once asked again (`Source::whole`):
     /// a lookup costs seconds, and a third rarely answers differently.
     Failed(ResolveError),
+}
+
+/// The cache may reopen after a broken or timed-out join. Keep its budget
+/// and the alternative across opens of the same download.
+#[derive(Default)]
+struct Addresses {
+    lookup: Lookup,
+    refusals: u32,
+    alternative: Option<ResolvedAudio>,
+    asked_again: bool,
 }
 
 /// An open request for part of the file, and what the file is.
@@ -240,15 +264,14 @@ struct Source<R> {
     key: String,
     quality: Quality,
     container: Container,
-    slow: Arc<TtlCache<String, ()>>,
+    slow: Restarts,
     urgency: Arc<Urgency>,
     shape: OnceLock<Shape>,
     /// The quick address, once found. It also names the encoding (`itag`) the
     /// whole-file lookup asks for.
     quick: OnceLock<ResolvedAudio>,
-    whole: Mutex<Lookup>,
-    /// Whether a failed lookup has been asked again; once per download.
-    asked_again: AtomicBool,
+    addresses: Mutex<Addresses>,
+    stopped: OnceLock<SourceError>,
 }
 
 impl<R: AudioResolver> Source<R> {
@@ -270,28 +293,44 @@ impl<R: AudioResolver> Source<R> {
             urgency,
             shape: OnceLock::new(),
             quick: OnceLock::new(),
-            whole: Mutex::new(Lookup::NotAsked),
-            asked_again: AtomicBool::new(false),
+            addresses: Mutex::default(),
+            stopped: OnceLock::new(),
         }
     }
 
     async fn open(self: &Arc<Self>, offset: u64) -> Result<Opened, SourceError> {
+        if let Some(error) = self.stopped.get() {
+            return Err(error.clone());
+        }
         let started = Instant::now();
         let mut quick_error = None;
         // The quick start is for a file nobody has any of yet.
-        if offset == 0 && self.shape.get().is_none() && self.slow.get(&self.key).is_none() {
-            match self.start_quickly().await {
-                Ok(Some(opened)) => {
-                    tracing::info!(
-                        id = self.id,
-                        now = self.urgency.is_now(),
-                        ms = started.elapsed().as_millis(),
-                        "audio opened from the quick address"
-                    );
-                    return Ok(opened);
+        if offset == 0 && self.shape.get().is_none() {
+            if let Some(restart) = self.slow.get(&self.key) {
+                let saved = restart
+                    .saved
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take();
+                if let Some(audio) = saved {
+                    let mut addresses = self.addresses.lock().await;
+                    addresses.lookup = Lookup::Known(audio);
+                    addresses.refusals = restart.refusals;
                 }
-                Ok(None) => {}
-                Err(error) => quick_error = Some(error),
+            } else {
+                match self.start_quickly().await {
+                    Ok(Some(opened)) => {
+                        tracing::info!(
+                            id = self.id,
+                            now = self.urgency.is_now(),
+                            ms = started.elapsed().as_millis(),
+                            "audio opened from the quick address"
+                        );
+                        return Ok(opened);
+                    }
+                    Ok(None) => {}
+                    Err(error) => quick_error = Some(error),
+                }
             }
         }
         let rest = self.rest(offset, quick_error).await?;
@@ -316,26 +355,38 @@ impl<R: AudioResolver> Source<R> {
         let quick = match self.quick.get() {
             Some(known) => known.clone(),
             None => {
+                // rustypipe 0.11.4 unwraps a failed visitor-data request.
+                // Keep that failure inside the disposable lookup future, or
+                // the cache is left waiting for a download that has exited.
                 let lookup = self.resolver.quick(&self.id, self.quality, self.container);
-                let found = tokio::time::timeout(QUICK_TIMEOUT, lookup)
-                    .await
-                    .unwrap_or_else(|_| Err(ResolveError::Temporary(CDN_UNREACHABLE.into())))?;
+                let guarded = AssertUnwindSafe(lookup).catch_unwind();
+                let found = match tokio::time::timeout(QUICK_TIMEOUT, guarded).await {
+                    Ok(Ok(result)) => result?,
+                    Ok(Err(_)) => {
+                        tracing::warn!(
+                            id = self.id,
+                            "quick resolver panicked; trying the whole file"
+                        );
+                        return Err(ResolveError::Temporary(CDN_UNREACHABLE.into()));
+                    }
+                    Err(_) => return Err(ResolveError::Temporary(CDN_UNREACHABLE.into())),
+                };
                 self.quick.get_or_init(|| found).clone()
             }
         };
 
         let Some(reach) = quick.covers else {
             // This address serves the whole file: it is the whole-file address.
-            let mut lookup = self.whole.lock().await;
-            if matches!(*lookup, Lookup::NotAsked) {
-                *lookup = Lookup::Known(quick);
+            let mut addresses = self.addresses.lock().await;
+            if matches!(addresses.lookup, Lookup::NotAsked) {
+                addresses.lookup = Lookup::Known(quick);
             }
             return Ok(None);
         };
         {
-            let mut lookup = self.whole.lock().await;
-            if matches!(*lookup, Lookup::NotAsked) {
-                *lookup = Lookup::Running(self.look_up_whole());
+            let mut addresses = self.addresses.lock().await;
+            if matches!(addresses.lookup, Lookup::NotAsked) {
+                addresses.lookup = Lookup::Running(self.look_up_whole());
             }
         }
 
@@ -344,7 +395,7 @@ impl<R: AudioResolver> Source<R> {
             match ask(&self.http, &quick, 0, Some(end)).await {
                 Answer::Body { response, total } => {
                     let total = total.or(quick.size);
-                    if self.admit(total, &quick.content_type).is_err() {
+                    if self.admit(total, &quick).is_err() {
                         return Ok(None);
                     }
                     return Ok(Some(Opened {
@@ -363,7 +414,7 @@ impl<R: AudioResolver> Source<R> {
         Ok(None)
     }
 
-    fn look_up_whole(&self) -> JoinHandle<Result<ResolvedAudio, ResolveError>> {
+    fn look_up_whole(&self) -> JoinHandle<Result<WholeFile, ResolveError>> {
         let resolver = self.resolver.clone();
         let id = self.id.clone();
         let (quality, container) = (self.quality, self.container);
@@ -378,37 +429,52 @@ impl<R: AudioResolver> Source<R> {
 
     /// The whole-file address, waiting for its lookup if that is still running.
     /// A lookup that failed for a reason that may pass is asked once more.
-    async fn whole(&self) -> Result<ResolvedAudio, ResolveError> {
-        let mut lookup = self.whole.lock().await;
+    async fn whole(&self, addresses: &mut Addresses) -> Result<ResolvedAudio, ResolveError> {
         loop {
-            let task = match std::mem::replace(&mut *lookup, Lookup::NotAsked) {
-                Lookup::Known(audio) => {
-                    *lookup = Lookup::Known(audio.clone());
-                    return Ok(audio);
-                }
-                Lookup::Failed(error) => {
-                    *lookup = Lookup::Failed(error.clone());
-                    return Err(error);
-                }
+            // Check again after each lookup. A way set aside after two
+            // refusals can sort behind the video for the first time on
+            // the very last lookup.
+            if addresses.refusals == ADDRESS_TRIES - 1
+                && let Some(other) = addresses.alternative.take()
+            {
+                tracing::info!(id = self.id, way = ?other.way, "trying alternate file after CDN refusals");
+                addresses.lookup = Lookup::Known(other);
+            }
+            // Await by reference so the cache's idle timeout cannot detach a
+            // running lookup and start another for the very same bytes.
+            let task = match &mut addresses.lookup {
+                Lookup::Known(audio) => return Ok(audio.clone()),
+                Lookup::Failed(error) => return Err(error.clone()),
                 Lookup::Running(task) => task,
-                Lookup::NotAsked => self.look_up_whole(),
+                Lookup::NotAsked => {
+                    if addresses.refusals > 0 {
+                        tokio::time::sleep(REFUSAL_PAUSE * addresses.refusals).await;
+                    }
+                    addresses.lookup = Lookup::Running(self.look_up_whole());
+                    continue;
+                }
             };
             let result = task
                 .await
                 .unwrap_or_else(|_| Err(ResolveError::Temporary(CDN_UNREACHABLE.into())));
+            addresses.lookup = Lookup::NotAsked;
             match result {
-                Ok(audio) => {
-                    *lookup = Lookup::Known(audio.clone());
-                    return Ok(audio);
-                }
-                Err(ResolveError::Temporary(_))
-                    if !self.asked_again.swap(true, Ordering::Relaxed) =>
-                {
-                    tokio::time::sleep(LOOKUP_PAUSE).await;
+                Ok(WholeFile { audio, alternative }) => {
+                    if alternative.is_some() {
+                        addresses.alternative = alternative;
+                    }
+                    addresses.lookup = Lookup::Known(audio);
                 }
                 Err(error) => {
-                    *lookup = Lookup::Failed(error.clone());
-                    return Err(error);
+                    if let Some(other) = addresses.alternative.take() {
+                        addresses.lookup = Lookup::Known(other);
+                    } else if matches!(error, ResolveError::Temporary(_)) && !addresses.asked_again
+                    {
+                        addresses.asked_again = true;
+                        tokio::time::sleep(LOOKUP_PAUSE).await;
+                    } else {
+                        addresses.lookup = Lookup::Failed(error);
+                    }
                 }
             }
         }
@@ -422,18 +488,27 @@ impl<R: AudioResolver> Source<R> {
     ) -> Result<Answered, SourceError> {
         // An address can have expired or been refused by chance, and a fresh
         // one usually works.
-        for refusals in 0..ADDRESS_TRIES {
-            if refusals > 0 {
-                tokio::time::sleep(REFUSAL_PAUSE * refusals).await;
-            }
-            let whole = match self.whole().await {
+        let mut addresses = self.addresses.lock().await;
+        while addresses.refusals < ADDRESS_TRIES {
+            let whole = match self.whole(&mut addresses).await {
                 Ok(whole) => whole,
                 Err(error) => return self.without_whole(offset, quick_error, error).await,
             };
+            // A different encoding cannot be appended, even if the two files
+            // happen to have the same length and MIME type.
+            if self
+                .shape
+                .get()
+                .is_some_and(|shape| !shape.same_encoding(&whole))
+            {
+                tracing::info!(id = self.id, offset, itag = ?whole.itag, "restarting audio with another encoding");
+                return Err(self.restart(Some(whole), addresses.refusals));
+            }
             match ask(&self.http, &whole, offset, None).await {
                 Answer::Body { response, total } => {
-                    self.admit(total, &whole.content_type)?;
+                    self.admit(total, &whole)?;
                     self.resolver.served(&whole);
+                    addresses.refusals = 0;
                     return Ok(Answered {
                         response,
                         total,
@@ -452,12 +527,20 @@ impl<R: AudioResolver> Source<R> {
                         "cdn refused the whole-file address"
                     );
                     self.resolver.refused(&whole);
-                    *self.whole.lock().await = Lookup::NotAsked;
+                    addresses.refusals += 1;
+                    addresses.lookup = Lookup::NotAsked;
+                    if addresses
+                        .alternative
+                        .as_ref()
+                        .is_some_and(|other| other.url == whole.url)
+                    {
+                        addresses.alternative = None;
+                    }
                 }
                 Answer::Unreachable => return Err(cdn_unreachable(true)),
             }
         }
-        Err(cdn_unreachable(false))
+        Err(self.stopped.get_or_init(|| cdn_unreachable(false)).clone())
     }
 
     /// There is no whole-file address. The quick one is still worth a try:
@@ -479,7 +562,7 @@ impl<R: AudioResolver> Source<R> {
         let end = piece_end(offset, PIECE, known.or(quick.size));
         match ask(&self.http, quick, offset, Some(end)).await {
             Answer::Body { response, total } => {
-                self.admit(total, &quick.content_type)?;
+                self.admit(total, quick)?;
                 Ok(Answered {
                     response,
                     total,
@@ -498,27 +581,40 @@ impl<R: AudioResolver> Source<R> {
 
     /// Commits the download to a file on first use; afterwards, refuses an
     /// address that turns out to be a different one.
-    fn admit(&self, total: Option<u64>, content_type: &str) -> Result<(), SourceError> {
+    fn admit(&self, total: Option<u64>, audio: &ResolvedAudio) -> Result<(), SourceError> {
         let shape = self.shape.get_or_init(|| Shape {
             total,
-            content_type: content_type.to_owned(),
+            content_type: audio.content_type.clone(),
+            itag: audio.itag,
+            video: audio.video,
         });
-        if shape.fits(total, content_type) {
+        if shape.same_encoding(audio) && shape.fits(total, &audio.content_type) {
             return Ok(());
         }
         tracing::warn!(
             id = self.id,
             started = ?shape,
             offered_total = ?total,
-            offered_type = content_type,
+            offered_type = audio.content_type,
             "the two addresses for this track are different files"
         );
-        // The next attempt takes the whole file from one address.
-        self.slow.insert(self.key.clone(), ());
-        Err(SourceError {
-            message: SOURCE_CHANGED.into(),
-            temporary: false,
-        })
+        Err(self.restart(None, 0))
+    }
+
+    fn restart(&self, audio: Option<ResolvedAudio>, refusals: u32) -> SourceError {
+        self.slow.insert(
+            self.key.clone(),
+            Arc::new(Restart {
+                saved: StdMutex::new(audio),
+                refusals,
+            }),
+        );
+        self.stopped
+            .get_or_init(|| SourceError {
+                message: SOURCE_CHANGED.into(),
+                temporary: false,
+            })
+            .clone()
     }
 }
 
@@ -860,6 +956,7 @@ mod tests {
         quick: Result<ResolvedAudio, ResolveError>,
         /// One answer per whole-file lookup, in order; the last is repeated.
         whole: StdMutex<VecDeque<Result<ResolvedAudio, ResolveError>>>,
+        alternative: StdMutex<Option<ResolvedAudio>>,
         /// The itag each whole-file lookup asked for.
         asked: StdMutex<Vec<Option<u32>>>,
         /// The addresses the CDN refused, as reported back.
@@ -876,6 +973,7 @@ mod tests {
             Arc::new(Self {
                 quick,
                 whole: StdMutex::new(whole.into()),
+                alternative: StdMutex::new(None),
                 asked: StdMutex::new(Vec::new()),
                 refused: StdMutex::new(Vec::new()),
                 served: AtomicUsize::new(0),
@@ -886,10 +984,11 @@ mod tests {
     impl AudioResolver for Scripted {
         async fn quick(
             &self,
-            _id: &str,
+            id: &str,
             _quality: Quality,
             _container: Container,
         ) -> Result<ResolvedAudio, ResolveError> {
+            assert_ne!(id, "panic", "visitor data request failed");
             self.quick.clone()
         }
 
@@ -900,14 +999,18 @@ mod tests {
             _container: Container,
             itag: Option<u32>,
             _urgency: &Urgency,
-        ) -> Result<ResolvedAudio, ResolveError> {
+        ) -> Result<WholeFile, ResolveError> {
             self.asked.lock().unwrap().push(itag);
             let mut answers = self.whole.lock().unwrap();
-            if answers.len() > 1 {
+            let audio = if answers.len() > 1 {
                 answers.pop_front().unwrap()
             } else {
                 answers.front().cloned().unwrap()
-            }
+            }?;
+            Ok(WholeFile {
+                audio,
+                alternative: self.alternative.lock().unwrap().take(),
+            })
         }
 
         fn refused(&self, audio: &ResolvedAudio) {
@@ -919,7 +1022,7 @@ mod tests {
         }
     }
 
-    fn source(resolver: Arc<Scripted>, slow: Arc<TtlCache<String, ()>>) -> Arc<Source<Scripted>> {
+    fn source(resolver: Arc<Scripted>, slow: Restarts) -> Arc<Source<Scripted>> {
         Arc::new(Source {
             resolver,
             http: reqwest::Client::new(),
@@ -931,12 +1034,12 @@ mod tests {
             urgency: Urgency::new(Need::Now),
             shape: OnceLock::new(),
             quick: OnceLock::new(),
-            whole: Mutex::new(Lookup::NotAsked),
-            asked_again: AtomicBool::new(false),
+            addresses: Mutex::default(),
+            stopped: OnceLock::new(),
         })
     }
 
-    fn no_memory() -> Arc<TtlCache<String, ()>> {
+    fn no_memory() -> Restarts {
         Arc::new(TtlCache::new(SLOW_MEMORY, 8))
     }
 
@@ -1107,6 +1210,120 @@ mod tests {
         assert_eq!((bytes, error), (track(), None));
         assert_eq!(resolver.asked.lock().unwrap().len(), 3);
         assert_eq!(*resolver.refused.lock().unwrap(), [Some(0), Some(0)]);
+    }
+
+    #[tokio::test]
+    async fn a_panicking_quick_lookup_does_not_strand_the_download() {
+        let (at, _) = cdn().await;
+        let resolver = Scripted::new(Err(blocked()), vec![Ok(address(at, "whole", None, 140))]);
+        let service = service(resolver, "quick-panic");
+        let handle = service
+            .open("panic", Quality::Best, Container::Any, Need::Now)
+            .unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(3), drain(handle.read(0, None)))
+            .await
+            .unwrap();
+        assert_eq!(result, (track(), None));
+    }
+
+    #[tokio::test]
+    async fn the_last_lookup_can_be_the_first_to_offer_an_alternative() {
+        let (at, cdn) = cdn().await;
+        let resolver = Scripted::new(Err(blocked()), vec![Ok(address(at, "gone", None, 251))]);
+        let source = source(resolver.clone(), no_memory());
+        source.addresses.lock().await.refusals = 2;
+        *resolver.alternative.lock().unwrap() = Some(address(at, "other", None, 140));
+        let opened = source.open(0).await.unwrap();
+        assert_eq!(drain(opened.body).await, (other_track(), None));
+        assert_eq!(*cdn.seen.lock().unwrap(), ["other bytes=0-"]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_join_restarts_with_the_video_from_the_first_lookup() {
+        let (at, cdn) = cdn().await;
+        let resolver = Scripted::new(
+            Ok(address(at, "quick", Some(REACH), 140)),
+            vec![Ok(address(at, "gone", None, 140))],
+        );
+        let mut other = address(at, "other", None, 18);
+        other.video = true;
+        other.content_type = "audio/mp4".into();
+        *resolver.alternative.lock().unwrap() = Some(other);
+        let service = service(resolver.clone(), "alternate");
+        let open = || {
+            service
+                .open("abc", Quality::Best, Container::M4a, Need::Now)
+                .unwrap()
+        };
+        let (bytes, error) = drain(open().read(0, None)).await;
+        assert_eq!(bytes, track()[..1000]);
+        assert_eq!(error.as_deref(), Some(SOURCE_CHANGED));
+
+        // The second lookup offered only the refused file. The player's
+        // recovery still has the first lookup's video, with no new lookup.
+        let second = open();
+        assert_eq!(second.meta().await.unwrap().content_type, "audio/mp4");
+        assert_eq!(drain(second.read(0, None)).await, (other_track(), None));
+        assert_eq!(*resolver.asked.lock().unwrap(), [Some(140), Some(140)]);
+        assert_eq!(
+            *cdn.seen.lock().unwrap(),
+            [
+                "quick bytes=0-999",
+                "gone bytes=1000-",
+                "gone bytes=1000-",
+                "other bytes=0-"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_alternative_does_not_start_another_round() {
+        let (at, cdn) = cdn().await;
+        let resolver = Scripted::new(
+            Ok(address(at, "quick", Some(REACH), 251)),
+            vec![Ok(address(at, "gone", None, 251))],
+        );
+        let mut other = address(at, "gone", None, 18);
+        other.url.push_str("?alternative");
+        other.video = true;
+        *resolver.alternative.lock().unwrap() = Some(other);
+        let service = service(resolver.clone(), "alternate-gone");
+        let open = || service.open("abc", Quality::Best, Container::Any, Need::Now);
+        let (_, error) = drain(open().unwrap().read(0, None)).await;
+        assert_eq!(error.as_deref(), Some(SOURCE_CHANGED));
+        assert_eq!(
+            open().unwrap().meta().await.err().as_deref(),
+            Some(CDN_UNREACHABLE)
+        );
+        assert_eq!(open().err().as_deref(), Some(CDN_UNREACHABLE));
+        assert_eq!(cdn.seen.lock().unwrap().len(), 4);
+        assert_eq!(resolver.asked.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn the_cache_cannot_double_the_join_refusal_budget() {
+        let (at, _) = cdn().await;
+        let resolver = Scripted::new(
+            Ok(address(at, "quick", Some(REACH), 251)),
+            vec![Ok(address(at, "gone", None, 251))],
+        );
+        let service = service(resolver.clone(), "join-refused");
+        let open = || service.open("abc", Quality::Best, Container::Any, Need::Now);
+        let (bytes, error) = drain(open().unwrap().read(0, None)).await;
+        assert_eq!(bytes, track()[..1000]);
+        assert_eq!(error.as_deref(), Some(CDN_UNREACHABLE));
+        assert_eq!(open().err().as_deref(), Some(CDN_UNREACHABLE));
+        assert_eq!(resolver.asked.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn without_an_opening_the_alternative_can_play_immediately() {
+        let (at, _) = cdn().await;
+        let resolver = Scripted::new(Err(blocked()), vec![Ok(address(at, "gone", None, 251))]);
+        *resolver.alternative.lock().unwrap() = Some(address(at, "other", None, 140));
+        let opened = source(resolver.clone(), no_memory()).open(0).await.unwrap();
+        assert_eq!(drain(opened.body).await, (other_track(), None));
+        assert_eq!(*resolver.asked.lock().unwrap(), [None, None]);
     }
 
     #[tokio::test]
@@ -1373,6 +1590,8 @@ mod tests {
         let shape = Shape {
             total: Some(5000),
             content_type: "audio/webm".into(),
+            itag: Some(251),
+            video: false,
         };
         assert!(shape.fits(Some(5000), "audio/webm"));
         assert!(!shape.fits(Some(5001), "audio/webm"));

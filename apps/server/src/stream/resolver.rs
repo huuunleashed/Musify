@@ -72,6 +72,13 @@ impl ResolvedAudio {
     }
 }
 
+/// Keep the other file found on the way to a match. The CDN may refuse
+/// even a perfect match, and a new lookup can take most of the opening.
+pub struct WholeFile {
+    pub audio: ResolvedAudio,
+    pub alternative: Option<ResolvedAudio>,
+}
+
 /// Addresses from the InnerTube player (iOS client) come without a PO token,
 /// and for most tracks the CDN serves only the opening from them: a range is
 /// refused (403) if it ends more than about 65 seconds in. Seconds, not bytes:
@@ -128,7 +135,7 @@ pub trait AudioResolver: Send + Sync + 'static {
         container: Container,
         itag: Option<u32>,
         urgency: &Urgency,
-    ) -> impl Future<Output = Result<ResolvedAudio, ResolveError>> + Send;
+    ) -> impl Future<Output = Result<WholeFile, ResolveError>> + Send;
 
     /// The CDN refused an address this resolver gave. Once may be chance;
     /// again in a row, the way it was found has stopped working for now.
@@ -839,7 +846,7 @@ impl AudioResolver for Resolvers {
         container: Container,
         itag: Option<u32>,
         urgency: &Urgency,
-    ) -> Result<ResolvedAudio, ResolveError> {
+    ) -> Result<WholeFile, ResolveError> {
         let Some(ytdlp) = &self.ytdlp else {
             return Err(ResolveError::Temporary(NO_YTDLP.into()));
         };
@@ -883,7 +890,10 @@ impl AudioResolver for Resolvers {
                 Ok(mut audio) => {
                     audio.way = Some(at);
                     if audio.fits(itag) {
-                        return Ok(audio);
+                        return Ok(WholeFile {
+                            audio,
+                            alternative: fallback,
+                        });
                     }
                     // A video file means the way could not get the audio
                     // (2026-12-05: web_music without a PO token offered only
@@ -893,7 +903,12 @@ impl AudioResolver for Resolvers {
                     if audio.video {
                         self.set_aside(at, "offered only a video file");
                     }
-                    fallback.get_or_insert(audio);
+                    if fallback
+                        .as_ref()
+                        .is_none_or(|old| old.video && !audio.video)
+                    {
+                        fallback = Some(audio);
+                    }
                 }
                 // The video, or yt-dlp itself: another way would fare no better.
                 Err(error @ ResolveError::Unplayable(_)) => return Err(error),
@@ -904,7 +919,12 @@ impl AudioResolver for Resolvers {
                 }
             }
         }
-        fallback.ok_or(last)
+        fallback
+            .map(|audio| WholeFile {
+                audio,
+                alternative: None,
+            })
+            .ok_or(last)
     }
 
     fn refused(&self, audio: &ResolvedAudio) {

@@ -320,10 +320,17 @@ Failure: `503 { "error": "<reason>" }`, with the reason in Vietnamese, fit to sh
 | yt-dlp is not installed and the track needs it | `Máy chủ chưa cài yt-dlp nên không tải được trọn bài.` |
 
 A download can also fail after the response has started (the body then ends
-early). The client asks `/resolve/:id` why; see below. One such case is
-deliberate: `Nguồn âm thanh đổi giữa chừng. Hãy phát lại bài này.` — the two
-addresses the server joins turned out to be different files, so it stopped
-rather than splice them; the next request fetches the track from one address.
+early). The client asks `/resolve/:id` why. When the only remaining file has a
+different encoding, type or size, the server stops the current response with
+`Nguồn âm thanh đổi giữa chừng. Hãy phát lại bài này.` and starts the next
+download from byte zero. The player can reopen the track and seek by time.
+
+After two consecutive CDN refusals the server uses an alternate file found
+during lookup, including an MP4 with video if necessary. If the opening has
+already been sent, this uses the same restart as an encoding change. With no
+opening sent the switch is internal. Three consecutive refusals are final,
+including a refusal of the alternate file. Reopening the cache source does
+not reset that count.
 
 **`GET /resolve/:id`** starts fetching the track if need be, and answers when the
 source has been found:

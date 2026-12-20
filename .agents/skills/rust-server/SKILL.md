@@ -127,8 +127,8 @@ WebSocket, then removing Express and the proxy.
   handler ("implementation of FnOnce is not general enough"). Collect into a `Vec`.
 - JS `\b` is ASCII-only; in the `regex` crate write `(?-u:\b)` to match it.
 - `reqwest` 0.13: TLS feature is `rustls`, and `.query()` needs the `query` feature.
-- On Windows the running server locks its binary: stop it before `cargo build`
-  (`taskkill /IM musify-server.exe /F`), then start it again.
+- On Windows a running server locks its binary. Build with a separate
+  `CARGO_TARGET_DIR` if needed. Stop only a process you started, by PID.
 - Native routes get rate limiting, compression, CORS and the `x-musify-served-by`
   header from the layers on the `native` router in `main.rs`. Add new routes there.
 
@@ -176,8 +176,8 @@ Measured on 2026-11-28; YouTube changes this side often, so measure again
 - **Three ways to ask yt-dlp, with failover** (`ways` and `order` in
   `resolver.rs`): `YTDLP_PLAYER_CLIENTS` without cookies, `web_music` without
   cookies (with a token provider), then `YTDLP_COOKIE_CLIENTS` with the cookies.
-  A way YouTube refuses, or whose address the CDN refuses (the stream calls
-  `AudioResolver::refused`), is set aside for 15 minutes. Why: on 2026-12-02 and
+  YouTube refusing a way once or the CDN refusing its addresses twice in a row
+  sets it aside for 15 minutes. Why: on 2026-12-02 and
   -03 every song stopped after its quick opening, the CDN refusing the cookie
   way's addresses at the join four times in a row, while by hand an hour later
   every way worked. One way retried is the same failure four times.
@@ -189,6 +189,17 @@ Measured on 2026-11-28; YouTube changes this side often, so measure again
   and offered only format 18, a 360p video; the server took it, the join with the
   Opus opening was refused as a different file, and songs stopped after a few
   seconds. The cookie way, signed out, still had every audio format.
+- **A matching format can still be refused.** `WholeFile` keeps a second file
+  seen before a match. After two CDN refusals the download uses it for the last
+  attempt. A different encoding must start at byte zero. The next download
+  consumes the saved address once, even if a different client asks first.
+  Keep the refusal count across this switch and the cache's reopens. The cache
+  can drop a join future after 25 s, so await running lookups by reference.
+  Test with the local fake CDN in `stream/mod.rs`. Never log the signed URLs.
+- **Cold starts without a network:** rustypipe 0.11.4 unwraps a failed
+  visitor-data request. The quick lookup catches that panic so the whole-file
+  lookup can still run. The panic hook still writes to stderr. Check the next
+  log lines for `quick resolver panicked` and the whole-file result.
 - In the container there is no Python; read yt-dlp's format table with `-F`.
 - **With signed-in cookies, ask as `web_music,web_creator` with PO tokens**
   (`deploy/start.sh`; the image runs bgutil on 127.0.0.1:4416). A signed-in
@@ -201,7 +212,8 @@ Measured on 2026-11-28; YouTube changes this side often, so measure again
   stopped when the quick opening ran out; `web`, `web_safari`, `mweb`, `tv` gave no
   address at all; `visionos` with the same cookies was served to the end. The
   server logs this only as "audio download failed" with the generic CDN message
-  (the refusal is a debug line), so check a client by asking yt-dlp for the URL
+  in older builds. Current builds log `cdn refused the whole-file address` at
+  warn with the way and offset. Check a client by asking yt-dlp for the URL
   and fetching a range near the end of the file, inside the container
   (`railway ssh --service musify -i ~/.ssh/railway_musify`).
 - **"YouTube đang từ chối máy chủ này" is YouTube's bot check** ("Sign in to
