@@ -7,6 +7,7 @@
 
 pub mod aac;
 mod ahead;
+mod device;
 pub mod engine;
 pub mod filter;
 pub mod local;

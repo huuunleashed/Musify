@@ -122,7 +122,11 @@ impl Server {
 /// and how far the music got.
 fn listen(url: String, at: f64, seconds: u64) -> (Duration, f64) {
     let engine = Engine::open(
-        Input::Remote { url, token: None },
+        Input::Remote {
+            url,
+            token: None,
+            local_id: None,
+        },
         at,
         Mix::default(),
         true,
@@ -172,4 +176,42 @@ fn a_join_to_another_file_is_not_heard() {
     let (silent, reached) = listen(url, 0.0, 55);
     println!("another file: silent for {silent:?}, reached {reached:.1} s of 55");
     assert!(silent < Duration::from_millis(100), "silent for {silent:?}");
+}
+
+#[test]
+#[ignore = "needs yt-dlp, network and a Windows sound device"]
+fn device_playback_and_server_fallback() {
+    let fallback = Server::start(file("MUSIFY_CHECK_DASH"), None, Duration::ZERO);
+    for (id, url) in [
+        ("invalid", fallback),
+        ("y2ey0IfnkSE", "http://localhost:1/unreachable".into()),
+    ] {
+        let engine = Engine::open(
+            Input::Remote {
+                url,
+                token: None,
+                local_id: Some(id.into()),
+            },
+            0.0,
+            Mix {
+                muted: true,
+                ..Mix::default()
+            },
+            true,
+            None,
+        );
+        let began = Instant::now();
+        for target in [0.5, 3.5] {
+            if target > 1.0 {
+                engine.seek(3.0);
+            }
+            while engine.time() < target {
+                engine.poll();
+                assert_eq!(engine.failure(), None, "{id}");
+                assert!(began.elapsed() < Duration::from_secs(24), "{id} timed out");
+                sleep(Duration::from_millis(20));
+            }
+        }
+        println!("{id} played and sought in {:?}", began.elapsed());
+    }
 }

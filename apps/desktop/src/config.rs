@@ -5,7 +5,7 @@
 //! overrides both, for testing a release build locally or a debug build against a staging copy.
 
 const LOCAL: &str = "http://localhost:4000";
-const LIVE: &str = "https://musify-production-2d2d094d.up.railway.app";
+pub const LIVE: &str = "https://musify-production-2d2d094d.up.railway.app";
 
 pub fn server_origin() -> String {
     pick(

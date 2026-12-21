@@ -5,6 +5,22 @@ GPU-drawn, no browser engine inside). It talks to the same Rust server as the we
 meant to look and behave like the web app (`apps/web`), adjusted only where a desktop window
 asks for it, plus a few things only a desktop app can do.
 
+## Playback on Windows
+
+Saved files play first. With the production server selected, Musify next looks
+for `yt-dlp.exe` beside the app or on PATH (optional, installed separately with
+`winget install yt-dlp.yt-dlp`). Restart Musify after installing it. The helper
+gets seven seconds to find an AAC stream without browser cookies or user config.
+The native player reads it directly over HTTPS. Only Musify receives the app's
+session token. A missing helper, failed lookup or interrupted stream falls back
+to the usual server. Downloads, queue prefetch and loudness still use the server.
+Local development servers skip the helper.
+
+To test with a Windows audio device, set `MUSIFY_CHECK_DASH` to an AAC M4A longer
+than five seconds and run `cargo test device_playback_and_server_fallback -- --ignored --nocapture`
+here. This muted test uses a local HTTP fixture for fallback and a live YouTube
+track with an unreachable fallback for direct playback.
+
 ## Run it
 
 ```powershell

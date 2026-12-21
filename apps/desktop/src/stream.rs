@@ -25,6 +25,7 @@ use ureq::config::IpFamily;
 
 struct Ureq {
     agent: Agent,
+    direct: bool,
 }
 
 impl RangeFetcher for Ureq {
@@ -39,7 +40,11 @@ impl RangeFetcher for Ureq {
         }
         let mut resp = b
             .config()
-            .timeout_global(Some(req.timeout))
+            .timeout_global(Some(if self.direct {
+                req.timeout.min(Duration::from_secs(5))
+            } else {
+                req.timeout
+            }))
             .build()
             .call()
             .map_err(fetch_error)?;
@@ -140,6 +145,14 @@ fn fetch_error(e: ureq::Error) -> FetchError {
 /// Opens a track's audio. Blocks (it asks the server for the file's size first): call it on
 /// a worker.
 pub fn open(url: &str, token: Option<&str>) -> Result<HttpRangeStream, String> {
+    open_with(url, token, false)
+}
+
+pub fn direct(url: &str) -> Result<HttpRangeStream, String> {
+    open_with(url, None, true)
+}
+
+fn open_with(url: &str, token: Option<&str>, direct: bool) -> Result<HttpRangeStream, String> {
     let mut config = Agent::config_builder();
     if url.starts_with("http://localhost:") {
         // The local server listens on IPv4 only, and Windows takes two seconds to give up on
@@ -166,7 +179,7 @@ pub fn open(url: &str, token: Option<&str>) -> Result<HttpRangeStream, String> {
         // Only a debug build points at http (the local server, see `config`).
         policy.allow_http = true;
     }
-    let mut builder = HttpRangeStream::builder(url, Arc::new(Ureq { agent }))
+    let mut builder = HttpRangeStream::builder(url, Arc::new(Ureq { agent, direct }))
         .url_policy(policy)
         .cache_config(ChunkCacheConfig {
             chunk_size: CHUNK,
@@ -181,6 +194,13 @@ pub fn open(url: &str, token: Option<&str>) -> Result<HttpRangeStream, String> {
         })
         .mime("audio/mp4")
         .ext("m4a");
+    if direct {
+        builder = builder.reconnect_policy(rune_media::ReconnectPolicy {
+            max_attempts_per_read: 1,
+            max_retry_window: Duration::from_secs(5),
+            ..Default::default()
+        });
+    }
     if let Some(t) = token {
         builder = builder.header("Authorization", format!("Bearer {t}"));
     }

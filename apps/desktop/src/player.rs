@@ -235,6 +235,7 @@ impl Playback {
             Some(path) => Input::File(path),
             None => Input::Remote {
                 url: api.stream_url(&id),
+                local_id: (api.origin() == crate::config::LIVE).then(|| id.clone()),
                 token: api.token().map(str::to_owned),
             },
         };

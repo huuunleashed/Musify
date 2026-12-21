@@ -1624,3 +1624,12 @@ Newest last. One entry per milestone or owner request.
   private audio worker on an always-on owner machine for cache misses and
   fetch the bytes there too. Measure complete plays during outages before
   relying on it. No worker provisioned or production settings changed.
+- 2026-12-21 — **Windows on-device playback**. The owner chose local resolution
+  for Windows only. After saved files, production playback tries a separately
+  installed yt-dlp for AAC, then Railway. The CDN gets no Musify token. Failed
+  reads reopen from the server at the current position. See apps/desktop/README.md.
+  Web playback and Railway cookies are unchanged. Desktop Clippy and 705 tests
+  passed (5 ignored). Ran the muted device test separately. A first live attempt
+  timed out, then two runs played and sought with the server unreachable.
+  An invalid ID exercised fallback against a local HTTP fixture. A live Railway
+  handoff during a track and playback through a full song remain unverified.

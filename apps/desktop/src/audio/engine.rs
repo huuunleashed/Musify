@@ -156,7 +156,11 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Clone, Debug)]
 pub enum Input {
     /// The server, over HTTP `Range` with the session as a Bearer header.
-    Remote { url: String, token: Option<String> },
+    Remote {
+        url: String,
+        token: Option<String>,
+        local_id: Option<String>,
+    },
     /// A copy kept on this computer (`downloads`): no connection needed.
     File(PathBuf),
 }
@@ -415,7 +419,7 @@ impl Source for Bytes {
 /// that it never will, or that it has tried and cannot get the audio.
 fn open_bytes(shared: &Shared, input: &Input) -> Result<Bytes, String> {
     let (url, token) = match input {
-        Input::Remote { url, token } => (url, token),
+        Input::Remote { url, token, .. } => (url, token),
         Input::File(path) => {
             return LocalFile::open(path)
                 .map(Bytes::File)
@@ -423,6 +427,9 @@ fn open_bytes(shared: &Shared, input: &Input) -> Result<Bytes, String> {
         }
     };
     let mut waits = OPEN_WAITS.iter();
+    if shared.stop.load(Ordering::Acquire) {
+        return Err(String::new());
+    }
     loop {
         let why = match stream::open(url, token.as_deref()) {
             Ok(stream) => {
@@ -451,15 +458,50 @@ fn open_bytes(shared: &Shared, input: &Input) -> Result<Bytes, String> {
 /// On a worker: the stream, the header, the decoder, the output; then the decoder thread.
 fn start(shared: &Arc<Shared>, input: &Input) -> Result<(), String> {
     let began = std::time::Instant::now();
-    let bytes = open_bytes(shared, input)?;
-    let opened = began.elapsed();
+    let direct = if let Input::Remote {
+        local_id: Some(id), ..
+    } = input
+    {
+        super::device::resolve(id, &shared.stop).and_then(|url| {
+            let stream = stream::direct(&url).ok()?;
+            {
+                let mut current = lock(&shared.stream);
+                if shared.stop.load(Ordering::Acquire) {
+                    stream.cancel();
+                    return None;
+                }
+                *current = Some(stream.clone());
+            }
+            let ahead = Ahead::new(Arc::new(stream), shared.moved.clone()).ok()?;
+            let demuxer = Demuxer::open(Bytes::Http(ahead)).ok()?;
+            let decoder = Aac::new(&demuxer.track().config).ok()?;
+            Some((demuxer, decoder))
+        })
+    } else {
+        None
+    };
+    // Reopens always use the original server input, never an expired CDN address.
+    let on_device = direct.is_some();
+    let (demuxer, decoder) = match direct {
+        Some(pair) => {
+            diary::note("audio source: device");
+            pair
+        }
+        None => {
+            if let Some(old) = lock(&shared.stream).take() {
+                old.cancel();
+            }
+            let bytes = open_bytes(shared, input)?;
+            let demuxer = Demuxer::open(bytes).map_err(|e| e.to_string())?;
+            let decoder = Aac::new(&demuxer.track().config)?;
+            (demuxer, decoder)
+        }
+    };
     if shared.stop.load(Ordering::Acquire) {
         return Ok(());
     }
-    let demuxer = Demuxer::open(bytes).map_err(|e| e.to_string())?;
     let header = began.elapsed();
     let track = demuxer.track().clone();
-    let decoder = Aac::new(&track.config)?;
     let rate = track.sample_rate;
     let capacity = (AHEAD_SECONDS * f64::from(rate)) as usize + ring::keep_frames(rate) + 4096;
 
@@ -490,8 +532,7 @@ fn start(shared: &Arc<Shared>, input: &Input) -> Result<(), String> {
     let output = AudioOutput::open(spec).map_err(|e| e.to_string())?;
     if cfg!(debug_assertions) {
         eprintln!(
-            "musify: audio opening: stream {} ms, header {} ms, device {} ms",
-            opened.as_millis(),
+            "musify: audio opening: header {} ms, device {} ms",
             header.as_millis(),
             began.elapsed().as_millis()
         );
@@ -531,6 +572,7 @@ fn start(shared: &Arc<Shared>, input: &Input) -> Result<(), String> {
                 epoch: 0,
                 bad: 0,
                 reopened: 0,
+                on_device,
             };
             if let Err(why) = d.run() {
                 fail(&decoding, Failure::Play(why));
@@ -550,6 +592,7 @@ struct Decoding<'a> {
     epoch: u64,
     bad: u32,
     reopened: u32,
+    on_device: bool,
 }
 
 impl Decoding<'_> {
@@ -629,6 +672,15 @@ impl Decoding<'_> {
                 Err(why) => {
                     self.bad += 1;
                     if self.bad >= BAD_FRAMES {
+                        if self.on_device {
+                            let end = lock(&feed.ring).end();
+                            self.reopen(
+                                end as f64 / f64::from(self.rate),
+                                "device AAC decode failed",
+                            )?;
+                            self.bad = 0;
+                            continue;
+                        }
                         return Err(format!("{} frames would not decode: {why}", self.bad));
                     }
                     continue;
@@ -660,11 +712,19 @@ impl Decoding<'_> {
         if self.reopened >= REOPENS || matches!(self.input, Input::File(_)) {
             return Err(why.to_owned());
         }
+        let why = if self.on_device {
+            "device stream interrupted"
+        } else {
+            why
+        };
         diary::note(&format!(
             "the stream broke off, opening it again at {at:.1} s: {why}"
         ));
         match self.open_again(at) {
-            Ok(()) => self.reopened += 1,
+            Ok(()) => {
+                self.reopened += 1;
+                self.on_device = false;
+            }
             // The seek that cut it short goes first, and finds the stream broken still.
             Err(_) if self.moved() => {}
             Err(why) => return Err(why),
@@ -823,7 +883,7 @@ mod tests {
             .enumerate()
             .max_by_key(|(_, b)| **b)
             .expect("a spectrum");
-        // 1 kHz is bin 42.7 of 23.4 Hz; the level is what a 0.01 tone gives (about −54 dB).
+        // 1 kHz is bin 42.7 of 23.4 Hz; the level is what a 0.01 tone gives (about âˆ’54 dB).
         assert!((42..=43).contains(&bin), "peak in bin {bin}");
         assert!((120..=175).contains(level), "level {level}");
         // The pause: the callback stops, and the window holds what was last heard.
