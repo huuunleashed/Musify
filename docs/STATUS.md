@@ -1611,3 +1611,16 @@ Newest last. One entry per milestone or owner request.
   fallback) and `dQw4w9WgXcQ` (audio). Signed-in Musify playback remains
   unverified. Renew the throwaway session per DEPLOY.md. No deployment or
   configuration changes.
+- 2026-12-21 — **Aurora playback investigation**. The original remote was
+  unavailable. Local `upstream/main` at `a5b9073` documents recurring cookie
+  exports on cloud hosts (README, lines 213–244). Its yt-dlp worker races
+  clients. Its stream route selects an external API only when yt-dlp is absent.
+  On Railway for `y2ey0IfnkSE`, unsigned direct HTTP probes returned 64 KiB
+  of WebM audio via both current clients. Aurora's web_embedded got 403, tv
+  and web_safari gave no direct URL and android_vr gave MP4 video. These
+  samples exclude HLS and do not establish reliability during a block.
+  Local unsigned visionos fetched Opus samples for that song and
+  `dQw4w9WgXcQ`. For a trial, keep Railway auth and cache, use an optional
+  private audio worker on an always-on owner machine for cache misses and
+  fetch the bytes there too. Measure complete plays during outages before
+  relying on it. No worker provisioned or production settings changed.
