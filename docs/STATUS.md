@@ -1603,3 +1603,11 @@ Newest last. One entry per milestone or owner request.
   (Next up 8 and 9). The equalizer dialog should also offer volume normalization,
   and the background effects need a more consistent icon and clearer visual
   differences. Both are deferred. No app changes.
+- 2026-12-21 — **Production playback remains intermittent**. On Dec 20 both
+  unsigned methods hit YouTube's sign-in check for `y2ey0IfnkSE`. Railway's
+  Dec 21 startup found a signed-out cookie file. A temporary copy of the
+  original export also triggered yt-dlp's invalid-cookie warning. At 13:25 UTC
+  unsigned requests from Railway returned 64 KiB each for that track (MP4
+  fallback) and `dQw4w9WgXcQ` (audio). Signed-in Musify playback remains
+  unverified. Renew the throwaway session per DEPLOY.md. No deployment or
+  configuration changes.
