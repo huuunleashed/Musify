@@ -1642,3 +1642,11 @@ Newest last. One entry per milestone or owner request.
   705 tests (5 ignored) and npm run check passed. The dist installer is
   41.9 MiB, SHA-256 E386AA7D54CFE852A6824CAE423476BA5DCBC9FD91D82CED317708C1E3881453.
   No in-place upgrade, publication or web changes.
+- 2026-12-21 — **Windows 0.3.1 published and installed**. Pushed main to
+  `c7db615` and published [windows-v0.3.1](https://github.com/huuunleashed/Musify/releases/tag/windows-v0.3.1)
+  as latest. The anonymous download (43,986,315 bytes), GitHub digest and
+  updater checksum in the notes matched the dist installer. The owner's
+  installed 0.3.0 downloaded and verified it on startup, then installed on
+  normal exit. Both installed executables matched dist. Windows reports 0.3.1
+  and the relaunched app logged `update check: current`. Older versions before
+  0.3.0 require manual installation. No web or server release.
