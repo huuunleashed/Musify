@@ -7,18 +7,20 @@ asks for it, plus a few things only a desktop app can do.
 
 ## Playback on Windows
 
-Saved files play first. With the production server selected, Musify next looks
-for `yt-dlp.exe` beside the app or on PATH (optional, installed separately with
-`winget install yt-dlp.yt-dlp`). Restart Musify after installing it. The helper
-gets seven seconds to find an AAC stream without browser cookies or user config.
+Saved files play first. With the production server selected, Musify next runs
+the bundled `yt-dlp.exe` beside the app. Setup includes the standalone x64
+helper with Python inside. The AAC lookup uses no external JavaScript runtime,
+plugins, browser cookies or user config. It has seven seconds to resolve a stream.
 The native player reads it directly over HTTPS. Only Musify receives the app's
 session token. A missing helper, failed lookup or interrupted stream falls back
 to the usual server. Downloads, queue prefetch and loudness still use the server.
 Local development servers skip the helper.
 
-To test with a Windows audio device, set `MUSIFY_CHECK_DASH` to an AAC M4A longer
-than five seconds and run `cargo test device_playback_and_server_fallback -- --ignored --nocapture`
-here. This muted test uses a local HTTP fixture for fallback and a live YouTube
+To test with a Windows audio device, build the test executable with
+`cargo test --no-run`, copy it beside the packaged helper in a scratch directory,
+set `MUSIFY_CHECK_DASH` to an AAC M4A longer than five seconds and run the test
+executable with `device_playback_and_server_fallback --ignored --nocapture`.
+This muted test uses a local HTTP fixture for fallback and a live YouTube
 track with an unreachable fallback for direct playback.
 
 ## Run it
@@ -341,14 +343,18 @@ immediate restart while the app is idle. Only that action passes
 ```powershell
 winget install --id JRSoftware.InnoSetup -e   # once
 apps/desktop/scripts/package.ps1               # dist exe + installer
-apps/desktop/scripts/package.ps1 -Version 0.2.0 -Profile release -SkipBuild
+apps/desktop/scripts/package.ps1 -Profile release -SkipBuild
 ```
 
 `installer/musify.iss` (Inno Setup 6) installs per user — no admin: `{localappdata}\Programs\Musify`,
 a Start menu shortcut, an optional desktop shortcut (task, checked by default), an Apps &
 features entry with uninstall, and it launches Musify after install (not on a silent install).
-It closes a running Musify before replacing the exe, and the setup itself needs no network:
-it only carries the exe (a release build already points at the live server; see `src/config.rs`).
+It closes a running Musify before replacing the executables. Setup works offline.
+Packaging downloads the pinned helper, its source archive and GPL text once into
+`target/playback` and checks SHA-256 on every build. Update the version and asset
+digests together in `scripts/package.ps1`. The helper ships with each app update.
+For a portable build keep both executables together. Plain Cargo builds without
+the helper fall back to the server.
 Output: `installer/output/Musify-Setup-<version>.exe` (git-ignored).
 
 Publishing it, once the owner asks: a GitHub release on `huuunleashed/Musify` tagged

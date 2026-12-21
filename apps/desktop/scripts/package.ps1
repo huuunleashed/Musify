@@ -4,7 +4,7 @@
 .DESCRIPTION
   The dist profile (fat LTO, one codegen unit) is what ships. Output:
   target\dist\musify.exe and installer\output\Musify-Setup-<version>.exe.
-  The installer itself needs no network: it only carries the exe.
+  Packaging caches verified playback files in target/playback. Setup runs offline.
   Install Inno Setup once with: winget install --id JRSoftware.InnoSetup -e
 .EXAMPLE
   .\scripts\package.ps1
@@ -12,7 +12,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "0.3.0",
+    [string]$Version = "0.3.1",
     [ValidateSet("dist", "release")][string]$Profile = "dist",
     [switch]$SkipInstaller,
     [switch]$SkipBuild
@@ -35,6 +35,35 @@ $exe = Join-Path $desktop "target/$Profile/musify.exe"
 if (-not (Test-Path $exe)) { throw "built exe not found: $exe" }
 Write-Host ("exe: {0} ({1:N1} MiB)" -f $exe, ((Get-Item $exe).Length / 1MB))
 
+# Keep this version and the two release asset digests together. The standalone
+# x64 executable includes Python. Device playback needs no separate transcoder.
+$helperVersion = "2026.11.23"
+$release = "https://github.com/yt-dlp/yt-dlp/releases/download/$helperVersion"
+$cache = Join-Path $desktop "target/playback/$helperVersion"
+New-Item -ItemType Directory -Force -Path $cache | Out-Null
+
+function Get-VerifiedPlaybackFile([string]$Url, [string]$Digest) {
+    $path = Join-Path $cache ($Url.Split('/')[-1])
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        $temp = "$path.$PID.part"
+        try {
+            Invoke-WebRequest -Uri $Url -OutFile $temp -UseBasicParsing -TimeoutSec 120
+            if ((Get-FileHash -LiteralPath $temp).Hash -ne $Digest) { throw "Unexpected SHA256 for $Url" }
+            Move-Item -LiteralPath $temp -Destination $path
+        } finally {
+            if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp }
+        }
+    }
+    if ((Get-FileHash -LiteralPath $path).Hash -ne $Digest) {
+        throw "Checksum mismatch. Remove the damaged cache file and retry: $path"
+    }
+}
+
+Get-VerifiedPlaybackFile "$release/yt-dlp.exe" "622ED48023CAC1DAA52A3BF3A6AC38F03514DE214B5F0FA069389FD0F6D17E5C"
+Get-VerifiedPlaybackFile "$release/yt-dlp.tar.gz" "8F757547E94C723415FD82BB5DA857D8E1B24BE2E34218890DFAAC134907723E"
+Get-VerifiedPlaybackFile "https://raw.githubusercontent.com/spdx/license-list-data/v3.25.0/text/GPL-3.0-or-later.txt" "FB981668C18A279E285FC4D83FBA1E836CC84DD4DAA73C9697D3CFD2D8ACA6E0"
+Copy-Item -LiteralPath (Join-Path $cache "yt-dlp.exe") -Destination (Split-Path -Parent $exe) -Force
+
 if ($SkipInstaller) { return }
 
 $iss = Join-Path $desktop "installer/musify.iss"
@@ -49,7 +78,7 @@ if (-not $iscc) {
 }
 if (-not $iscc) { throw "ISCC.exe not found; install Inno Setup (winget install --id JRSoftware.InnoSetup -e)" }
 
-& $iscc "/DAppVersion=$Version" "/DExePath=$exe" $iss
+& $iscc "/DAppVersion=$Version" "/DExePath=$exe" "/DPlaybackDir=$cache" $iss
 if (-not $?) { throw "Inno Setup compile failed" }
 
 $setup = Join-Path $desktop "installer/output/Musify-Setup-$Version.exe"

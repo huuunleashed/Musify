@@ -1,4 +1,4 @@
-//! Optional Windows-side lookup. Only an audio URL crosses the process boundary.
+//! Bundled Windows-side lookup. Only an audio URL crosses the process boundary.
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -6,14 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 fn executable() -> Option<PathBuf> {
-    let beside = std::env::current_exe().ok()?.with_file_name("yt-dlp.exe");
-    std::iter::once(beside)
-        .chain(
-            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-                .filter(|dir| dir.is_absolute())
-                .map(|dir| dir.join("yt-dlp.exe")),
-        )
-        .find(|path| path.is_file())
+    let helper = std::env::current_exe().ok()?.with_file_name("yt-dlp.exe");
+    helper.is_file().then_some(helper)
 }
 
 fn media_url(value: &str) -> Option<String> {
@@ -44,6 +38,8 @@ pub fn resolve(id: &str, stop: &AtomicBool) -> Option<String> {
     let mut child = cmd
         .args([
             "--ignore-config",
+            "--no-plugin-dirs",
+            "--no-js-runtimes",
             "--no-playlist",
             "--no-cache-dir",
             "--extractor-retries",

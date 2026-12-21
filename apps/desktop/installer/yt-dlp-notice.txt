@@ -1,0 +1,10 @@
+Musify invokes the unmodified standalone Windows x64 executable from yt-dlp
+as a separate program. It includes Python and third-party libraries.
+The combined executable is distributed under GPL version 3 or later.
+See GPL-3.0-or-later.txt and the accompanying yt-dlp.tar.gz source archive.
+
+Project, contributors, dependencies and build instructions
+https://github.com/yt-dlp/yt-dlp
+
+Release binaries and source archives
+https://github.com/yt-dlp/yt-dlp/releases

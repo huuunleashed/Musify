@@ -1633,3 +1633,12 @@ Newest last. One entry per milestone or owner request.
   timed out, then two runs played and sought with the server unreachable.
   An invalid ID exercised fallback against a local HTTP fixture. A live Railway
   handoff during a track and playback through a full song remain unverified.
+- 2026-12-21 — **Windows 0.3.1 packaged locally**. Setup now installs the
+  standalone yt-dlp 2026.11.23 beside Musify with its source and notices.
+  Packaging verifies pinned SHA-256 digests. Windows uses only the adjacent
+  helper with plugins and JS runtimes disabled. An isolated Inno test build
+  with the test executable and only Windows system directories on PATH passed
+  muted live playback, seeking and local HTTP fallback. Desktop fmt, Clippy,
+  705 tests (5 ignored) and npm run check passed. The dist installer is
+  41.9 MiB, SHA-256 E386AA7D54CFE852A6824CAE423476BA5DCBC9FD91D82CED317708C1E3881453.
+  No in-place upgrade, publication or web changes.

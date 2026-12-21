@@ -3,10 +3,13 @@
 ; Start menu shortcut, optional desktop shortcut, an Apps & features entry with uninstall.
 
 #ifndef AppVersion
-  #define AppVersion "0.3.0"
+  #define AppVersion "0.3.1"
 #endif
 #ifndef ExePath
   #define ExePath "..\target\dist\musify.exe"
+#endif
+#ifndef PlaybackDir
+  #error Run scripts\package.ps1 to verify the playback files before packaging
 #endif
 
 #define MyAppName "Musify"
@@ -48,6 +51,10 @@ Name: "desktopicon"; Description: "Tạo phím tắt trên màn hình nền"; Gr
 
 [Files]
 Source: "{#ExePath}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PlaybackDir}\yt-dlp.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#PlaybackDir}\yt-dlp.tar.gz"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "{#PlaybackDir}\GPL-3.0-or-later.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "yt-dlp-notice.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 ; The fonts built into the exe are under the SIL Open Font License, which travels with them.
 Source: "..\assets\fonts\OFL-*.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
