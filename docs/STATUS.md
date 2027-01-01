@@ -1658,3 +1658,10 @@ Newest last. One entry per milestone or owner request.
   no subsequent stream request observed. Playback after restore and the
   cause of the device fallback remain unverified. Health and npm run check
   passed. No service or credential changes.
+- 2027-01-01 — **Windows fallback investigation**. The installed 0.3.1
+  helper selected HTTPS AAC 140 without cookies in 3.7 s for the Dec 31
+  failing ID (metadata simulation only). A device open succeeded between
+  two 503s. audio/device.rs discards stderr and limits lookup to 7 s.
+  audio/engine.rs discards direct open errors before trying Railway.
+  The original local failure cannot be recovered from playback.log.
+  No audio fetched, code changed or new build tested.
