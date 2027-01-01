@@ -215,3 +215,41 @@ fn device_playback_and_server_fallback() {
         println!("{id} played and sought in {:?}", began.elapsed());
     }
 }
+
+#[test]
+#[ignore = "needs a Windows audio device and a long generated AAC fixture"]
+fn device_recovers_without_server() {
+    let audio = file("MUSIFY_CHECK_DASH");
+    assert!(audio.len() > 4 << 20);
+    let engine = Engine::open(
+        Input::Remote {
+            url: "http://localhost:1/unreachable".into(),
+            token: None,
+            local_id: Some(Server::start(audio, None, Duration::ZERO)),
+        },
+        0.0,
+        Mix {
+            muted: true,
+            ..Mix::default()
+        },
+        true,
+        None,
+    );
+    let began = Instant::now();
+    for target in [0.5, 250.5] {
+        if target > 1.0 {
+            // Seek beyond the two MiB read-ahead so the cancelled stream must reopen.
+            engine.interrupt_stream();
+            engine.seek(250.0);
+        }
+        while engine.time() < target {
+            engine.poll();
+            assert_eq!(engine.failure(), None);
+            assert!(
+                began.elapsed() < Duration::from_secs(25),
+                "recovery timed out"
+            );
+            sleep(Duration::from_millis(20));
+        }
+    }
+}

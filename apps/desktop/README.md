@@ -10,11 +10,28 @@ asks for it, plus a few things only a desktop app can do.
 Saved files play first. With the production server selected, Musify next runs
 the bundled `yt-dlp.exe` beside the app. Setup includes the standalone x64
 helper with Python inside. The AAC lookup uses no external JavaScript runtime,
-plugins, browser cookies or user config. It has seven seconds to resolve a stream.
-The native player reads it directly over HTTPS. Only Musify receives the app's
-session token. A missing helper, failed lookup or interrupted stream falls back
-to the usual server. Downloads, queue prefetch and loudness still use the server.
+plugins, browser cookies or user config. It tries visionOS first, then android_vr
+and visionOS together if lookup or opening fails. Each lookup has ten seconds.
+The player prefers format 140 and accepts other direct HTTPS AAC-LC audio in M4A.
+When audio alone is unavailable or fails to open, it can read the AAC track
+inside a 360p MP4 (format 18). This costs more bandwidth.
+Only Musify receives the app's session token. On an interruption the player
+requests a fresh address and seeks back to the buffered position. It reserves
+the last of three recoveries for the server. Missing helpers and exhausted
+local attempts also fall back to the server. The playback log records failed
+stages and elapsed times without signed addresses or helper output.
+Downloads, queue prefetch and loudness still use the server.
 Local development servers skip the helper.
+
+To test recovery without network access, generate a long AAC fixture and
+run the muted Windows test from this directory in PowerShell. It fails the
+first lookup, cancels the active stream and seeks beyond the read-ahead.
+
+```powershell
+$env:MUSIFY_CHECK_DASH = "$env:TEMP/musify-recovery.m4a"
+ffmpeg -f lavfi -i "anoisesrc=color=pink:duration=300:sample_rate=44100:amplitude=0.01" -ac 2 -c:a aac -b:a 160k -movflags +faststart $env:MUSIFY_CHECK_DASH
+cargo test device_recovers_without_server -- --ignored --nocapture
+```
 
 To test with a Windows audio device, build the test executable with
 `cargo test --no-run`, copy it beside the packaged helper in a scratch directory,

@@ -217,6 +217,14 @@ impl Engine {
         lock(&self.shared.control)
     }
 
+    #[cfg(test)]
+    pub(super) fn interrupt_stream(&self) {
+        lock(&self.shared.stream)
+            .as_ref()
+            .expect("active stream")
+            .cancel();
+    }
+
     pub fn play(&self) {
         let mut c = self.control();
         c.playing = true;
@@ -455,32 +463,48 @@ fn open_bytes(shared: &Shared, input: &Input) -> Result<Bytes, String> {
     }
 }
 
+fn open_device(
+    shared: &Shared,
+    input: &Input,
+    resume: Option<(u32, f64)>,
+) -> Option<(Demuxer<Bytes>, Aac)> {
+    let Input::Remote {
+        local_id: Some(id), ..
+    } = input
+    else {
+        return None;
+    };
+    super::device::open(id, &shared.stop, |url| {
+        // Raw transport errors may contain the signed URL. Only log the stage.
+        let stream = stream::direct(url).map_err(|_| "media request failed")?;
+        {
+            let mut current = lock(&shared.stream);
+            if shared.stop.load(Ordering::Acquire) {
+                stream.cancel();
+                return Err("cancelled");
+            }
+            if let Some(old) = current.replace(stream.clone()) {
+                old.cancel();
+            }
+        }
+        let ahead =
+            Ahead::new(Arc::new(stream), shared.moved.clone()).map_err(|_| "buffer failed")?;
+        let mut demuxer = Demuxer::open(Bytes::Http(ahead)).map_err(|_| "invalid MP4")?;
+        let decoder = Aac::new(&demuxer.track().config).map_err(|_| "unsupported AAC")?;
+        if let Some((rate, at)) = resume {
+            if demuxer.track().sample_rate != rate {
+                return Err("sample rate changed");
+            }
+            demuxer.seek(at).map_err(|_| "resume seek failed")?;
+        }
+        Ok((demuxer, decoder))
+    })
+}
+
 /// On a worker: the stream, the header, the decoder, the output; then the decoder thread.
 fn start(shared: &Arc<Shared>, input: &Input) -> Result<(), String> {
     let began = std::time::Instant::now();
-    let direct = if let Input::Remote {
-        local_id: Some(id), ..
-    } = input
-    {
-        super::device::resolve(id, &shared.stop).and_then(|url| {
-            let stream = stream::direct(&url).ok()?;
-            {
-                let mut current = lock(&shared.stream);
-                if shared.stop.load(Ordering::Acquire) {
-                    stream.cancel();
-                    return None;
-                }
-                *current = Some(stream.clone());
-            }
-            let ahead = Ahead::new(Arc::new(stream), shared.moved.clone()).ok()?;
-            let demuxer = Demuxer::open(Bytes::Http(ahead)).ok()?;
-            let decoder = Aac::new(&demuxer.track().config).ok()?;
-            Some((demuxer, decoder))
-        })
-    } else {
-        None
-    };
-    // Reopens always use the original server input, never an expired CDN address.
+    let direct = open_device(shared, input, None);
     let on_device = direct.is_some();
     let (demuxer, decoder) = match direct {
         Some(pair) => {
@@ -709,14 +733,32 @@ impl Decoding<'_> {
     /// The stream broke off (`why`): opens it again at `at` seconds. The server may now have
     /// another file for the track, its 360p video; the ring skips the frames it holds already.
     fn reopen(&mut self, at: f64, why: &str) -> Result<(), String> {
-        if self.reopened >= REOPENS || matches!(self.input, Input::File(_)) {
-            return Err(why.to_owned());
-        }
         let why = if self.on_device {
             "device stream interrupted"
         } else {
             why
         };
+        if self.reopened >= REOPENS || matches!(self.input, Input::File(_)) {
+            return Err(why.to_owned());
+        }
+        // Reserve the final recovery for the server if local reads keep failing.
+        if self.on_device && self.reopened + 1 < REOPENS {
+            if let Some((demuxer, decoder)) =
+                open_device(self.shared, &self.input, Some((self.rate, at)))
+            {
+                if let Some(duration) = demuxer.duration() {
+                    lock(&self.shared.control).duration = Some(duration);
+                }
+                self.demuxer = demuxer;
+                self.decoder = decoder;
+                self.reopened += 1;
+                diary::note(&format!("device stream resumed at {at:.1} s"));
+                return Ok(());
+            }
+            if self.moved() || self.stopped() {
+                return Ok(());
+            }
+        }
         diary::note(&format!(
             "the stream broke off, opening it again at {at:.1} s: {why}"
         ));

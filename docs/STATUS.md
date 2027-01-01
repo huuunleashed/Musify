@@ -1665,3 +1665,14 @@ Newest last. One entry per milestone or owner request.
   audio/engine.rs discards direct open errors before trying Railway.
   The original local failure cannot be recovered from playback.log.
   No audio fetched, code changed or new build tested.
+- 2027-01-01 — **Windows 0.3.2 installed locally**. Retry lookup and media
+  open on device (visionOS, then android_vr plus visionOS, ten seconds per
+  lookup). Prefer HTTPS AAC-LC and allow a larger format 18 MP4 as fallback.
+  Refresh interrupted streams locally twice before reserving the final
+  recovery for Railway. Log failed stages without raw URLs. Both formats
+  appeared in metadata simulations for the reported track. Muted loopback
+  tests with generated noise in M4A and MP4 each forced lookup failure and
+  stream cancellation, then resumed at 250 s with an unreachable fallback.
+  Desktop fmt, Clippy, 706 tests (6 ignored) and npm run check passed.
+  Built with the release profile, installed and verified both EXE hashes.
+  No public release, server change or full live playback verification.
