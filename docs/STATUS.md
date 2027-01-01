@@ -1650,3 +1650,11 @@ Newest last. One entry per milestone or owner request.
   normal exit. Both installed executables matched dist. Windows reports 0.3.1
   and the relaunched app logged `update check: current`. Older versions before
   0.3.0 require manual installation. No web or server release.
+- 2027-01-01 — **Playback diagnosis**. Windows 0.3.1 and Railway logs agree.
+  On Dec 31 at 14:01 UTC YouTube challenged both unsigned clients and the
+  fallback returned 503. Railway still reported signed-out YouTube cookies
+  on Jan 1. At 08:59 UTC the stream returned 401 before any recorded Musify
+  session restore. The next launch restored the account at 09:01 UTC, with
+  no subsequent stream request observed. Playback after restore and the
+  cause of the device fallback remain unverified. Health and npm run check
+  passed. No service or credential changes.
