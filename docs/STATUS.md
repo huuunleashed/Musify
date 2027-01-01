@@ -1676,3 +1676,8 @@ Newest last. One entry per milestone or owner request.
   Desktop fmt, Clippy, 706 tests (6 ignored) and npm run check passed.
   Built with the release profile, installed and verified both EXE hashes.
   No public release, server change or full live playback verification.
+- 2027-01-01 — **Windows 0.3.2 published**. Pushed main to f945ce2 and
+  published [windows-v0.3.2](https://github.com/huuunleashed/Musify/releases/tag/windows-v0.3.2)
+  as latest using the same release-profile installer installed locally.
+  Verified the tag, anonymous download (45,271,210 bytes), GitHub digest and
+  updater checksum against the build. No automatic upgrade test this time.
